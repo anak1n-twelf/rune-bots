@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { loadRuneBots, runeDataDir } from '../lib/runebots.mjs';
+import { loadRuneBots, runeBotRuntime, runeDataDir } from '../lib/runebots.mjs';
 
 const FIELDS = ['id', 'name', 'description', 'avatarId', 'material', 'color', 'model', 'pinned'];
 const root = mkdtempSync(path.join(tmpdir(), 'runebots-test-'));
@@ -47,17 +47,15 @@ for (const b of botsA) assert.deepEqual(Object.keys(b), FIELDS, 'whitelist only'
 const blob = JSON.stringify(botsA);
 for (const leak of ['ses_secret', 'D:\\\\Bots', 'nope', 'memories', 'directory', 'history']) assert.ok(!blob.includes(leak), 'no leak: ' + leak);
 
-// 2. 30 s cache, then expiry, with a fresh escape hatch.
-const dbB = mk('db-b'); const linkB = buildDb(dbB, { 'bot-a': { id: 'bot-a', name: 'A', pinned: false } });
-const agentsB = mk('agents-b'), t0 = 1_000_000;
-const at = (ms) => () => t0 + ms;
-assert.deepEqual(loadRuneBots({ dbDir: dbB, agentsDir: agentsB, now: at(0) }).map((b) => b.id), ['bot-a']);
+// 2. Read once: later calls use the snapshot (a call never touches the database); `fresh` reads again.
+const dbB = mk('db-b'); const linkB = buildDb(dbB, { 'bot-a': { id: 'bot-a', name: 'A', pinned: false, directory: path.resolve(root) } });
+const agentsB = mk('agents-b');
+assert.deepEqual(loadRuneBots({ dbDir: dbB, agentsDir: agentsB }).map((b) => b.id), ['bot-a']);
 writeBots(linkB, { 'bot-b': { id: 'bot-b', name: 'B', pinned: false } });
-assert.deepEqual(loadRuneBots({ dbDir: dbB, agentsDir: agentsB, now: at(29_999) }).map((b) => b.id), ['bot-a'], 'cached for 30 s');
-assert.deepEqual(loadRuneBots({ dbDir: dbB, agentsDir: agentsB, now: at(30_000) }).map((b) => b.id), ['bot-b'], 'cache expires at 30 s');
-writeBots(linkB, { 'bot-c': { id: 'bot-c', name: 'C', pinned: false } });
-assert.deepEqual(loadRuneBots({ dbDir: dbB, agentsDir: agentsB, now: at(30_000) }).map((b) => b.id), ['bot-b'], 'still cached');
-assert.deepEqual(loadRuneBots({ dbDir: dbB, agentsDir: agentsB, now: at(30_000), fresh: true }).map((b) => b.id), ['bot-c'], 'fresh ignores cache');
+assert.deepEqual(loadRuneBots({ dbDir: dbB, agentsDir: agentsB }).map((b) => b.id), ['bot-a'], 'snapshot kept');
+assert.equal(runeBotRuntime('bot-a', { dbDir: dbB, agentsDir: agentsB })?.directory, path.resolve(root), 'runtime from the same snapshot');
+assert.deepEqual(loadRuneBots({ dbDir: dbB, agentsDir: agentsB, fresh: true }).map((b) => b.id), ['bot-b'], 'fresh reads again');
+assert.equal(runeBotRuntime('bot-a', { dbDir: dbB, agentsDir: agentsB }), null, 'runtime follows the new snapshot');
 
 // 3. Frontmatter fallback when the database is missing, empty or corrupt.
 const agentsC = mk('agents-c');

@@ -372,32 +372,7 @@ async function resync() {
   await fetchSettings();
   if (store.state === 'idle' && !pending && store.bot) await selectBot(store.bot.id);
 }
-// A bot's look (avatar, material, color, name) edited in Rune shows here without reopening the page, even mid-call.
-const LOOK = ['name', 'description', 'avatarId', 'material', 'color'];
-let lookBusy = false;
-async function refreshLook() {
-  if (lookBusy || document.visibilityState === 'hidden') return;
-  lookBusy = true;
-  try {
-    const fresh = await client.runebots();
-    if (!Array.isArray(fresh) || !fresh.length) return;
-    const changed = fresh.length !== store.bots.length || fresh.some((b) => {
-      const old = store.bots.find((o) => o.id === b.id);
-      return !old || LOOK.some((k) => old[k] !== b[k]);
-    });
-    if (!changed) return;
-    for (const b of fresh) {
-      const old = store.bots.find((o) => o.id === b.id);
-      if (old) Object.assign(old, b); else store.bots.push(b);
-    }
-    store.bots = store.bots.filter((o) => fresh.some((b) => b.id === o.id) || o === store.bot);
-    paintBot();
-    renderBotList();
-  } catch { /* server restarting: try again next tick */ } finally { lookBusy = false; }
-}
-// The bots' look rarely changes: every 15 s is enough (refreshLook skips a hidden page; focus checks at once).
-setInterval(refreshLook, 15000);
-window.addEventListener('focus', () => { resync(); refreshLook(); });
+window.addEventListener('focus', resync);
 window.addEventListener('pagehide', flushCfg); // the tab may close right after an edit (hang-up closes it)
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') resync(); });
 

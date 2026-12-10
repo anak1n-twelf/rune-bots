@@ -2,14 +2,12 @@
 // Rune keeps %APPDATA%\rune-opencode\opencode.sqlite locked, so we copy it (with its -wal) to a
 // throwaway directory and open that copy read-only. Nothing is ever written to Rune's data.
 // Fallback: the frontmatter of %USERPROFILE%\.config\opencode\agents\bot-*.md.
-import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 
 const require = createRequire(import.meta.url); // node:sqlite is Node 22+, loaded only when needed
-const CACHE_MS = 30_000;
-const cache = new Map(); // "<dbDir>|<agentsDir>" -> { at, bots }
 
 /** Rune's data directory. RUNE_OPENCODE_DIR overrides it (tests point it at their own temp copy). */
 export function runeDataDir(env = process.env) {
@@ -45,8 +43,6 @@ function shape(id, rec) {
 
 const pinnedFirst = (a, b) => Number(b.pinned) - Number(a.pinned);
 
-function fromDatabase(dbDir) { return normalize(readRaw(dbDir)); }
-
 const SELECT_BOTS = "SELECT value FROM state WHERE name = 'plugin.bots' AND key = 'bots'";
 
 function queryBots(file) {
@@ -60,32 +56,17 @@ function queryBots(file) {
   }
 }
 
-// Size and mtime of the database and its -wal: while both stay the same, the bots row cannot have changed.
-function signature(src) {
-  const part = (f) => { try { const s = statSync(f); return `${s.size}:${s.mtimeMs}`; } catch { return '-'; } };
-  return `${part(src)}|${part(src + '-wal')}`;
-}
-
-// OpenCode's database holds every session and message, so it can weigh hundreds of MB. It used to be copied whole
-// every 30 s (and every 5 s while starting calls) just to read one row: hundreds of MB written to disk each time,
-// all of it passing through the system's file cache. Now: (1) the live file is opened read-only first, which SQLite
-// allows next to Rune's own connection in WAL mode; (2) only if that fails is it copied, as before; (3) either way
-// nothing is read again while the files' size and mtime are unchanged.
-const rawCache = new Map(); // dbDir -> { sig, raw }
+// OpenCode's database holds every session and message (it can weigh hundreds of MB), and we need one row of it.
+// The live file is opened read-only, which SQLite allows next to Rune's own connection in WAL mode; only if that
+// fails is it copied (with its -wal) to a throwaway directory, as before.
 function readRaw(dbDir) {
   const src = path.join(dbDir, 'opencode.sqlite');
   if (!existsSync(src)) throw new Error(`no rune database at ${src}`);
-  const sig = signature(src);
-  const hit = rawCache.get(dbDir);
-  if (hit && hit.sig === sig) return hit.raw;
-  let raw;
   try {
-    raw = queryBots(src);
+    return queryBots(src);
   } catch {
-    raw = readCopy(src);
+    return readCopy(src);
   }
-  rawCache.set(dbDir, { sig, raw });
-  return raw;
 }
 
 function readCopy(src) {
@@ -142,17 +123,14 @@ function fromAgents(agentsDir) {
   return bots.sort(pinnedFirst);
 }
 
-const runtimeCache = new Map();
 /**
  * SERVER-SIDE ONLY (never sent to the page): how to run a bot as the real OpenCode agent: its id is the agent name,
  * `directory` is its workspace and `permission` is Rune's mode for it ("full" or "ask").
- * @returns {{agent:string, directory:string, permission:string} | null}
+ * Answered from the snapshot `loadRuneBots` took when the call page opened: a call never reads the database.
+ * @returns {{agent:string, directory:string, permission:string, sessionId:string} | null}
  */
 export function runeBotRuntime(id, o = {}) {
-  const dbDir = o.dbDir || runeDataDir();
-  const hit = runtimeCache.get(dbDir);
-  let raw = hit && Date.now() - hit.at < 5_000 ? hit.raw : null;
-  if (!raw) { try { raw = readRaw(dbDir); } catch { raw = {}; } runtimeCache.set(dbDir, { at: Date.now(), raw }); }
+  const raw = snapshot(o).raw;
   const rec = Object.hasOwn(raw || {}, id) ? raw[id] : Object.values(raw || {}).find((r) => r && r.id === id);
   if (!rec || typeof rec !== 'object') return null;
   const directory = typeof rec.directory === 'string' && path.isAbsolute(rec.directory) ? rec.directory : '';
@@ -160,21 +138,28 @@ export function runeBotRuntime(id, o = {}) {
   return { agent: id, directory, permission: rec.permission === 'full' ? 'full' : 'ask', sessionId };
 }
 
+// The bots are read ONCE, when a call page opens (GET /api/runebots asks with `fresh`), and that snapshot serves
+// the whole call: a bot does not change while you talk to it. Nothing polls the database.
+const snapshots = new Map(); // "<dbDir>|<agentsDir>" -> { raw, bots }
+function snapshot(o = {}) {
+  const dbDir = o.dbDir || runeDataDir();
+  const agentsDir = o.agentsDir || runeAgentsDir();
+  const key = `${path.resolve(dbDir)}|${path.resolve(agentsDir)}`;
+  const hit = snapshots.get(key);
+  if (hit && !o.fresh) return hit;
+  let raw = {}, bots = [];
+  try { raw = readRaw(dbDir); bots = normalize(raw); } catch { raw = {}; bots = []; }
+  if (!bots.length) { try { bots = fromAgents(agentsDir); } catch { bots = []; } }
+  const snap = { raw, bots };
+  snapshots.set(key, snap);
+  return snap;
+}
+
 /**
- * Real rune-bots, pinned first, whitelisted fields only. Cached for `cacheMs` (30 s).
- * @param {{dbDir?:string, agentsDir?:string, cacheMs?:number, now?:() => number, fresh?:boolean}} [o]
+ * Real rune-bots, pinned first, whitelisted fields only, from the current snapshot (`fresh` reads the database again).
+ * @param {{dbDir?:string, agentsDir?:string, fresh?:boolean}} [o]
  * @returns {Array<{id:string, name:string, description:string, avatarId:string, material:string, color:string, model:string, pinned:boolean}>}
  */
 export function loadRuneBots(o = {}) {
-  const dbDir = o.dbDir || runeDataDir();
-  const agentsDir = o.agentsDir || runeAgentsDir();
-  const now = o.now || Date.now;
-  const key = `${path.resolve(dbDir)}|${path.resolve(agentsDir)}`;
-  const hit = cache.get(key);
-  if (!o.fresh && hit && now() - hit.at < (o.cacheMs ?? CACHE_MS)) return hit.bots;
-  let bots = [];
-  try { bots = fromDatabase(dbDir); } catch { bots = []; }
-  if (!bots.length) { try { bots = fromAgents(agentsDir); } catch { bots = []; } }
-  cache.set(key, { at: now(), bots });
-  return bots;
+  return snapshot(o).bots;
 }

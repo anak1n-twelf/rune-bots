@@ -316,7 +316,7 @@ export const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/bots') return send(res, 200, cfg.bots.map(({ id, name, emoji, customLlm }) => ({ id, name, emoji, customLlm: !!customLlm })));
     if (url.pathname === '/api/models') return send(res, 200, { models: llmModels, default: defaultModel });
-    if (url.pathname === '/api/runebots' && req.method === 'GET') return send(res, 200, loadRuneBots());
+    if (url.pathname === '/api/runebots' && req.method === 'GET') return send(res, 200, loadRuneBots({ fresh: true })); // the one read per call page
     if (url.pathname === '/api/voices' && req.method === 'GET') return send(res, 200, voiceListFor(url.searchParams.get('provider')));
     if (url.pathname === '/api/voice-models' && req.method === 'GET') return send(res, 200, { voiceModels: VOICE_MODELS });
     if (url.pathname === '/api/providers' && req.method === 'GET') return send(res, 200, { fish: !!cfg.key, 'opencode-local': !!cfg.key, opencode: !!cfg.key, openai: !!openai, elevenlabs: !!eleven, grok: !!grok, think: thinkReady() });
