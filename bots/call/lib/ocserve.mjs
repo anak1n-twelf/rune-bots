@@ -1,5 +1,6 @@
 // Starts a private `opencode serve` (loopback, random password) and wraps the calls we need.
 import { spawn, execFile } from 'node:child_process';
+import { readFileSync, writeFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 /** The OpenCode CLI to run: $OPENCODE_CLI, else the desktop app's bundled exe on Windows, else `opencode` on PATH. */
 export function defaultCli({ env = process.env, platform = process.platform } = {}) {
@@ -7,6 +8,16 @@ export function defaultCli({ env = process.env, platform = process.platform } = 
   if (fromEnv) return fromEnv;
   if (platform === 'win32') return path.join(env.LOCALAPPDATA || '', 'Programs', 'ai.opencode.desktop', 'resources', 'opencode-cli.exe');
   return 'opencode';
+}
+// Every `opencode serve` this process started, killed when it exits. One set of signal handlers for all of them
+// (a handler per start piled up once the server could be restarted on demand).
+const children = new Set();
+let hooked = false;
+function hookExit() {
+  if (hooked) return; hooked = true;
+  const killAll = () => { for (const c of children) { try { c.kill(); } catch {} } };
+  process.once('exit', killAll);
+  for (const sig of ['SIGINT', 'SIGTERM']) process.once(sig, () => { killAll(); process.exit(0); });
 }
 export function startOpenCode({ cli, cwd, port = 4578, agent = 'voice' }) {
   return new Promise((resolve, reject) => {
@@ -17,7 +28,7 @@ export function startOpenCode({ cli, cwd, port = 4578, agent = 'voice' }) {
     p.stdout.on('data', on); p.stderr.on('data', on);
     p.on('error', (e) => { clearTimeout(timer); reject(e); });
     p.on('exit', () => { if (!done) { clearTimeout(timer); reject(new Error(`opencode serve terminó antes de arrancar (cli: ${cli})`)); } });
-    for (const sig of ['SIGINT', 'SIGTERM', 'exit']) process.once(sig, () => { try { p.kill(); } catch {} if (sig !== 'exit') process.exit(0); });
+    children.add(p); p.on('exit', () => children.delete(p)); hookExit();
   });
 }
 function api(base, pw, proc, agent) {
@@ -122,7 +133,10 @@ function api(base, pw, proc, agent) {
     createSession,
     recentMessages,
     generate: async (model, prompt, signal, ag) => { const id = await sessionFor(model, ag); return (await call(`/api/session/${id}/generate`, { prompt }, signal)).text; },
-    stop: () => proc.kill(),
+    pid: proc.pid,
+    password: pw,
+    base,
+    stop: () => { try { proc.kill(); } catch {} },
   };
 }
 export const listModels = (cli) => new Promise((ok) => execFile(cli, ['models'], { windowsHide: true, timeout: 20000 }, (e, out) => {
@@ -131,3 +145,67 @@ export const listModels = (cli) => new Promise((ok) => execFile(cli, ['models'],
   if (!models.length) console.error(`listModels: no models listed (cli: ${cli})`);
   return ok(models);
 }));
+
+/**
+ * `opencode serve` only while it is needed. It is a full OpenCode server (hundreds of MB), and it used to start with
+ * the call server and stay up for as long as Rune was open, with or without a call. Now the first use starts it
+ * (`warm()` starts it early, when a call page opens), and it stops after `idleMs` with nothing running through it.
+ * The process it starts is noted in `pidFile`: when the call server is killed without running its exit handlers
+ * (the host's Kill on Windows), the next start finds that one and stops it, but only once it answers with the
+ * password noted next to it, so no other program with a recycled pid can be hit.
+ * Same methods as the client `startOpenCode` resolves with.
+ */
+export function lazyOpenCode({ start, idleMs = 10 * 60_000, pidFile = '', now = Date.now, every = Math.min(60_000, idleMs) }) {
+  let current = null; // Promise of the api
+  let busy = 0;
+  let lastUse = now();
+  const forget = (api) => { if (pidFile) { try { const j = JSON.parse(readFileSync(pidFile, 'utf8')); if (j.pid === api.pid) rmSync(pidFile, { force: true }); } catch {} } };
+  const ensure = () => {
+    lastUse = now();
+    if (!current) {
+      current = start().then((api) => {
+        if (pidFile) { try { writeFileSync(pidFile, JSON.stringify({ pid: api.pid, base: api.base, password: api.password })); } catch {} }
+        return api;
+      }, (e) => { current = null; throw e; });
+    }
+    return current;
+  };
+  const stop = async () => {
+    const was = current; current = null;
+    if (!was) return;
+    try { const api = await was; api.stop(); forget(api); } catch {}
+  };
+  const timer = setInterval(() => { if (current && busy === 0 && now() - lastUse >= idleMs) stop(); }, every);
+  timer.unref?.();
+  const use = (name) => async (...args) => {
+    busy += 1;
+    try { const api = await ensure(); return await api[name](...args); } finally { busy -= 1; lastUse = now(); }
+  };
+  return {
+    run: use('run'),
+    createSession: use('createSession'),
+    recentMessages: use('recentMessages'),
+    generate: use('generate'),
+    warm: () => { ensure().catch(() => {}); },
+    running: () => current !== null,
+    stop,
+    close: () => { clearInterval(timer); return stop(); },
+  };
+}
+
+/** Stops the `opencode serve` a killed call server left behind (see lazyOpenCode). Resolves true when it stopped one. */
+export async function reapOrphan(pidFile, { kill = (pid) => process.kill(pid), fetchImpl = fetch } = {}) {
+  let j;
+  try { j = JSON.parse(readFileSync(pidFile, 'utf8')); } catch { return false; }
+  rmSync(pidFile, { force: true });
+  if (!j || !Number.isInteger(j.pid) || typeof j.base !== 'string' || typeof j.password !== 'string') return false;
+  try {
+    const auth = 'Basic ' + Buffer.from('opencode:' + j.password).toString('base64');
+    const r = await fetchImpl(j.base + '/api/session', { headers: { authorization: auth }, signal: AbortSignal.timeout(1500) });
+    if (!r.ok) return false; // something else holds that port now, or the password no longer matches: leave it
+    kill(j.pid);
+    return true;
+  } catch {
+    return false; // nothing answers: it is gone already
+  }
+}

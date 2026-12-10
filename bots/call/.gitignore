@@ -3,3 +3,4 @@ jobs.json
 node_modules/
 callsettings.json
 projects.json
+.opencode-serve.json

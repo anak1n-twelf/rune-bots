@@ -7,6 +7,7 @@
 // un fill por barra. Con la pestaña oculta no se dibuja nada.
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const FRAME_MS = 1000 / 30;
+const IDLE_FRAME_MS = 1000 / 15;
 const ALPHA_STEPS = 6;
 const MIC_COLOR = 'rgb(244,241,238)';
 function lighten(hex, amount = 0.55) {
@@ -102,7 +103,9 @@ export function createSpectrum(canvas, { bars = 44 } = {}) {
 
   function frame(now) {
     raf = requestAnimationFrame(frame);
-    if (document.hidden || now - last < FRAME_MS) return;
+    // Nothing live (no call audio): the slow idle breathing needs no more than 15 fps.
+    const quiet = !an.mic && !an.agent && mode !== 'thinking' && mode !== 'connecting';
+    if (document.hidden || now - last < (quiet ? IDLE_FRAME_MS : FRAME_MS)) return;
     last = now;
     const t = now / 1000, W = canvas.width, H = canvas.height;
     const aL = bands('agent'), mL = bands('mic');

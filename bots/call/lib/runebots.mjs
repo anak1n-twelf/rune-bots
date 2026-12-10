@@ -2,7 +2,7 @@
 // Rune keeps %APPDATA%\rune-opencode\opencode.sqlite locked, so we copy it (with its -wal) to a
 // throwaway directory and open that copy read-only. Nothing is ever written to Rune's data.
 // Fallback: the frontmatter of %USERPROFILE%\.config\opencode\agents\bot-*.md.
-import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
@@ -47,22 +47,54 @@ const pinnedFirst = (a, b) => Number(b.pinned) - Number(a.pinned);
 
 function fromDatabase(dbDir) { return normalize(readRaw(dbDir)); }
 
+const SELECT_BOTS = "SELECT value FROM state WHERE name = 'plugin.bots' AND key = 'bots'";
+
+function queryBots(file) {
+  const { DatabaseSync } = require('node:sqlite');
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    const row = db.prepare(SELECT_BOTS).get();
+    return row?.value ? JSON.parse(String(row.value)) : {};
+  } finally {
+    db.close();
+  }
+}
+
+// Size and mtime of the database and its -wal: while both stay the same, the bots row cannot have changed.
+function signature(src) {
+  const part = (f) => { try { const s = statSync(f); return `${s.size}:${s.mtimeMs}`; } catch { return '-'; } };
+  return `${part(src)}|${part(src + '-wal')}`;
+}
+
+// OpenCode's database holds every session and message, so it can weigh hundreds of MB. It used to be copied whole
+// every 30 s (and every 5 s while starting calls) just to read one row: hundreds of MB written to disk each time,
+// all of it passing through the system's file cache. Now: (1) the live file is opened read-only first, which SQLite
+// allows next to Rune's own connection in WAL mode; (2) only if that fails is it copied, as before; (3) either way
+// nothing is read again while the files' size and mtime are unchanged.
+const rawCache = new Map(); // dbDir -> { sig, raw }
 function readRaw(dbDir) {
   const src = path.join(dbDir, 'opencode.sqlite');
   if (!existsSync(src)) throw new Error(`no rune database at ${src}`);
+  const sig = signature(src);
+  const hit = rawCache.get(dbDir);
+  if (hit && hit.sig === sig) return hit.raw;
+  let raw;
+  try {
+    raw = queryBots(src);
+  } catch {
+    raw = readCopy(src);
+  }
+  rawCache.set(dbDir, { sig, raw });
+  return raw;
+}
+
+function readCopy(src) {
   const tmp = mkdtempSync(path.join(tmpdir(), 'rune-call-bots-'));
   try {
     const copy = path.join(tmp, 'opencode.sqlite');
     copyFileSync(src, copy);
     if (existsSync(src + '-wal')) copyFileSync(src + '-wal', copy + '-wal'); // rows not checkpointed yet
-    const { DatabaseSync } = require('node:sqlite');
-    const db = new DatabaseSync(copy, { readOnly: true });
-    try {
-      const row = db.prepare("SELECT value FROM state WHERE name = 'plugin.bots' AND key = 'bots'").get();
-      return row?.value ? JSON.parse(String(row.value)) : {};
-    } finally {
-      db.close();
-    }
+    return queryBots(copy);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

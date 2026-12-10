@@ -65,6 +65,24 @@ export function renderBotAvatar({ avatarId, material, color } = {}, { size = DEF
   return frameSvg(theRig, thePose, t, sizeOf(size), colorOf(color, theRig), dressFor(material), "av" + String(drawn) + "_");
 }
 
+// Every live frame used to be a fresh 50–90 KB SVG turned into a data: URL, 12 times a second: the browser parsed,
+// filtered and cached each one, so the renderer gained ~120 MB within a minute and spent most of its CPU there.
+// Now each pose is drawn once, as a short loop (LOOP_S seconds) into one canvas strip, and then played back and
+// forth from that strip. Back and forth means no seam: the motion simply reverses. Memory is fixed (one strip of
+// LOOP_S * FPS frames per pose used) and, once the strip is full, a frame is one drawImage.
+const LOOP_S = 3;
+
+function loadSvg(markup) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(new Blob([markup], { type: "image/svg+xml" }));
+    const img = new Image();
+    img.decoding = "async";
+    img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("svg frame failed")); };
+    img.src = url;
+  });
+}
+
 /**
  * Draw a bot avatar inside `el` and keep it moving at ~12 fps (paused while the tab is hidden).
  * @param {HTMLElement} el
@@ -78,29 +96,104 @@ export function mountAvatar(el, bot, { size = DEFAULT_SIZE, animate = true } = {
   }
   const box = sizeOf(size);
   const canAnimate = animate === true && typeof requestAnimationFrame === "function";
+  let alive = true;
+  el.textContent = "";
+
+  // Still avatars (the bot list): one data: image, as before. Each fibre filter renders right only in its own
+  // document (inline, it blew out to white), and ids can't clash with the page.
+  if (!canAnimate) {
+    const img = document.createElement("img");
+    img.alt = "";
+    img.width = box;
+    img.height = box;
+    img.decoding = "async";
+    img.draggable = false;
+    img.style.display = "block";
+    let pose = "idle";
+    const draw = () => { if (alive) img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(renderBotAvatar(bot, { size: box, pose, time: 0 })); };
+    el.append(img);
+    draw();
+    return {
+      setPose(next) { pose = POSE_STATES[next] ? next : "idle"; draw(); },
+      destroy() { alive = false; el.innerHTML = ""; },
+    };
+  }
+
+  const dpr = Math.min(2, (typeof window !== "undefined" && window.devicePixelRatio) || 1);
+  const px = Math.max(1, Math.round(box * dpr));
+  const frames = Math.max(2, Math.round(LOOP_S * FPS));
+  const canvas = document.createElement("canvas");
+  canvas.width = px;
+  canvas.height = px;
+  canvas.style.width = box + "px";
+  canvas.style.height = box + "px";
+  canvas.style.display = "block";
+  el.append(canvas);
+  const g = canvas.getContext("2d");
+
+  const strips = new Map(); // pose -> { canvas, ready: Uint8Array, filling: boolean }
   let pose = "idle";
-  let time = 0;
+  let step = 0; // position on the back-and-forth path, 0 … 2 * (frames - 1) - 1
   let raf = 0;
   let last = 0;
   let started = false;
-  let alive = true;
+  let shown = -1;
 
-  // Like rune-bots, each frame is shown as a data: image, not inline SVG: the fuzzy fibre filter only renders
-  // right in its own document (inline, it blew out to white), and ids can't clash with the page.
-  const img = document.createElement("img");
-  img.alt = "";
-  img.width = box;
-  img.height = box;
-  img.decoding = "sync";
-  img.draggable = false;
-  img.style.display = "block";
-  el.textContent = "";
-  el.append(img);
-  const draw = () => {
-    if (!alive) {
-      return;
+  const stripOf = (p) => {
+    let s = strips.get(p);
+    if (!s) {
+      const c = document.createElement("canvas");
+      c.width = px * frames;
+      c.height = px;
+      s = { canvas: c, ready: new Uint8Array(frames), busy: false };
+      strips.set(p, s);
     }
-    img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(renderBotAvatar(bot, { size: box, pose, time }));
+    return s;
+  };
+
+  // Draws one missing frame of the strip (the one asked for first), then returns; called again from the next tick.
+  const fill = (s, p, want) => {
+    if (s.busy || !alive) return;
+    let i = want;
+    if (s.ready[i]) {
+      i = s.ready.indexOf(0);
+      if (i < 0) return;
+    }
+    s.busy = true;
+    loadSvg(renderBotAvatar(bot, { size: box, pose: p, time: i / FPS }))
+      .then((img) => {
+        if (!alive) return;
+        const sg = s.canvas.getContext("2d");
+        sg.clearRect(i * px, 0, px, px);
+        sg.drawImage(img, i * px, 0, px, px);
+        s.ready[i] = 1;
+      })
+      .catch(() => {})
+      .finally(() => { s.busy = false; });
+  };
+
+  const frameAt = (k) => (k < frames ? k : 2 * (frames - 1) - k);
+
+  const paint = () => {
+    const s = stripOf(pose);
+    const want = frameAt(step);
+    let i = want;
+    if (!s.ready[i]) {
+      // Not drawn yet: keep the nearest frame already in the strip so the bot never blanks, and draw the missing one.
+      fill(s, pose, want);
+      i = -1;
+      for (let d = 1; d < frames && i < 0; d++) {
+        if (want - d >= 0 && s.ready[want - d]) i = want - d;
+        else if (want + d < frames && s.ready[want + d]) i = want + d;
+      }
+      if (i < 0) return;
+    } else if (s.ready.indexOf(0) >= 0) {
+      fill(s, pose, want); // fill the rest of the loop in the background, one frame per tick
+    }
+    if (i === shown) return;
+    g.clearRect(0, 0, px, px);
+    g.drawImage(s.canvas, i * px, 0, px, px, 0, 0, px, px);
+    shown = i;
   };
 
   const tick = (now) => {
@@ -122,20 +215,21 @@ export function mountAvatar(el, bot, { size = DEFAULT_SIZE, animate = true } = {
       return;
     }
     const steps = Math.min(4, Math.floor(elapsed / FRAME_MS));
-    time += steps / FPS;
+    step = (step + steps) % (2 * (frames - 1));
     last += steps * FRAME_MS;
-    draw();
+    paint();
   };
 
-  draw();
-  if (canAnimate) {
-    raf = requestAnimationFrame(tick);
-  }
+  paint();
+  raf = requestAnimationFrame(tick);
 
   return {
     setPose(next) {
-      pose = POSE_STATES[next] ? next : "idle";
-      draw();
+      const p = POSE_STATES[next] ? next : "idle";
+      if (p === pose) return;
+      pose = p;
+      shown = -1;
+      paint();
     },
     destroy() {
       alive = false;
@@ -143,6 +237,10 @@ export function mountAvatar(el, bot, { size = DEFAULT_SIZE, animate = true } = {
         cancelAnimationFrame(raf);
       }
       raf = 0;
+      for (const s of strips.values()) { s.canvas.width = 0; s.canvas.height = 0; }
+      strips.clear();
+      canvas.width = 0;
+      canvas.height = 0;
       el.innerHTML = "";
     },
   };

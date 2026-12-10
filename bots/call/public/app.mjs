@@ -395,7 +395,8 @@ async function refreshLook() {
     renderBotList();
   } catch { /* server restarting: try again next tick */ } finally { lookBusy = false; }
 }
-setInterval(refreshLook, 4000);
+// The bots' look rarely changes: every 15 s is enough (refreshLook skips a hidden page; focus checks at once).
+setInterval(refreshLook, 15000);
 window.addEventListener('focus', () => { resync(); refreshLook(); });
 window.addEventListener('pagehide', flushCfg); // the tab may close right after an edit (hang-up closes it)
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') resync(); });
