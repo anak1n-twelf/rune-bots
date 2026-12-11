@@ -20,21 +20,29 @@ function isTable(value) {
  */
 async function request(deps, method, path, body, timeout) {
   let response;
-  if (timeout !== undefined && timeout !== null) {
-    // The fork accepts { timeout } on RequestAsync. Official 1.13 does not; a thrown error falls back.
-    let value;
-    try {
-      value = await deps.server.RequestAsync(method, path, body, { timeout });
-    } catch (e) {
-      value = undefined;
-    }
-    if (isTable(value)) {
-      response = value;
+  if (deps != null && typeof deps.remoteChat === "function") {
+    // Remote mode: the host server transport is pinned to the desktop's embedded
+    // server, so agent/session calls go through the companion proxy instead.
+    // remoteChat returns null when remote mode is off (fall through to local).
+    response = await deps.remoteChat(method, path, body, timeout);
+  }
+  if (response == null) {
+    if (timeout !== undefined && timeout !== null) {
+      // The fork accepts { timeout } on RequestAsync. Official 1.13 does not; a thrown error falls back.
+      let value;
+      try {
+        value = await deps.server.RequestAsync(method, path, body, { timeout });
+      } catch (e) {
+        value = undefined;
+      }
+      if (isTable(value)) {
+        response = value;
+      } else {
+        response = await deps.server.RequestAsync(method, path, body);
+      }
     } else {
       response = await deps.server.RequestAsync(method, path, body);
     }
-  } else {
-    response = await deps.server.RequestAsync(method, path, body);
   }
   if (!response.ok) {
     let reason = response.error;

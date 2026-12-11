@@ -72,6 +72,11 @@ module.exports = plugin.defineWindow((ctx) => {
 	}
 	AgentFile.setPlatform(value);
 	Workspace.setPlatform(value);
+	try {
+		AgentFile.setHttp(ctx.GetService("Http"));
+	} catch (e) {
+		// No Http service: remote bots mode stays unavailable; local files still work.
+	}
 
 	Avatar.setImages(ctx.GetService("Images"));
 
@@ -92,11 +97,12 @@ module.exports = plugin.defineWindow((ctx) => {
 		}
 	}
 
-	const deps = { server, toast, t, models, log: logCall };
+	const deps = { server, toast, t, models, log: logCall, remoteChat: (method, path, body, timeout) => AgentFile.remoteOpenCodeCall(method, path, body, timeout) };
 	// The optional call feature (call/): created below, after every helper it needs exists.
 	let call = null;
 	const bots = store.Value("bots", {});
 	const prefs = store.Value("prefs", { sidebarSize: "medium", followPointer: true, defaultMaterial: "solid", recent: [] });
+	AgentFile.setRemote({ url: getPrefs().botsRemoteUrl, token: getPrefs().botsRemoteToken });
 	const changed = ctx.CreateSignal();
 	let agentsVersion = 0;
 	const anim = ctx.CreateSignal();
@@ -320,7 +326,80 @@ module.exports = plugin.defineWindow((ctx) => {
 		changed.Fire();
 	}
 
+	// The key of the listed server that hosts remote bots: exact endpoint match
+	// with the companion's reported OpenCode URL when possible, else the port,
+	// else the only non-local server listed. Null when ambiguous or unavailable.
+	async function remoteServerKey() {
+		let servers;
+		try {
+			servers = ctx.GetService("Servers");
+		} catch (e) {
+			return null;
+		}
+		if (!servers || typeof servers.List !== "function") {
+			return null;
+		}
+		const entries = servers.List() || [];
+		const info = typeof AgentFile.remoteInfo === "function" ? await AgentFile.remoteInfo() : null;
+		const wanted = info != null && typeof info.openCodeUrl === "string" ? info.openCodeUrl.replace(/\/+$/, "") : "";
+		if (wanted !== "" && typeof servers.Endpoint === "function") {
+			const endpointOf = (key) => {
+				try {
+					const ep = servers.Endpoint(key);
+					return ep != null && typeof ep.url === "string" ? ep.url.replace(/\/+$/, "") : "";
+				} catch (e) {
+					return "";
+				}
+			};
+			const byUrl = entries.filter((e) => endpointOf(e.key) === wanted);
+			if (byUrl.length === 1) {
+				return byUrl[0].key;
+			}
+			const port = (wanted.match(/:(\d+)\/?$/) || [])[1];
+			if (port) {
+				const byPort = entries.filter((e) => endpointOf(e.key).endsWith(":" + port));
+				if (byPort.length === 1) {
+					return byPort[0].key;
+				}
+			}
+		}
+		const remotes = entries.filter((e) => e != null && e.isLocal !== true);
+		return remotes.length === 1 ? remotes[0].key : null;
+	}
+
+	// A bot's chat lives on its own server: switching the window to that server
+	// before opening the tab is what makes the click land in the chat instead of
+	// on a "session not found on this server" tab. No-op without a known key.
+	async function connectBotServer(bot) {
+		let servers;
+		try {
+			servers = ctx.GetService("Servers");
+		} catch (e) {
+			return;
+		}
+		if (!servers || typeof servers.Connect !== "function" || typeof servers.Current !== "function") {
+			return;
+		}
+		let key = typeof bot.serverKey === "string" && bot.serverKey !== "" ? bot.serverKey : null;
+		if (key == null) {
+			if (!(typeof AgentFile.isRemote === "function" && AgentFile.isRemote())) {
+				return;
+			}
+			key = await remoteServerKey();
+			if (key != null && getBots()[bot.id] != null) {
+				updateBot(bot.id, { serverKey: key });
+			}
+		}
+		if (key == null || servers.Current() === key) {
+			return;
+		}
+		try {
+			servers.Connect(key);
+		} catch (e) {}
+	}
+
 	async function openChat(bot) {
+		await connectBotServer(bot);
 		rememberBot(bot.id);
 		if (bot.sessionId == null) {
 			if (starting[bot.id] === true) {
@@ -424,6 +503,11 @@ module.exports = plugin.defineWindow((ctx) => {
 		Workspace.setPlatform(await AgentFile.platform(process));
 		const saved = getPrefs().botsRoot;
 		let root = typeof saved === "string" ? Workspace.trim(saved) : "";
+		if (typeof AgentFile.isRemote === "function" && AgentFile.isRemote() && root !== "" && !Workspace.isAbsolute(root)) {
+			// A bots folder saved by local mode (e.g. a Windows path) is not a server
+			// path: fall through to the companion default root instead of failing.
+			root = "";
+		}
 		if (root === "") {
 			root = await Workspace.defaultRoot(process);
 			if (root === "") {
@@ -485,6 +569,7 @@ module.exports = plugin.defineWindow((ctx) => {
 	}
 
 	async function startChat(bot) {
+		await connectBotServer(bot);
 		const [directory, folderErr] = await prepareFolder(bot.agentId, bot.name, bot.directory);
 		if (folderErr != null || directory == null) {
 			toast.Show({ title: t("toast.error"), description: folderErr ?? t("workspace.notRegistered"), variant: "error" });
@@ -774,7 +859,45 @@ module.exports = plugin.defineWindow((ctx) => {
 				taken[agent.id] = true;
 			}
 		}
-		const id = Model.slug(spec.name, taken);
+		// Adoption: an existing server agent (made by hand, or a bot file written by a
+		// previous attempt whose record was never saved) becomes a bot as-is: its file
+		// is left untouched and no wait for it to load is needed, because it already did.
+		const adoptId = typeof spec.agentId === "string" ? spec.agentId.trim() : "";
+		const adopting = adoptId !== "";
+		let existingAgent = null;
+		let canonicalId = adoptId;
+		if (adopting) {
+			if (adoptId.length > 64 || !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(adoptId)) {
+				fail(t("new.adoptInvalid"));
+				return null;
+			}
+			if (all[adoptId] != null) {
+				fail(t("new.adoptAlreadyBot"));
+				return null;
+			}
+			// Resolved from the list already fetched above: the single-agent endpoint
+			// is not supported by every server version, and some servers list agents
+			// by name rather than id (match either, any case).
+			const wanted = adoptId.toLowerCase();
+			const listed = Model.listOf(json);
+			existingAgent =
+				(Array.isArray(listed) ? listed : []).find(
+					(a) =>
+						a != null &&
+						typeof a === "object" &&
+						((typeof a.id === "string" && a.id.toLowerCase() === wanted) ||
+							(typeof a.name === "string" && a.name.toLowerCase() === wanted)),
+				) ?? null;
+			if (existingAgent == null) {
+				fail(t("new.adoptNotFound"));
+				return null;
+			}
+			// The record must point at the id the server uses, not at what was typed.
+			const listedId = typeof existingAgent.id === "string" && existingAgent.id !== "" ? existingAgent.id : "";
+			const listedName = typeof existingAgent.name === "string" && existingAgent.name !== "" ? existingAgent.name : "";
+			canonicalId = listedId !== "" ? listedId : listedName !== "" ? listedName : adoptId;
+		}
+		const id = adopting ? canonicalId : Model.slug(spec.name, taken);
 		const base = spec.base ?? "build";
 		const bot = {
 			id,
@@ -799,12 +922,33 @@ module.exports = plugin.defineWindow((ctx) => {
 			routineMeta: spec.routineMeta ?? {},
 			createdAt: spec.createdAt ?? Model.now(),
 		};
+		if (typeof AgentFile.isRemote === "function" && AgentFile.isRemote()) {
+			const key = await remoteServerKey();
+			if (key != null) {
+				bot.serverKey = key;
+			}
+		}
+		if (adopting) {
+			bot.owned = false;
+			bot.instructions = "";
+			bot.model = Model.agentModel(existingAgent);
+			if (!spec.avatarId) {
+				bot.avatarId = "cat";
+				bot.color = Avatar.defaultColor("cat");
+			}
+			if (!spec.name) {
+				bot.name = canonicalId;
+			}
+			if (!spec.description) {
+				bot.description = Model.agentDescription(existingAgent) || bot.name;
+			}
+		}
 		const writeErr = await writeBot(id, bot);
 		if (writeErr != null) {
 			fail(writeErr);
 			return null;
 		}
-		if (!(await waitAgent(id))) {
+		if (!adopting && !(await waitAgent(id))) {
 			fail(t("toast.agentNotLoaded"));
 			return null;
 		}
@@ -1259,12 +1403,26 @@ module.exports = plugin.defineWindow((ctx) => {
 		toast.Show({ title: t("workspace.moved"), variant: "success" });
 	}
 
+	async function setRemoteBots(url, token) {
+		const cleanUrl = typeof url === "string" ? url.trim().replace(/\/+$/, "") : "";
+		const cleanToken = typeof token === "string" ? token.trim() : "";
+		AgentFile.setRemote({ url: cleanUrl, token: cleanToken });
+		setPref("botsRemoteUrl", cleanUrl === "" ? undefined : cleanUrl);
+		setPref("botsRemoteToken", cleanToken === "" || cleanUrl === "" ? undefined : cleanToken);
+		toast.Show({ title: t("toast.saved"), variant: "success" });
+		return true;
+	}
+
 	async function setBotsRoot(path) {
 		const root = Workspace.trim(path);
 		if (root === "") {
 			setPref("botsRoot", undefined);
 			toast.Show({ title: t("toast.saved"), variant: "success" });
 			return true;
+		}
+		if (typeof AgentFile.isRemote === "function" && AgentFile.isRemote() && (await AgentFile.platform(process)) === "linux" && !root.startsWith("/")) {
+			fail(t("workspace.badRoot"));
+			return false;
 		}
 		if (!Workspace.isAbsolute(root)) {
 			fail(t("workspace.badRoot"));
@@ -1777,6 +1935,7 @@ module.exports = plugin.defineWindow((ctx) => {
 		newConversation,
 		moveChat,
 		setBotsRoot,
+		setRemoteBots,
 		pickDirectory,
 		system,
 		runRoutine,

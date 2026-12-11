@@ -165,6 +165,119 @@ F.powershellArgs = function powershellArgs(script) {
   }
   return ["-NoProfile", "-NonInteractive", "-EncodedCommand", base64Bytes(bytes)];
 };
+// --- Remote backend: bot files on the connected OpenCode server's machine ---
+// When a companion URL is configured (Settings > Bots), writes go over HTTP to the
+// bots-remote server on the VPS instead of local shell spawns, so the agent and
+// memory files land where the connected server reads them. The companion reports
+// its home/config paths; those replace the local ones for every path built here.
+let httpService = null;
+let remote = null; // { url, token }
+let remoteInfoPromise = null;
+
+F.setHttp = function setHttp(http) {
+  httpService = http && typeof http.FetchAsync === "function" ? http : null;
+};
+
+F.setRemote = function setRemote(cfg) {
+  const url = cfg && typeof cfg.url === "string" ? cfg.url.replace(/\/+$/, "") : "";
+  remote = url !== "" ? { url, token: typeof cfg.token === "string" ? cfg.token : "" } : null;
+  remoteInfoPromise = null;
+  // Reset on every call, not only when enabling: after clearing the URL the
+  // cached VPS home/config paths must not keep building paths for local writes.
+  home = undefined;
+  configRoot = undefined;
+};
+
+F.isRemote = function isRemote() {
+  return remote != null;
+};
+
+async function remoteCall(method, path, body) {
+  if (!remote || !httpService) {
+    return ["remote bots server is not configured", undefined];
+  }
+  const spec = { url: remote.url + path, method, timeout: method === "GET" ? 10 : 30, headers: { "x-bots-token": remote.token } };
+  if (method !== "GET") {
+    spec.json = body != null ? body : {};
+  }
+  try {
+    const answer = await httpService.FetchAsync(spec);
+    if (answer == null || answer.ok !== true) {
+      const reason =
+        (answer != null && answer.json != null && typeof answer.json.error === "string" && answer.json.error) ||
+        (answer != null ? String(answer.status) : "error");
+      return [String(reason).slice(0, 200), undefined];
+    }
+    return [undefined, answer.json];
+  } catch (e) {
+    return [String(e != null && e.message ? e.message : e).slice(0, 200), undefined];
+  }
+}
+
+F.remoteCall = remoteCall;
+
+// One OpenCode API call proxied through the companion (POST /oc): the companion
+// forwards it to the serve process on the bot files' machine with that server's
+// own password, so the plugin's server calls land on the connected server's
+// machine instead of the desktop's embedded one. Returns null when remote mode
+// is off (the caller then falls back to the host server transport), otherwise a
+// { ok, status, json, text, error } shaped like the host response.
+F.remoteOpenCodeCall = async function remoteOpenCodeCall(method, path, body, timeout) {
+  if (!remote || !httpService) {
+    return null;
+  }
+  const spec = {
+    url: remote.url + "/oc",
+    method: "POST",
+    timeout: timeout != null ? timeout : 30,
+    headers: { "x-bots-token": remote.token },
+    json: { method, path, body: body != null ? body : null },
+  };
+  try {
+    const answer = await httpService.FetchAsync(spec);
+    const envelope = answer != null ? answer.json : null;
+    if (answer == null || envelope == null || typeof envelope.status !== "number") {
+      const reason =
+        (envelope != null && typeof envelope.error === "string" && envelope.error) ||
+        (answer != null ? String(answer.status) : "error");
+      return { ok: false, status: answer != null ? answer.status : 0, error: String(reason).slice(0, 200) };
+    }
+    const status = envelope.status;
+    const upstreamBody = envelope.body;
+    const ok = status >= 200 && status < 300;
+    return {
+      ok,
+      status,
+      json: upstreamBody != null && typeof upstreamBody === "object" ? upstreamBody : undefined,
+      text: typeof upstreamBody === "string" ? upstreamBody : undefined,
+      error: ok
+        ? undefined
+        : upstreamBody != null && typeof upstreamBody === "object" && typeof upstreamBody.error === "string"
+          ? upstreamBody.error
+          : upstreamBody != null && typeof upstreamBody === "object" && typeof upstreamBody.message === "string"
+            ? upstreamBody.message
+            : undefined,
+    };
+  } catch (e) {
+    return { ok: false, status: 0, error: String(e != null && e.message ? e.message : e).slice(0, 200) };
+  }
+};
+
+F.remoteInfo = async function remoteInfo() {
+  if (!remote) return null;
+  if (remoteInfoPromise == null) {
+    remoteInfoPromise = (async () => {
+      const [err, json] = await remoteCall("GET", "/health");
+      if (err != null || json == null || typeof json.configDir !== "string") {
+        remoteInfoPromise = null; // not cached: the tunnel may come up later
+        return null;
+      }
+      return json;
+    })();
+  }
+  return remoteInfoPromise;
+};
+
 
 // Unknown values are ignored: callers pass the host's platform string, which may be "macos" or "web".
 F.setPlatform = function setPlatform(value) {
@@ -175,7 +288,7 @@ F.setPlatform = function setPlatform(value) {
 
 // PowerShell works on Windows even where Git Bash is installed, so it stays the probe. It is also installed on many
 // Linux hosts, so the script checks $env:OS and exits non-zero there; a successful launch alone no longer means Windows.
-F.platform = async function detectPlatform(process) {
+F.localPlatform = async function detectPlatform(process) {
   if (platform == null) {
     const out = await process.RunAsync({
       program: "powershell",
@@ -185,6 +298,16 @@ F.platform = async function detectPlatform(process) {
     platform = out.ok ? "windows" : "linux";
   }
   return platform;
+};
+
+// The backend platform: the companion server's platform in remote mode (paths the
+// plugin builds must match the server filesystem), the local OS otherwise.
+F.platform = async function platform(process) {
+  if (remote != null) {
+    const info = await F.remoteInfo();
+    return info != null && typeof info.platform === "string" ? info.platform : "linux";
+  }
+  return F.localPlatform(process);
 };
 
 // Returns [reason, stdout]: reason is undefined when the process succeeded.
@@ -231,6 +354,14 @@ async function runStdin(process, script, env, input) {
 
 // The user's config folder. F.home also fills configRoot so the synchronous memoryDir sees the XDG override.
 F.configDir = async function configDir(process) {
+  if (remote != null) {
+    const info = await F.remoteInfo();
+    if (info != null) {
+      configRoot = info.configDir;
+      return info.configDir;
+    }
+    return "~/.config/opencode";
+  }
   if ((await F.platform(process)) === "windows") {
     if (home === "") {
       return "~/.config/opencode";
@@ -249,6 +380,14 @@ F.configDir = async function configDir(process) {
 
 // The user's home folder, once.
 F.home = async function homeFolder(process) {
+  if (remote != null) {
+    if (home == null) {
+      const info = await F.remoteInfo();
+      home = info != null ? info.home || "" : "";
+      if (info != null) configRoot = info.configDir;
+    }
+    return home;
+  }
   if (home == null) {
     const isWindows = (await F.platform(process)) === "windows";
     const [err, text] = await run(process, isWindows ? HOME_WINDOWS : POSIX_HOME, {});
@@ -280,6 +419,26 @@ F.write = async function write(process, bot, main, options) {
   if (!validAgentId(bot.agentId)) {
     return "invalid agent id";
   }
+  if (remote != null) {
+    const info = await F.remoteInfo();
+    if (info == null) {
+      return "remote bots server unreachable";
+    }
+    configRoot = info.configDir;
+    const [err] = await remoteCall("POST", "/write-pack", { botId: bot.agentId, pack: Model.writePack(bot) });
+    if (err != null) {
+      return err;
+    }
+    if (bot.owned === true) {
+      const text = Model.agentMarkdown(bot, F.memoryDir(process, bot.agentId), main, options);
+      if (Utf8.byteLength(text) > 512000) {
+        return "agent prompt is too large";
+      }
+      const [agentErr] = await remoteCall("POST", "/write-agent", { agentId: bot.agentId, contentBase64: Model.base64(text) });
+      return agentErr;
+    }
+    return undefined;
+  }
   await F.home(process);
   const isWindows = (await F.platform(process)) === "windows";
   const env = { BOT_ID: bot.agentId };
@@ -308,6 +467,10 @@ F.write = async function write(process, bot, main, options) {
 F.remove = async function remove(process, agentId) {
   if (!validAgentId(agentId)) {
     return "invalid agent id";
+  }
+  if (remote != null) {
+    const [err] = await remoteCall("POST", "/remove", { agentId });
+    return err;
   }
   const isWindows = (await F.platform(process)) === "windows";
   const env = { BOT_ID: agentId };
@@ -470,7 +633,7 @@ async function baseEnv(process, extra) {
 }
 
 F.pickFiles = async function pickFiles(process, opts) {
-  const isWindows = (await F.platform(process)) === "windows";
+  const isWindows = (await F.localPlatform(process)) === "windows";
   if (!isWindows) {
     return [[], "File picker is currently supported on Windows; paste a note or template instead."];
   }
@@ -494,7 +657,7 @@ F.pickFiles = async function pickFiles(process, opts) {
 };
 
 F.pickSaveFile = async function pickSaveFile(process, defaultName, title) {
-  const isWindows = (await F.platform(process)) === "windows";
+  const isWindows = (await F.localPlatform(process)) === "windows";
   if (!isWindows) {
     return ["", "Save dialog is currently supported on Windows."];
   }
@@ -513,10 +676,6 @@ F.writeKnowledgeDocs = async function writeKnowledgeDocs(process, agentId, docsT
   if (!validAgentId(agentId)) {
     return "invalid agent id";
   }
-  const [env, isWindows, envErr] = await baseEnv(process, { BOT_ID: agentId });
-  if (envErr != null) {
-    return envErr;
-  }
   const lines = [];
   for (const d of docsToWrite ?? []) {
     const fname = Model.knowledgeFileName(d.name);
@@ -525,6 +684,14 @@ F.writeKnowledgeDocs = async function writeKnowledgeDocs(process, agentId, docsT
     }
   }
   lines.push("index.md\t" + Model.base64(Model.knowledgeIndex(allDocs ?? [])));
+  if (remote != null) {
+    const [err] = await remoteCall("POST", "/write-knowledge", { agentId, lines });
+    return err;
+  }
+  const [env, isWindows, envErr] = await baseEnv(process, { BOT_ID: agentId });
+  if (envErr != null) {
+    return envErr;
+  }
   const [err] = await runStdin(process, isWindows ? WIN_WRITE_KNOWLEDGE : POSIX_WRITE_KNOWLEDGE, env, lines.join("\n"));
   return err;
 };
@@ -533,7 +700,35 @@ F.importKnowledgeFiles = async function importKnowledgeFiles(process, agentId, f
   if (!validAgentId(agentId)) {
     return [[], "invalid agent id"];
   }
-  const isWindows = (await F.platform(process)) === "windows";
+  if (remote != null) {
+    // The picked files live on this computer; read them locally and ship their
+    // contents to the companion. The caller writes the index afterwards.
+    const docs = [];
+    const lines = [];
+    for (const p of filePaths ?? []) {
+      const fname = Model.knowledgeFileName(p);
+      if (fname === "") continue;
+      const [text, readErr] = await F.readTextFile(process, p);
+      if (readErr != null) {
+        return [[], readErr];
+      }
+      if (Utf8.byteLength(text) > 524288) {
+        return [[], "file too large (max 512 KB): " + fname];
+      }
+      docs.push({ name: fname, size: Utf8.byteLength(text), content: text });
+      lines.push(fname + "\t" + Model.base64(text));
+    }
+    if (docs.length === 0) {
+      return [[], undefined];
+    }
+    const [err] = await remoteCall("POST", "/write-knowledge", { agentId, lines });
+    if (err != null) {
+      return [[], err];
+    }
+    const now = Date.now();
+    return [docs.map((d) => ({ name: d.name, size: d.size, summary: Model.knowledgeSummary(d.content), addedAt: now })), undefined];
+  }
+  const isWindows = (await F.localPlatform(process)) === "windows";
   if (!isWindows) {
     return [[], "File import requires Windows"];
   }
@@ -574,11 +769,15 @@ F.removeKnowledgeDoc = async function removeKnowledgeDoc(process, agentId, docNa
   if (fname === "") {
     return "invalid document name";
   }
+  const idx = Model.base64(Model.knowledgeIndex(remainingDocs ?? []));
+  if (remote != null) {
+    const [err] = await remoteCall("POST", "/remove-knowledge", { agentId, docName: fname, indexBase64: idx });
+    return err;
+  }
   const [env, isWindows, envErr] = await baseEnv(process, { BOT_ID: agentId, DOC_NAME: fname });
   if (envErr != null) {
     return envErr;
   }
-  const idx = Model.base64(Model.knowledgeIndex(remainingDocs ?? []));
   const [err] = await runStdin(process, isWindows ? WIN_REMOVE_KNOWLEDGE : POSIX_REMOVE_KNOWLEDGE, env, idx);
   return err;
 };
@@ -587,7 +786,14 @@ F.readKnowledgePack = async function readKnowledgePack(process, agentId) {
   if (!validAgentId(agentId)) {
     return [[], "invalid agent id"];
   }
-  const isWindows = (await F.platform(process)) === "windows";
+  if (remote != null) {
+    const [err, json] = await remoteCall("GET", "/knowledge?agentId=" + encodeURIComponent(agentId));
+    if (err != null) {
+      return [[], err];
+    }
+    return [json != null && Array.isArray(json.docs) ? json.docs : [], undefined];
+  }
+  const isWindows = (await F.localPlatform(process)) === "windows";
   if (!isWindows) {
     return [[], undefined];
   }
@@ -608,6 +814,10 @@ F.writeBotSkill = async function writeBotSkill(process, skillId, content) {
   if (!validSkillId(skillId)) {
     return "invalid skill id";
   }
+  if (remote != null) {
+    const [err] = await remoteCall("POST", "/write-skill", { skillId, contentBase64: Model.base64(content) });
+    return err;
+  }
   const [env, isWindows, envErr] = await baseEnv(process, { SKILL_ID: skillId });
   if (envErr != null) {
     return envErr;
@@ -619,6 +829,10 @@ F.writeBotSkill = async function writeBotSkill(process, skillId, content) {
 F.removeBotSkill = async function removeBotSkill(process, skillId) {
   if (!validSkillId(skillId)) {
     return "invalid skill id";
+  }
+  if (remote != null) {
+    const [err] = await remoteCall("POST", "/remove-skill", { skillId });
+    return err;
   }
   const [env, isWindows, envErr] = await baseEnv(process, { SKILL_ID: skillId });
   if (envErr != null) {
@@ -632,7 +846,7 @@ F.writeTextFile = async function writeTextFile(process, filePath, content) {
   if (typeof filePath !== "string" || filePath.trim() === "") {
     return "invalid file path";
   }
-  const isWindows = (await F.platform(process)) === "windows";
+  const isWindows = (await F.localPlatform(process)) === "windows";
   if (!isWindows) {
     return "File export requires Windows";
   }
@@ -644,7 +858,7 @@ F.readTextFile = async function readTextFile(process, filePath) {
   if (typeof filePath !== "string" || filePath.trim() === "") {
     return ["", "invalid file path"];
   }
-  const isWindows = (await F.platform(process)) === "windows";
+  const isWindows = (await F.localPlatform(process)) === "windows";
   if (!isWindows) {
     return ["", "File import requires Windows"];
   }

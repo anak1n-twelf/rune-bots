@@ -27,6 +27,9 @@ const SIZES = { small: 32, medium: 48, large: 60 };
 const draft = { avatar: "cat", material: "solid", color: "#f8a01c", model: "", permission: "ask", base: "build", busy: false };
 let draftEditors = null; // { name, description, instructions } editors, created on first render
 let rootEditor = null;
+let rootEditorSavedRoot = null;
+let remoteUrlEditor = null;
+let remoteTokenEditor = null;
 
 // Host clock for the animation time (the Luau used os.clock()).
 function clockNow() {
@@ -686,6 +689,7 @@ function newDialog(view, _props) {
       name: deps.ctx.CreateEditor(""),
       description: deps.ctx.CreateEditor(""),
       instructions: deps.ctx.CreateEditor(""),
+      agentId: deps.ctx.CreateEditor(""),
     };
   }
   const editors = draftEditors;
@@ -700,6 +704,7 @@ function newDialog(view, _props) {
     ]),
     ui.field({ key: "name", editor: editors.name, placeholder: deps.t("config.name") }),
     ui.field({ key: "description", editor: editors.description, placeholder: deps.t("config.description") }),
+    ui.field({ key: "agentId", editor: editors.agentId, placeholder: deps.t("new.agentId.placeholder") }),
     Panel.multilineField(view, "instructions", editors.instructions, 96, deps.t("config.instructions.placeholder")),
     Panel.avatarGrid(view, draft.avatar, draft.material, draft.color, (id) => {
       draft.avatar = id;
@@ -760,7 +765,9 @@ function newDialog(view, _props) {
         variant: "primary",
         loading: draft.busy,
         onPress: async () => {
-          const name = Model.trim(editors.name.Text());
+          const typedName = Model.trim(editors.name.Text());
+          const adoptId = Model.trim(editors.agentId.Text());
+          const name = typedName !== "" ? typedName : adoptId;
           if (name === "") {
             deps.toast.Show({ title: deps.t("toast.error"), description: deps.t("new.nameRequired"), variant: "error" });
             return;
@@ -772,6 +779,7 @@ function newDialog(view, _props) {
           deps.changed.Fire();
           const made = await deps.createBot({
             name,
+            agentId: adoptId !== "" ? adoptId : undefined,
             description: Model.oneLine(editors.description.Text()),
             instructions: Model.trim(editors.instructions.Text()),
             model: draft.model,
@@ -787,6 +795,7 @@ function newDialog(view, _props) {
             editors.name.SetText("");
             editors.description.SetText("");
             editors.instructions.SetText("");
+            editors.agentId.SetText("");
             dialog.Close();
             deps.openChat(made);
           }
@@ -1552,12 +1561,28 @@ function settings(view, _props) {
   const savedRoot = typeof prefs.botsRoot === "string" ? prefs.botsRoot : "";
   if (rootEditor === null) {
     rootEditor = deps.ctx.CreateEditor(savedRoot);
+    rootEditorSavedRoot = savedRoot;
     rootEditor.Changed.Connect(() => {
       deps.changed.Fire();
     });
-  } else if (rootEditor.Text() === "" && savedRoot !== "") {
+  } else if (savedRoot !== rootEditorSavedRoot) {
+    // The saved value changed elsewhere (e.g. prepareFolder stored the companion
+    // default root): follow it. An emptied field stays empty, so clearing the
+    // folder to save it unset is actually possible.
     rootEditor.SetText(savedRoot);
+    rootEditorSavedRoot = savedRoot;
   }
+  const savedRemoteUrl = typeof prefs.botsRemoteUrl === "string" ? prefs.botsRemoteUrl : "";
+  const savedRemoteToken = typeof prefs.botsRemoteToken === "string" ? prefs.botsRemoteToken : "";
+  if (remoteUrlEditor === null) {
+    remoteUrlEditor = deps.ctx.CreateEditor(savedRemoteUrl);
+    remoteTokenEditor = deps.ctx.CreateEditor(savedRemoteToken);
+  }
+  const saveRemote = async () => {
+    if (typeof deps.setRemoteBots === "function") {
+      await deps.setRemoteBots(remoteUrlEditor.Text(), remoteTokenEditor.Text());
+    }
+  };
   const saveRoot = async () => {
     const path = Model.trim(rootEditor.Text());
     if ((await deps.setBotsRoot(path)) && path !== "") {
@@ -1586,6 +1611,13 @@ function settings(view, _props) {
       ui.settingsRow({ id: "root", title: deps.t("workspace.title"), description: deps.t("workspace.description") }, ui.col({ gap: 8, w: 320 }, [
         ui.field({ key: "botsRoot", editor: rootEditor, w: "full", placeholder: deps.t("workspace.placeholder"), onSubmit: saveRoot }),
         ui.row({ gap: 6, justify: "end" }, rootButtons),
+      ])),
+    ]),
+    ui.settingsList({ title: deps.t("settings.remote.title") }, [
+      ui.settingsRow({ id: "remote", title: deps.t("settings.remote.title"), description: deps.t("settings.remote.description") }, ui.col({ gap: 8, w: 320 }, [
+        ui.field({ key: "botsRemoteUrl", editor: remoteUrlEditor, w: "full", placeholder: deps.t("settings.remote.urlPlaceholder"), onSubmit: saveRemote }),
+        ui.field({ key: "botsRemoteToken", editor: remoteTokenEditor, w: "full", placeholder: deps.t("settings.remote.token"), onSubmit: saveRemote }),
+        ui.row({ gap: 6, justify: "end" }, [ui.button({ text: deps.t("settings.remote.save"), variant: "neutral", onPress: saveRemote })]),
       ])),
     ]),
     ui.settingsList({ title: deps.t("settings.appearance") }, [

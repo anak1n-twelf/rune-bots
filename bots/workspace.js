@@ -95,6 +95,10 @@ W.safeChild = function safeChild(name) {
 };
 
 W.defaultRoot = async function defaultRoot(process) {
+  if (typeof AgentFile.isRemote === "function" && AgentFile.isRemote()) {
+    const info = await AgentFile.remoteInfo();
+    return info != null && typeof info.defaultRoot === "string" ? info.defaultRoot : "";
+  }
   platform = await AgentFile.platform(process);
   const home = await AgentFile.home(process);
   if (home === "") {
@@ -108,6 +112,10 @@ W.defaultRoot = async function defaultRoot(process) {
 W.ensure = async function ensure(process, path) {
   if (path === "" || path.includes("\n") || path.includes("\r")) {
     return "bad path";
+  }
+  if (typeof AgentFile.isRemote === "function" && AgentFile.isRemote()) {
+    const [err] = await AgentFile.remoteCall("POST", "/ensure-dir", { path });
+    return err;
   }
   platform = await AgentFile.platform(process);
   const [err] = await run(process, isWin() ? ENSURE : ENSURE_POSIX, { BOT_DIR: path });

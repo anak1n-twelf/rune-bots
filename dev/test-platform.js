@@ -225,6 +225,29 @@ test("setPlatform(\"windows\") pins the PowerShell backend", async () => {
   assert.equal(await F.platform(fake), "windows");
 });
 
+test("remote mode writes bot files over HTTP instead of spawning", async () => {
+  const F = freshAgentFile();
+  const calls = [];
+  F.setHttp({
+    FetchAsync: async (spec) => {
+      calls.push(spec);
+      return {
+        ok: true, status: 200,
+        json: { ok: true, home: "/home/tester", configDir: "/home/tester/.config/opencode", defaultRoot: "/home/tester/OpenCode Bots", platform: "linux" },
+      };
+    },
+  });
+  F.setRemote({ url: "http://127.0.0.1:8789/", token: "tok" });
+  const fake = new FakeProcess();
+  const err = await F.write(fake, { agentId: "alpha", owned: false, memories: [], archive: [] }, false);
+  assert.equal(err, undefined);
+  assert.equal(fake.specs.length, 0); // nothing spawned locally
+  assert.deepEqual(calls.map((c) => c.url), ["http://127.0.0.1:8789/health", "http://127.0.0.1:8789/write-pack"]);
+  assert.equal(calls[1].headers["x-bots-token"], "tok");
+  assert.equal(calls[1].json.botId, "alpha");
+  F.setRemote(null);
+});
+
 test("configDir honors XDG_CONFIG_HOME", async () => {
   const F = freshAgentFile();
   F.setPlatform("linux");
