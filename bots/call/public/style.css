@@ -64,17 +64,18 @@ svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width:
     radial-gradient(70% 45% at 50% 38%, color-mix(in oklab, var(--bot-glow) 40%, transparent), transparent 70%),
     linear-gradient(180deg, #3b2f27 0%, #241c17 45%, #140f0c 100%); }
 .bokeh { position: absolute; border-radius: 50%; filter: blur(18px); opacity: .55;
-  background: radial-gradient(circle, #ffd29a 0%, transparent 70%); animation: drift 14s ease-in-out infinite alternate; }
+  background: radial-gradient(circle, #ffd29a 0%, transparent 70%); }
+/* The bokeh stays still: drifting it made every glass panel (backdrop-filter) re-blur on every frame, which kept
+   the browser at ~60% of a core with the page idle. */
 .b1 { width: 160px; height: 160px; left: -30px; top: 90px; }
-.b2 { width: 110px; height: 110px; right: 10px; top: 60px; animation-delay: -4s; background: radial-gradient(circle, var(--bot-glow), transparent 70%); }
-.b3 { width: 90px; height: 90px; left: 40%; top: 20px; animation-delay: -8s; opacity: .35; }
-.b4 { width: 200px; height: 200px; right: -60px; top: 330px; animation-delay: -2s; opacity: .3; background: radial-gradient(circle, var(--bot-light), transparent 70%); }
-.b5 { width: 130px; height: 130px; left: 10px; top: 470px; animation-delay: -6s; opacity: .28; }
+.b2 { width: 110px; height: 110px; right: 10px; top: 60px; background: radial-gradient(circle, var(--bot-glow), transparent 70%); }
+.b3 { width: 90px; height: 90px; left: 40%; top: 20px; opacity: .35; }
+.b4 { width: 200px; height: 200px; right: -60px; top: 330px; opacity: .3; background: radial-gradient(circle, var(--bot-light), transparent 70%); }
+.b5 { width: 130px; height: 130px; left: 10px; top: 470px; opacity: .28; }
 .floor { position: absolute; left: -10%; right: -10%; bottom: 0; height: 34%;
   background: radial-gradient(60% 80% at 50% 0%, rgba(255, 210, 160, .16), transparent 70%), linear-gradient(180deg, transparent, rgba(0, 0, 0, .55));
   -webkit-mask-image: linear-gradient(180deg, transparent, #000 40%); mask-image: linear-gradient(180deg, transparent, #000 40%); }
 .vignette { position: absolute; inset: 0; background: radial-gradient(120% 90% at 50% 45%, transparent 55%, rgba(0, 0, 0, .55)); }
-@keyframes drift { to { transform: translate3d(18px, -14px, 0) scale(1.08); } }
 
 /* ---------- Vidrio ---------- */
 .glass-btn, .caption, .sheet, .state-pill, .bot-chip {

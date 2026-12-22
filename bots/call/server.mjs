@@ -14,7 +14,7 @@ import { loadConfig, envPath } from './lib/config.mjs';
 import { loadSettings, saveSettings, keyStatus, parseKeys, writeKeys } from './lib/settings.mjs';
 import { fishClient } from './lib/fish.mjs';
 import { createBridge, cliRunner } from './lib/bridge.mjs';
-import { startOpenCode, listModels, defaultCli } from './lib/ocserve.mjs';
+import { startOpenCode, lazyOpenCode, reapOrphan, listModels, defaultCli } from './lib/ocserve.mjs';
 import { createLlm } from './lib/llm.mjs';
 import { createThink, createAnswers } from './lib/think.mjs';
 import { cardInstructions } from './lib/cardprompt.mjs';
@@ -240,6 +240,7 @@ export const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && !url.pathname.startsWith('/api/')) {
       const full = path.join(pub, url.pathname === '/' ? 'index.html' : url.pathname.slice(1));
       if (!full.startsWith(pub + path.sep) || !existsSync(full)) { res.writeHead(404); return res.end(); }
+      if (path.extname(full) === '.html') oc?.warm?.(); // a call page opened: have OpenCode ready by the first question
       res.writeHead(200, { 'content-type': MIME[path.extname(full)] || 'application/octet-stream', 'cache-control': 'no-store' });
       return res.end(readFileSync(full));
     }
@@ -328,7 +329,7 @@ export const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/bots') return send(res, 200, cfg.bots.map(({ id, name, emoji, customLlm }) => ({ id, name, emoji, customLlm: !!customLlm })));
     if (url.pathname === '/api/models') return send(res, 200, { models: llmModels, default: defaultModel });
-    if (url.pathname === '/api/runebots' && req.method === 'GET') return send(res, 200, loadRuneBots());
+    if (url.pathname === '/api/runebots' && req.method === 'GET') return send(res, 200, loadRuneBots({ fresh: true })); // the one read per call page
     if (url.pathname === '/api/voices' && req.method === 'GET') return send(res, 200, voiceListFor(url.searchParams.get('provider')));
     if (url.pathname === '/api/voice-models' && req.method === 'GET') return send(res, 200, { voiceModels: VOICE_MODELS });
     if (url.pathname === '/api/providers' && req.method === 'GET') return send(res, 200, { fish: !!cfg.key, 'fish-realtime': !!cfg.key, 'opencode-local': !!cfg.key, opencode: !!cfg.key, openai: !!openai, elevenlabs: !!eleven, grok: !!grok, think: thinkReady() });
@@ -692,7 +693,14 @@ if (isMain) {
   let llm = null, think = null;
   try {
     if (!llmModels.length) throw new Error('no se listaron modelos de OpenCode');
-    oc = await startOpenCode({ cli, cwd: path.join(dir, 'voice'), port: Number(process.env.OPENCODE_SERVE_PORT || 4578) });
+    // Started on first use (or when a call page opens) and stopped after OPENCODE_IDLE_MS without use: see lazyOpenCode.
+    const pidFile = path.join(dir, '.opencode-serve.json');
+    await reapOrphan(pidFile);
+    oc = lazyOpenCode({
+      start: () => startOpenCode({ cli, cwd: path.join(dir, 'voice'), port: Number(process.env.OPENCODE_SERVE_PORT || 4578) }),
+      idleMs: Number(process.env.OPENCODE_IDLE_MS) > 0 ? Number(process.env.OPENCODE_IDLE_MS) : 10 * 60_000,
+      pidFile,
+    });
     // The thinking brain of a Rune bot is the bot itself: its real OpenCode agent, with its tools and skills, in its own folder.
     const botFor = (id) => { const rt = id && runeBotRuntime(id); return rt && rt.directory ? { ...rt, name: loadRuneBots().find((b) => b.id === id)?.name } : null; };
     think = createThink({ generate: oc.generate, run: oc.run, botFor, answers, token: process.env.BRIDGE_TOOL_TOKEN || '', models: llmModels, defaultModel, openSession: (o) => oc.createSession(o) }); // one session per call
@@ -700,7 +708,6 @@ if (isMain) {
     if (process.env.BRIDGE_TOOL_TOKEN) {
       llm = createLlm({ generate: oc.generate, token: process.env.BRIDGE_TOOL_TOKEN, models: llmModels, defaultModel });
     }
-    process.on('exit', () => oc.stop());
   } catch (e) { bridgeStatus.ok = false; bridgeStatus.error = String(e?.message || e).slice(0, 160); console.error('OpenCode engine desactivado:', e.message); }
 
   // Optional / legacy OpenCode bridge on its own port (only needed if using cloudflared tunnel webhooks or custom LLM).
