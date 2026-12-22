@@ -65,6 +65,28 @@ function title(word) {
   return word.charAt(0).toUpperCase() + word.slice(1);
 }
 
+// The two styles a Bloub avatar comes in, as the Material row offers them.
+B.STYLES = ["flat", "plush"];
+
+B.style = function style(id) {
+  return Plush.is(id) ? "plush" : "flat";
+};
+
+// The same avatar in the other style, keeping the shape and the expression. A character (Nexo, Vita...) only exists
+// in plush: flat, it becomes the shape it is made from.
+B.withStyle = function withStyle(id, style) {
+  if (B.style(id) === style) {
+    return id;
+  }
+  if (style === "plush") {
+    const { shape, expression } = B.parse(id);
+    return Plush.id(shape, expression);
+  }
+  const { body, face } = Plush.parse(id);
+  const character = Core.PLUSH_CHARACTER_BY_ID.get(body);
+  return B.id(character ? character.shape : body, face === "own" ? "neutral" : face);
+};
+
 B.name = function name(id) {
   if (Plush.is(id)) {
     return Plush.name(id);

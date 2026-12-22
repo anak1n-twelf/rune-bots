@@ -41,7 +41,7 @@ glance.
 Clicking a bot opens its session in the main view, with its avatar, name, usage chips and the composer bound to that
 bot's model and permission. It keeps one OpenCode session, for as long as OpenCode keeps that session.
 
-### Native settings and three avatar families
+### Native settings and two avatar families
 
 ![The bot settings panel](bots/docs/images/profile.png)
 
@@ -49,9 +49,11 @@ The panel is a native Settings page: **Profile**, **Behavior**, **Memory**, **Ro
 the name, avatar, material and colour, pick the model and the **Build** or **Plan** base, set the permission (`Ask`,
 `Read-only`, `Full`) and choose the skills. Saving writes the agent file, so OpenCode reloads it.
 
-The avatar gallery is **Open Bot Avatar v0.5.2** (MIT): 23 shapes, six states each and five materials. Two
-more families, **Bloub** and **Bloub Plush** (MIT), come with an expression picker. The animation pauses when the window
-loses focus.
+The avatar gallery is **Open Bot Avatar v0.5.2** (MIT): 23 shapes, six states each and six materials,
+including **Plush**: fur in any color, with felt eyes that follow the pointer. The second family, **Bloub** (MIT), comes in
+**Flat** and **Plush** with an expression picker. The animation pauses when the window loses focus.
+
+![Every Open Bot Avatar in Plush, and the six materials](bots/docs/images/avatars.png)
 
 ### Routines
 

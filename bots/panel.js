@@ -145,9 +145,9 @@ function swatches(view, current, onPick) {
   return ui.row({ gap: 6, wrap: true }, items);
 }
 
-function materialChips(view, current, onPick) {
+function chips(options, current, onPick) {
   const items = [];
-  for (const material of Avatar.MATERIALS) {
+  for (const material of options) {
     items.push(
       ui.button({
         key: material,
@@ -166,18 +166,44 @@ function materialChips(view, current, onPick) {
 // current avatar until the user switches it; picking inside a tab is what changes the bot.
 let pickerFamily = "oba";
 let pickerFor = null;
+// The style the Bloub tab shows while the bot still wears an Open Bot Avatar; null follows the bot's material.
+let pickerStyle = null;
 
 function familyOf(current) {
   if (pickerFor !== current) {
     pickerFor = current;
-    pickerFamily = Bloub.Plush.is(current) ? "plush" : Bloub.isFlat(current) ? "bloub" : "oba";
+    pickerFamily = Bloub.is(current) ? "bloub" : "oba";
+    pickerStyle = null;
   }
   return pickerFamily;
 }
 
+function bloubStyle(current, material) {
+  if (Bloub.is(current)) {
+    return Bloub.style(current);
+  }
+  return pickerStyle ?? (material === "plush" ? "plush" : "flat");
+}
+
+// The Material row belongs to the tab on screen: the six materials of Open Bot Avatar, or Bloub's Flat and Plush.
+// A Bloub's style is part of its avatar id, so changing it is a pick that keeps the bot's color.
+function materialChips(view, current, material, onMaterial, onPick) {
+  if (familyOf(current) !== "bloub") {
+    return chips(Avatar.MATERIALS, material, onMaterial);
+  }
+  return chips(Bloub.STYLES, bloubStyle(current, material), (style) => {
+    if (Bloub.is(current)) {
+      onPick(Bloub.withStyle(current, style), true);
+      return;
+    }
+    pickerStyle = style;
+    deps.changed.Fire();
+  });
+}
+
 function familyTabs(family) {
   const items = [];
-  for (const id of ["oba", "bloub", "plush"]) {
+  for (const id of ["oba", "bloub"]) {
     items.push(
       ui.button({
         key: id,
@@ -194,20 +220,29 @@ function familyTabs(family) {
   return ui.row({ key: "families", gap: 4 }, items);
 }
 
-// Bloub tab: the 14 shapes wearing the chosen expression, then the 16 expressions. A face change keeps the bot's
-// color (onPick's second argument); another shape takes its own default color, as in Open Bot Avatar.
-function bloubPicker(current, color, onPick) {
-  const inFamily = Bloub.isFlat(current);
-  const { shape, expression } = inFamily ? Bloub.parse(current) : { shape: null, expression: "neutral" };
+// Bloub tab: the shapes wearing the chosen expression, then the expressions. Plush adds the six characters before the
+// 14 shapes, and "own" (a character's own face) before the 16 expressions. A face change keeps the bot's color
+// (onPick's second argument); another shape takes its own default color, as in Open Bot Avatar.
+function bloubPicker(current, style, color, onPick) {
+  const plush = style === "plush";
+  const make = plush ? Bloub.Plush.id : Bloub.id;
+  const bodies = plush ? Bloub.Plush.BODIES : Bloub.SHAPES;
+  let body = null;
+  let face = plush ? "own" : "neutral";
+  if (Bloub.is(current)) {
+    const parts = plush ? Bloub.Plush.parse(current) : Bloub.parse(current);
+    body = plush ? parts.body : parts.shape;
+    face = plush ? parts.face : parts.expression;
+  }
   const rows = [];
-  for (let i = 0; i < Bloub.SHAPES.length; i += 7) {
+  for (let i = 0; i < bodies.length; i += 7) {
     const items = [];
-    for (let j = i; j < Math.min(i + 7, Bloub.SHAPES.length); j++) {
-      const id = Bloub.id(Bloub.SHAPES[j], expression);
-      const selected = Bloub.SHAPES[j] === shape;
+    for (let j = i; j < Math.min(i + 7, bodies.length); j++) {
+      const id = make(bodies[j], face);
+      const selected = bodies[j] === body;
       items.push(
         Sprite.node({
-          key: Bloub.SHAPES[j],
+          key: bodies[j],
           avatar: id,
           material: "flat",
           color: selected ? color : Avatar.defaultColor(id),
@@ -229,77 +264,21 @@ function bloubPicker(current, color, onPick) {
     rows.push(ui.row({ key: "row" + i, gap: 2 }, items));
   }
   const faces = [];
-  for (const face of Bloub.EXPRESSIONS) {
-    faces.push(
-      ui.button({
-        key: face,
-        text: deps.t("bloub.expression." + face),
-        variant: inFamily && face === expression ? "primary" : "neutral",
-        size: "small",
-        onPress: () => {
-          const id = Bloub.id(shape ?? "circle", face);
-          // A face change keeps the shape, so it keeps the bot's color.
-          onPick(id, inFamily);
-        },
-      }),
-    );
-  }
-  return ui.col({ key: "bloub", gap: 8 }, [
-    ui.col({ gap: 2 }, rows),
-    ui.text(deps.t("avatar.expression"), { size: 12, color: "text-weak" }),
-    ui.row({ gap: 4, wrap: true }, faces),
-  ]);
-}
-
-// Plush tab: the six characters and the 14 felt shapes, then the faces, where "own" is a character's own face. Colors
-// work as in Open Bot Avatar: every tile shows its own default color, the selected one the bot's color.
-function plushPicker(current, color, onPick) {
-  const Plush = Bloub.Plush;
-  const inFamily = Plush.is(current);
-  const { body, face } = inFamily ? Plush.parse(current) : { body: null, face: "own" };
-  const rows = [];
-  for (let i = 0; i < Plush.BODIES.length; i += 7) {
-    const items = [];
-    for (let j = i; j < Math.min(i + 7, Plush.BODIES.length); j++) {
-      const id = Plush.id(Plush.BODIES[j], face);
-      const selected = Plush.BODIES[j] === body;
-      items.push(
-        Sprite.node({
-          key: Plush.BODIES[j],
-          avatar: id,
-          material: "flat",
-          color: selected ? color : Avatar.defaultColor(id),
-          state: "idle",
-          size: 34,
-          t: 0,
-          age: 0,
-          still: true,
-          selected,
-          label: Avatar.name(id),
-          help: Avatar.name(id),
-          onPress: () => {
-            onPick(id, selected);
-          },
-        }),
-      );
-    }
-    rows.push(ui.row({ key: "row" + i, gap: 2 }, items));
-  }
-  const faces = [];
-  for (const next of Plush.FACES) {
+  for (const next of plush ? Bloub.Plush.FACES : Bloub.EXPRESSIONS) {
     faces.push(
       ui.button({
         key: next,
         text: deps.t("bloub.expression." + next),
-        variant: inFamily && next === face ? "primary" : "neutral",
+        variant: body !== null && next === face ? "primary" : "neutral",
         size: "small",
         onPress: () => {
-          onPick(Plush.id(body ?? "nexo", next), inFamily);
+          // A face change keeps the shape, so it keeps the bot's color.
+          onPick(make(body ?? bodies[0], next), body !== null);
         },
       }),
     );
   }
-  return ui.col({ key: "plush", gap: 8 }, [
+  return ui.col({ key: "bloub-" + style, gap: 8 }, [
     ui.col({ gap: 2 }, rows),
     ui.text(deps.t("avatar.expression"), { size: 12, color: "text-weak" }),
     ui.row({ gap: 4, wrap: true }, faces),
@@ -319,21 +298,19 @@ function avatarGrid(view, current, material, color, onPick) {
   if (gridWaiting) {
     gridBuild += 1;
   }
-  return view.Memo("avatar-grid", `${family}|${current}|${material}|${color}|${gridBuild}`, () => {
+  const style = family === "bloub" ? bloubStyle(current, material) : "";
+  return view.Memo("avatar-grid", `${family}|${style}|${current}|${material}|${color}|${gridBuild}`, () => {
     Sprite.resetPending();
-    const out = gridBody(family, current, material, color, onPick);
+    const out = gridBody(family, style, current, material, color, onPick);
     gridWaiting = Sprite.pending() > 0;
     return out;
   });
 }
 
-function gridBody(family, current, material, color, onPick) {
+function gridBody(family, style, current, material, color, onPick) {
   {
     if (family === "bloub") {
-      return ui.col({ gap: 8 }, [familyTabs(family), bloubPicker(current, color, onPick)]);
-    }
-    if (family === "plush") {
-      return ui.col({ gap: 8 }, [familyTabs(family), plushPicker(current, color, onPick)]);
+      return ui.col({ gap: 8 }, [familyTabs(family), bloubPicker(current, style, color, onPick)]);
     }
     const rows = [];
     const count = Model.AVATARS.length;
@@ -540,6 +517,9 @@ function profile(view, bot, ed) {
       deps.saveBot(bot.id, { name, description });
     }
   };
+  const pickAvatar = (id, keepColor) => {
+    deps.updateBot(bot.id, { avatarId: id, color: keepColor ? bot.color : Avatar.defaultColor(id) });
+  };
   return ui.settingsList(
     { title: deps.t("config.identity") },
     flatten([
@@ -565,18 +545,15 @@ function profile(view, bot, ed) {
         "avatar",
         deps.t("config.avatar"),
         deps.t("config.avatar.description"),
-        avatarGrid(view, bot.avatarId, material, bot.color, (id, keepColor) => {
-          deps.updateBot(bot.id, { avatarId: id, color: keepColor ? bot.color : Avatar.defaultColor(id) });
-        }),
+        avatarGrid(view, bot.avatarId, material, bot.color, pickAvatar),
       ),
-      // Bloub avatars are flat by design, so the material row only shows for Open Bot Avatar rigs.
-      Avatar.isBloub(bot.avatarId) ? [] : wide(
+      wide(
         "material",
         deps.t("config.material"),
         deps.t("config.material.description"),
-        materialChips(view, material, (next) => {
+        materialChips(view, bot.avatarId, material, (next) => {
           deps.updateBot(bot.id, { material: next });
-        }),
+        }, pickAvatar),
       ),
       wide(
         "color",

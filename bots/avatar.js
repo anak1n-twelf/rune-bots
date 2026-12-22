@@ -8,12 +8,13 @@ const RigData = require("./oba_rigs");
 const Motion = require("./motion");
 const Frame = require("./frame");
 const Bloub = require("./bloub");
+const ObaPlush = require("./oba_plush");
 
 const A = {};
 
 A.order = RigData.order;
 
-A.MATERIALS = ["flat", "solid", "glass", "fuzzy", "metal"];
+A.MATERIALS = ["flat", "solid", "glass", "fuzzy", "metal", "plush"];
 
 A.PALETTE = [
   "#ff6a1a",
@@ -108,7 +109,7 @@ function name(avatarId) {
   return Bloub.is(avatarId) ? Bloub.name(avatarId) : rig(avatarId).name;
 }
 
-// Bloub avatars (bloub.js) are flat by design: they ignore the material.
+// Bloub avatars (bloub.js) carry their own style in the id (flat or plush): they ignore the material.
 A.isBloub = Bloub.is;
 
 // One frame's SVG for any avatar family. `input` is the motion input (seed, time, state, mood, age, gaze, blend).
@@ -118,7 +119,10 @@ function drawFrame(avatarId, material, color, input, size) {
   }
   const theRig = rig(avatarId);
   const pose = Motion.pose({ seed: theRig.seed, time: input.time, state: input.state, mood: input.mood, age: input.age, gaze: input.gaze, blend: input.blend });
-  return Frame.svg(theRig, pose, input.time, size, legible(color), dressers[material] || dressers.flat);
+  if (input.time === 0 && (input.age ?? 0) === 0) {
+    pose.blink = 0; // a still (picker, lists): some rigs would be caught mid-blink
+  }
+  return svg(avatarId, material, color, pose, input.time, size);
 }
 
 A.defaultColor = defaultColor;
@@ -191,12 +195,15 @@ function dresser(material) {
 }
 
 const dressers = {};
-for (const materialName of A.MATERIALS) {
+for (const materialName of A.MATERIALS.filter((name) => name !== "plush")) {
   dressers[materialName] = dresser(materialName);
 }
 
 function svg(avatarId, material, color, pose, time, size) {
   const theRig = rig(avatarId);
+  if (material === "plush") {
+    return ObaPlush.svg(theRig, pose, time, size, legible(color));
+  }
   return Frame.svg(theRig, pose, time, size, legible(color), dressers[material] || dressers.flat);
 }
 

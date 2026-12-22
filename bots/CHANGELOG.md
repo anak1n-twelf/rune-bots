@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.12.0 - 2026-12-21
+
+- **Plush material for Open Bot Avatar:** all 23 avatars now come in fur, in any color, with felt eyes that blink and
+  follow the pointer. Thinking and blocked turn into felt balls and a felt exclamation mark. It also shows in calls.
+- **Bloub is one family with two styles:** the **Bloub Plush** tab is gone; pick **Flat** or **Plush** in the Material
+  row instead. Changing style keeps the shape, expression and color. The six characters exist only in Plush. Bots that
+  already use a Bloub avatar keep it as it was.
+- Fix: an avatar in the picker could be drawn mid-blink, with its eyes closed.
+
 ## 0.11.0 - 2026-12-21
 
 - **Bloub avatars:** two new families beside Open Bot Avatar, **Bloub** (flat) and **Bloub Plush**, with an

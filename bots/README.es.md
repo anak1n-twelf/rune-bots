@@ -24,7 +24,7 @@ memoria y rutinas programadas.
 - **Memoria invisible:** el bot aprende de ti y escribe un comentario HTML que el chat nunca muestra.
 - **Panel nativo** de comportamiento, memoria, equipo y rutinas.
 - **Rutinas** como Automations de OpenCode, con *Run now* y una marca oculta que impide que sus turnos enseñen memoria.
-- **23 avatares animados** con seis estados y cinco materiales.
+- **23 avatares animados** con seis estados y seis materiales, y la familia **Bloub** en Flat y Plush.
 - **Muchos bots, a mano:** una sola línea de altura fija, ordenada por uso, y un chip al final que abre **Todos los
   bots**, una lista con búsqueda para llegar a cualquiera sin mover la lista de sesiones.
 - **Un bot principal** que puede leer y cambiar a los demás con las tools `bots_*`; los bots pueden hablar entre ellos
@@ -127,6 +127,17 @@ marca `[Routine: …]` que el editor oculta y que impide que ese turno enseñe m
 escudo, conejo, cámara, paleta, sombrero de bruja, mando, mancuerna, taza, bombilla, chat, brote, regadera, toro, huevo,
 lupa y pincel. Cada uno con idle, pensando, trabajando, esperando, bloqueado y terminado; la animación se pausa cuando la
 ventana pierde el foco.
+
+El material **Peluche** (Plush) cubre de pelo cualquiera de ellos, en el color del bot, con ojos de fieltro que parpadean
+y siguen el puntero:
+
+![Los seis estados de un gato de peluche](docs/images/plush-states.png)
+
+**Bloub** (MIT, de Jérémy Perret y MeowSora) es la segunda familia: 14 formas con selector de expresión, en **Plano** o
+**Peluche**. Peluche añade seis personajes: Nexo, Vita, Cloe, Malu, Yoshi y Fred. Cambiar de estilo conserva la forma, la
+expresión y el color; un personaje en Plano pasa a ser la forma de la que está hecho.
+
+![Avatares Bloub, planos y de peluche](docs/images/bloub.png)
 
 ## Contexto que cabe
 

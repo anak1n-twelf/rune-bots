@@ -775,6 +775,13 @@ function newDialog(view, _props) {
   }
   const editors = draftEditors;
   const dialog = deps.ctx.GetService("Dialog");
+  const pickAvatar = (id, keepColor) => {
+    draft.avatar = id;
+    if (!keepColor) {
+      draft.color = Avatar.defaultColor(id);
+    }
+    deps.changed.Fire();
+  };
   return ui.col({ gap: 12, pad: 18 }, [
     ui.row({ gap: 14, align: "center" }, [
       Sprite.node({ key: "preview", avatar: draft.avatar, material: draft.material, color: draft.color, state: "idle", age: 0, size: 64, t: clockNow(), pad: 4 }),
@@ -787,19 +794,11 @@ function newDialog(view, _props) {
     ui.field({ key: "description", editor: editors.description, placeholder: deps.t("config.description") }),
     ui.field({ key: "agentId", editor: editors.agentId, placeholder: deps.t("new.agentId.placeholder") }),
     Panel.multilineField(view, "instructions", editors.instructions, 96, deps.t("config.instructions.placeholder")),
-    Panel.avatarGrid(view, draft.avatar, draft.material, draft.color, (id, keepColor) => {
-      draft.avatar = id;
-      if (!keepColor) {
-        draft.color = Avatar.defaultColor(id);
-      }
+    Panel.avatarGrid(view, draft.avatar, draft.material, draft.color, pickAvatar),
+    Panel.materialChips(view, draft.avatar, draft.material, (material) => {
+      draft.material = material;
       deps.changed.Fire();
-    }),
-    Avatar.isBloub(draft.avatar)
-      ? ui.box({ key: "material", h: 0 })
-      : Panel.materialChips(view, draft.material, (material) => {
-        draft.material = material;
-        deps.changed.Fire();
-      }),
+    }, pickAvatar),
     Panel.swatches(view, draft.color, (hex) => {
       draft.color = hex;
       deps.changed.Fire();

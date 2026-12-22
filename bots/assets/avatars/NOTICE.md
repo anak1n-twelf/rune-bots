@@ -15,4 +15,5 @@ What is derived from it:
   `effects.ts`, eye shapes from `eyes.ts`), checked against `renderAvatarSvg` for idle, happy, waiting, working and
   done poses.
 - Not ported: the ribbons that circle a working or finished bot, and the library's WebGL materials. The materials in
-  `avatar.js` (flat, solid, glass, fuzzy, metal) are this plugin's own SVG approximations.
+  `avatar.js` (flat, solid, glass, fuzzy, metal) are this plugin's own SVG approximations. The Plush material
+  (`oba_plush.js`, `oba_plush_assets.js`) is original too: `tools/oba-plush` grows its fur textures from the rigs.

@@ -8,6 +8,7 @@ import { ORDER, defaultColor, rig } from "./avatar/rigs.mjs";
 import { pose as motionPose } from "./avatar/motion.mjs";
 import { svg as frameSvg } from "./avatar/frame.mjs";
 import { MATERIALS, dressFor } from "./avatar/dress.mjs";
+import Plush from "./avatar/plush.mjs";
 
 // The poses the rune-call page asks for, mapped to the states the rigs animate. The rigs have no mouth, so speaking
 // uses `working`: its quick beat, squint and darting gaze read as talk, and its work turn (a head swing every few
@@ -61,8 +62,12 @@ export function renderBotAvatar({ avatarId, material, color } = {}, { size = DEF
   const theRig = rig(avatarId);
   const t = secondsOf(time);
   const thePose = motionPose({ seed: theRig.seed, time: t, state: stateOf(pose), mood: "neutral", age: t });
+  const ink = colorOf(color, theRig);
+  if (material === "plush" && /^#[0-9a-f]{6}$/i.test(ink)) {
+    return Plush.svg(theRig, thePose, t, sizeOf(size), ink);
+  }
   drawn += 1;
-  return frameSvg(theRig, thePose, t, sizeOf(size), colorOf(color, theRig), dressFor(material), "av" + String(drawn) + "_");
+  return frameSvg(theRig, thePose, t, sizeOf(size), ink, dressFor(material), "av" + String(drawn) + "_");
 }
 
 /**
