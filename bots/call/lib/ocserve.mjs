@@ -164,7 +164,8 @@ export function lazyOpenCode({ start, idleMs = 10 * 60_000, pidFile = '', now = 
     lastUse = now();
     if (!current) {
       current = start().then((api) => {
-        if (pidFile) { try { writeFileSync(pidFile, JSON.stringify({ pid: api.pid, base: api.base, password: api.password })); } catch {} }
+        // It holds the server's password, so only this user may read it. `mode` applies to new files only: remove any old one first.
+        if (pidFile) { try { rmSync(pidFile, { force: true }); writeFileSync(pidFile, JSON.stringify({ pid: api.pid, base: api.base, password: api.password }), { mode: 0o600 }); } catch {} }
         return api;
       }, (e) => { current = null; throw e; });
     }

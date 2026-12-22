@@ -20,14 +20,14 @@ El botón `#call` cambia solo de icono/color con `data-state` (verde llamar → 
 ## Datos de los bots reales (rune-bots)
 
 Fuente: base de Rune `opencode.sqlite` en el directorio de datos de Rune (Windows `%APPDATA%\rune-opencode`; Linux `$XDG_DATA_HOME/rune-opencode`, por defecto `~/.local/share/rune-opencode`; macOS `~/Library/Application Support/rune-opencode`), tabla `state`, fila `name='plugin.bots' AND key='bots'`, `value` = JSON `{ "<botId>": BotRecord }`.
-La base está bloqueada por Rune: **copia** `opencode.sqlite` y `opencode.sqlite-wal` a un directorio temporal y abre la copia (solo lectura, `node:sqlite` `DatabaseSync`). Nunca escribas en la base real.
+Se abre la base real en **solo lectura** (`node:sqlite` `DatabaseSync`); solo si eso falla se copian `opencode.sqlite` y `opencode.sqlite-wal` a un directorio temporal y se abre la copia. Nunca escribas en la base real.
 Campos que se exponen (lista blanca, nada más): `id, name, description, avatarId, material, color, model, pinned`.
 Ejemplo real: `bot-fuzzy-nyx` → `{name:"Fuzzy Nyx", description:"Universe Commander", avatarId:"cat", material:"fuzzy", color:"#2b2b33", model:"opencode-go/hy4-flash"}`.
 Respaldo si falla la base: frontmatter de `%USERPROFILE%\.config\opencode\agents\bot-*.md` (`description`, `model`, `color`; nombre desde el id; avatarId `cat`).
 
 ## API (server.mjs, loopback)
 
-- `GET /api/runebots` → `[{id,name,description,avatarId,material,color,model,pinned}]` (fijados primero). Caché 30 s.
+- `GET /api/runebots` → `[{id,name,description,avatarId,material,color,model,pinned}]` (fijados primero). Lee la base una vez, al abrir la página de llamada; esa instantánea sirve para toda la llamada (sin caché temporal ni sondeo). Para ver un cambio hecho en Rune, recarga la página.
 - `POST /api/session` body `{ runeBotId, provider: "fish"|"opencode", model? }` (cabecera `x-rune-call: 1` como hoy).
   - Modelo que piensa = `model` si está en la lista de modelos de OpenCode, si no `bot.model`.
   - `provider:"fish"` → agente nativo (FISH_AGENT_ID / bot `default` de bots.json); `answers.setModel(session, modeloQuePiensa)` para la herramienta think_with_opencode.
@@ -43,7 +43,7 @@ Port del renderizador de rune-bots (`context/bots/avatar.js`, `motion.js`, `fram
 export function renderBotAvatar({ avatarId, material, color }, { size = 256, pose = 'idle', time = 0 } = {}) // -> string <svg…>
 export function mountAvatar(el, bot, { size = 256, animate = true } = {}) // -> { setPose(pose), destroy() }
 ```
-`pose`: `idle | listening | thinking | speaking` (mapear a las poses que tenga el rig; si no hay equivalente, `idle`). Animación con `requestAnimationFrame` a ~12 fps, pausada si `document.hidden`.
+`pose`: `idle | listening | thinking | speaking` (mapear a las poses que tenga el rig; si no hay equivalente, `idle`). Animación con `requestAnimationFrame` a ~12 fps (8 en Linux), pausada si `document.hidden`. Cada pose se dibuja una vez como bucle de 3 s en una tira de canvas y se reproduce de ida y vuelta.
 
 ## Interacción (public/app.js + public/callclient.js)
 

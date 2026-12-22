@@ -1,6 +1,6 @@
 // The real rune-bots, read from Rune's own OpenCode database.
-// Rune keeps %APPDATA%\rune-opencode\opencode.sqlite locked, so we copy it (with its -wal) to a
-// throwaway directory and open that copy read-only. Nothing is ever written to Rune's data.
+// %APPDATA%\rune-opencode\opencode.sqlite is opened read-only; only if that fails is it copied (with its -wal)
+// to a throwaway directory and the copy opened instead. Rune's rows are never modified.
 // Fallback: the frontmatter of %USERPROFILE%\.config\opencode\agents\bot-*.md.
 import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
