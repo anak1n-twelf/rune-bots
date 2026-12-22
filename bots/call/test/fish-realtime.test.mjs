@@ -111,7 +111,7 @@ function wsDial(path, { host = '127.0.0.1' } = {}) {
       'GET ' + path + ' HTTP/1.1\r\n' +
       'Host: ' + host + ':' + port + '\r\n' +
       'Upgrade: websocket\r\nConnection: Upgrade\r\n' +
-      'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n'));
+      'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n')); // gitleaks:allow (the sample nonce of RFC 6455)
     sock.on('data', (chunk) => {
       if (!done) {
         raw = Buffer.concat([raw, chunk]);
@@ -222,7 +222,7 @@ appendThrowingRelay: {
     let raw = Buffer.alloc(0), done = false;
     const cl = { status: 0, messages: [], socket: sock };
     const parser = createFrameParser({ onText: (t) => cl.messages.push(t) });
-    sock.on('connect', () => sock.write('GET /api/fish-realtime/ws?sid=fr_d&t=td HTTP/1.1\r\nHost: 127.0.0.1:' + p2 + '\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n'));
+    sock.on('connect', () => sock.write('GET /api/fish-realtime/ws?sid=fr_d&t=td HTTP/1.1\r\nHost: 127.0.0.1:' + p2 + '\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n')); // gitleaks:allow (the sample nonce of RFC 6455)
     sock.on('data', (chunk) => {
       if (!done) { raw = Buffer.concat([raw, chunk]); const i = raw.indexOf('\r\n\r\n'); if (i < 0) return; done = true; cl.status = Number((raw.subarray(0, i).toString().match(/HTTP\/1\.1 (\d+)/) || [])[1] || 0); const rest = raw.subarray(i + 4); if (rest.length) parser(rest); resolve(cl); return; }
       parser(chunk);

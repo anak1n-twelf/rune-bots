@@ -61,7 +61,7 @@ function wsDial(wsPath, { host = '127.0.0.1' } = {}) {
     let raw = Buffer.alloc(0), done = false;
     const client = { status: 0, messages: [], socket: sock, closed: false };
     const parser = createFrameParser({ onText: (t) => client.messages.push(t), onClose: (c) => { client.closeCode = c; }, onError: () => {} });
-    sock.on('connect', () => sock.write('GET ' + wsPath + ' HTTP/1.1\r\nHost: ' + host + ':' + port + '\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n'));
+    sock.on('connect', () => sock.write('GET ' + wsPath + ' HTTP/1.1\r\nHost: ' + host + ':' + port + '\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n')); // gitleaks:allow (the sample nonce of RFC 6455)
     sock.on('data', (chunk) => {
       if (!done) {
         raw = Buffer.concat([raw, chunk]);
