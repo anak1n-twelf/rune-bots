@@ -53,6 +53,15 @@ not be edited. The rigs, `motion.js` and `frame.js` are modified ports from Type
 materials were not ported. The SVG materials in `avatar.js` are original to Bots and are covered only by the root
 LICENSE.
 
+## Bloub — MIT
+
+The Bloub avatar families (flat and plush) come from **Bloub** by Jérémy Perret and MeowSora,
+https://github.com/meowsora/bloub (MIT), commit `e712fad5e593ee1718ea0973622210b90e2ebb28`, the last one whose plush
+code and artwork are MIT. `bloub_core.js` (engine and plush motion) and `bloub_plush_assets.js` (the original
+textures, downscaled) are generated from it; the full license text is in `assets/bloub/LICENSE` (verbatim, do not
+edit) and the derivation in `assets/bloub/NOTICE.md`. Later upstream plush work (PolyForm Noncommercial) is not
+used. `bloub.js` and `bloub_plush.js` are original to Bots.
+
 ## OpenCode Rune
 
 The plugin runs on the OpenCode Rune host; no host code is bundled here. Its JavaScript API is the

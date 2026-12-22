@@ -106,11 +106,11 @@ metal, flat and fuzzy materials, and the animation pauses when the window loses 
 
 ### Real-time voice calls
 
-Bots can hold real-time voice calls through **Fish Audio**, **OpenAI** (Realtime & GPT-Live), **ElevenLabs Agents**, or
+Bots can hold real-time voice calls through **Fish Audio** (Voice Agents or Realtime), **OpenAI** (Realtime & GPT-Live), **ElevenLabs Agents**, or
 **Grok / xAI**, with optional `think_with_opencode` delegation to the bot's real OpenCode session (tools, skills, and
 memory). Start a call from the green phone pill, the command palette, or by asking the bot (`bots_call`).
 
-- **Where calls open:** Settings › Bots › Calls › **Open calls in**: a phone-sized **Window** (default, always on top,
+- **Where calls open:** Settings › Bots › Calls › **Open calls in**: a phone-sized **Window** (default, from your browser: Chrome, Edge or Brave,
   opened centered over Rune; drag it anywhere), the **Bot's panel**, or the **System browser**. **Phone frame** draws an
   iPhone 14 Pro, Pixel 6 Pro, Galaxy S8 or iPhone 8 around the window, from
   [Devices.css](https://github.com/picturepan2/devices.css) (MIT).

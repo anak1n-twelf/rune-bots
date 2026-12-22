@@ -3,19 +3,21 @@ import { CallClient } from './callclient.mjs';
 import { OpenAIClient } from './openai-provider.mjs';
 import { ElevenLabsClient } from './elevenlabs-provider.mjs';
 import { GrokClient } from './grok-provider.mjs';
+import { FishRealtimeClient } from './fish-realtime-provider.mjs';
+import { inAppWindow, closeAppWindow, onlyOne } from './appwindow.mjs';
 import { darkSelectAll, closeDarkSelect } from './darkselect.mjs';
 
 const $ = (id) => document.getElementById(id);
 darkSelectAll();
 // One facade over the provider clients: they share the same API and events, so the page does not care which one runs.
-const clients = { fish: new CallClient(), openai: new OpenAIClient(), elevenlabs: new ElevenLabsClient(), grok: new GrokClient() };
+const clients = { fish: new CallClient(), 'fish-realtime': new FishRealtimeClient(), openai: new OpenAIClient(), elevenlabs: new ElevenLabsClient(), grok: new GrokClient() };
 let running = null; // the client that owns the live call
 const pick = (p) => clients[clients[p] ? p : 'fish'];
 const client = {
   addEventListener(type, fn) { for (const c of Object.values(clients)) c.addEventListener(type, fn); },
   runebots: () => clients.fish.runebots(),
   models: () => clients.fish.models(),
-  voices: (provider) => (provider === 'openai' || provider === 'elevenlabs' || provider === 'grok' ? fetch(`/api/voices?provider=${provider}`).then((r) => r.json()).catch(() => []) : clients.fish.voices()),
+  voices: (provider) => (provider === 'openai' || provider === 'elevenlabs' || provider === 'grok' || provider === 'fish-realtime' ? fetch(`/api/voices?provider=${provider}`).then((r) => r.json()).catch(() => []) : clients.fish.voices()),
   providers: () => fetch('/api/providers').then((r) => r.json()).catch(() => ({})),
   voiceSample: (id, provider) => (provider === 'elevenlabs' ? fetch(`/api/voice-sample/${id}?provider=elevenlabs`).then((r) => r.json()).then((j) => j.url || '').catch(() => '') : clients.fish.voiceSample(id)),
   start(opts) { running = pick(opts.provider); return running.start(opts); },
@@ -24,18 +26,20 @@ const client = {
   sendText: (t) => running?.sendText(t),
   decide: (id, d) => running?.decide(id, d),
 };
+onlyOne(() => client.stop());
 const phone = $('phone');
 const SHEETS = ['botSheet', 'brainSheet', 'chatSheet'];
 const LS_BOT = 'rune-call.bot';
 const AGENT_LABEL = { initializing: 'Thinking…', listening: 'Listening…', thinking: 'Thinking…', speaking: 'Speaking…' };
-const MODEL_LABEL = { fish: 'Model that thinks', openai: 'Model that thinks', elevenlabs: 'Model that thinks', grok: 'Model that thinks' };
+const MODEL_LABEL = { fish: 'Model that thinks', 'fish-realtime': 'Model that thinks', openai: 'Model that thinks', elevenlabs: 'Model that thinks', grok: 'Model that thinks' };
 const BRAIN_HINT = {
   fish: "Fish's model (Gemma) talks; the bot's OpenCode model thinks in the background and leaves long answers in the chat. Fish bills the call per minute.",
   elevenlabs: "ElevenLabs' model talks; the bot's OpenCode model thinks in the background and leaves long answers in the chat. Uses your ElevenLabs monthly credits.",
   openai: "OpenAI's realtime model talks; the bot's OpenCode model thinks in the background and leaves long answers in the chat. OpenAI bills the call.",
   grok: "Grok's realtime voice model (xAI) talks; the bot's OpenCode model thinks in the background and leaves long answers in the chat. xAI bills the call.",
+  'fish-realtime': "Fish Realtime1-Mini (open weights, Fish's hosted realtime API) talks and decides its own turns; the bot's OpenCode model thinks through long answers via think_with_opencode. Fish bills the session at $1.20/hour.",
 };
-const voiceOf = (p) => (p === 'openai' || p === 'elevenlabs' || p === 'grok' ? p : 'fish');
+const voiceOf = (p) => (p === 'openai' || p === 'elevenlabs' || p === 'grok' || p === 'fish-realtime' ? p : 'fish');
 
 const DEFAULT_OPTIONS = { closeOnHangup: true, autoDial: true, captions: true, openChat: false };
 const store = { bots: [], models: [], voices: [], voiceModels: {}, defaultModel: '', bot: null, provider: 'fish', model: '', state: 'idle', answers: 0, cfg: { voiceId: '', instructions: '', voiceModel: '' }, settings: { options: { ...DEFAULT_OPTIONS }, bots: {} }, avail: {} };
@@ -514,9 +518,12 @@ client.addEventListener('state', (e) => {
   if (e.detail === 'connecting') { callStarted = true; callTranscript = []; callConnectedAt = 0; }
   if (e.detail === 'connected') { callStarted = true; callConnectedAt = Date.now(); }
   if (e.detail !== 'idle' || !callStarted) return;
+  const failed = callErrored;
   callStarted = false;
   callErrored = false;
   flushCallLog();
+  // Its own browser window closes itself; after an error it stays, so the reason can be read.
+  if (inAppWindow && !failed && store.settings.options.closeOnHangup !== false) setTimeout(closeAppWindow, 800);
   // Do not call window.close() here: inside Rune's embedded WebView it destroys the renderer process
   // ("This page stopped working"). plugin.js closes the tab cleanly via browser.close on /api/health.
 });
@@ -544,6 +551,7 @@ $('close').addEventListener('click', () => {
   if (SHEETS.some((id) => !$(id).hidden)) { closeSheets(); return; }
   if (store.state !== 'idle') client.stop();
   // Ask the plugin to close Rune's browser tab cleanly (calling window.close() crashes the embedded WebView).
+  if (inAppWindow) { setTimeout(closeAppWindow, 300); return; } // the call log goes out first (keepalive)
   fetch('/api/close', { method: 'POST', headers: { 'x-rune-call': '1' } }).catch(() => {});
 });
 $('botChip').addEventListener('click', () => openSheet('botSheet'));

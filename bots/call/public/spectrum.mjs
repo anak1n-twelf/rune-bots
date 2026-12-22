@@ -17,7 +17,7 @@ function lighten(hex, amount = 0.55) {
 }
 
 export function createSpectrum(canvas, { bars = 44 } = {}) {
-  const g = canvas.getContext('2d', { alpha: true, desynchronized: true }) || canvas.getContext('2d');
+  const g = canvas.getContext('2d'); // not desynchronized: Chrome on Windows then paints the transparent canvas black
   const half = Math.ceil(bars / 2);
   const level = new Float32Array(bars);
   const an = { mic: null, agent: null }, src = { mic: null, agent: null };

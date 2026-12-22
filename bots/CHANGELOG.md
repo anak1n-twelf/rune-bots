@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.11.0 - 2026-12-21
+
+- **Bloub avatars:** two new families beside Open Bot Avatar, **Bloub** (flat) and **Bloub Plush**, with an
+  **Expression** picker. By Jérémy Perret and MeowSora (MIT).
+- **Fish Realtime:** a new call provider that talks to Fish Audio's realtime API. The API key stays in the local call
+  server and never reaches the page.
+- **Fix: calls had no microphone in the call window.** The page inside a Rune window lives in a private browser context
+  that never receives the saved microphone permission and never asks for it, so restarting OpenCode did not help. The
+  **Window** mode now opens a window of its own from your browser (Chrome, Edge or Brave, no tabs or address bar), over
+  Rune and with the same phone frames. It asks for the microphone once. Without such a browser the call opens as a
+  normal page in the default one. The window is no longer always on top.
+- The title under the bot's name in the panel is easier to read.
+- Avatars in a near-black colour are drawn a little lighter, so they stand out from the dark background.
+- A new call window hangs up and closes the previous one.
+- Hanging up a call that is in the system browser no longer closes the focused tab of Rune's own browser.
+- The bot's voice starts as soon as the microphone is on, also when the page dialed by itself.
+- The black box behind the waveform in Chrome is gone.
+
 ## 0.10.0 - 2026-12-19
 
 ### Call windows

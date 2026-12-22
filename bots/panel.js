@@ -13,6 +13,7 @@ const Model = require("./model");
 const Chat = require("./chat");
 const Sprite = require("./sprite");
 const Avatar = require("./avatar");
+const Bloub = require("./bloub");
 const Motion = require("./motion");
 const Routines = require("./routines");
 const Workspace = require("./workspace");
@@ -161,8 +162,179 @@ function materialChips(view, current, onPick) {
   return ui.row({ gap: 4, wrap: true }, items);
 }
 
+// The avatar picker has one tab per family: Open Bot Avatar rigs and Bloub shapes (bloub.js). The tab follows the
+// current avatar until the user switches it; picking inside a tab is what changes the bot.
+let pickerFamily = "oba";
+let pickerFor = null;
+
+function familyOf(current) {
+  if (pickerFor !== current) {
+    pickerFor = current;
+    pickerFamily = Bloub.Plush.is(current) ? "plush" : Bloub.isFlat(current) ? "bloub" : "oba";
+  }
+  return pickerFamily;
+}
+
+function familyTabs(family) {
+  const items = [];
+  for (const id of ["oba", "bloub", "plush"]) {
+    items.push(
+      ui.button({
+        key: id,
+        text: deps.t("avatar.family." + id),
+        variant: family === id ? "primary" : "ghost",
+        size: "small",
+        onPress: () => {
+          pickerFamily = id;
+          deps.changed.Fire();
+        },
+      }),
+    );
+  }
+  return ui.row({ key: "families", gap: 4 }, items);
+}
+
+// Bloub tab: the 14 shapes wearing the chosen expression, then the 16 expressions. A face change keeps the bot's
+// color (onPick's second argument); another shape takes its own default color, as in Open Bot Avatar.
+function bloubPicker(current, color, onPick) {
+  const inFamily = Bloub.isFlat(current);
+  const { shape, expression } = inFamily ? Bloub.parse(current) : { shape: null, expression: "neutral" };
+  const rows = [];
+  for (let i = 0; i < Bloub.SHAPES.length; i += 7) {
+    const items = [];
+    for (let j = i; j < Math.min(i + 7, Bloub.SHAPES.length); j++) {
+      const id = Bloub.id(Bloub.SHAPES[j], expression);
+      const selected = Bloub.SHAPES[j] === shape;
+      items.push(
+        Sprite.node({
+          key: Bloub.SHAPES[j],
+          avatar: id,
+          material: "flat",
+          color: selected ? color : Avatar.defaultColor(id),
+          state: "idle",
+          size: 34,
+          t: 0,
+          age: 0,
+          still: true,
+          selected,
+          label: Avatar.name(id),
+          help: Avatar.name(id),
+          onPress: () => {
+            // Same as Open Bot Avatar: another shape comes in its own color; the current one keeps the bot's.
+            onPick(id, selected);
+          },
+        }),
+      );
+    }
+    rows.push(ui.row({ key: "row" + i, gap: 2 }, items));
+  }
+  const faces = [];
+  for (const face of Bloub.EXPRESSIONS) {
+    faces.push(
+      ui.button({
+        key: face,
+        text: deps.t("bloub.expression." + face),
+        variant: inFamily && face === expression ? "primary" : "neutral",
+        size: "small",
+        onPress: () => {
+          const id = Bloub.id(shape ?? "circle", face);
+          // A face change keeps the shape, so it keeps the bot's color.
+          onPick(id, inFamily);
+        },
+      }),
+    );
+  }
+  return ui.col({ key: "bloub", gap: 8 }, [
+    ui.col({ gap: 2 }, rows),
+    ui.text(deps.t("avatar.expression"), { size: 12, color: "text-weak" }),
+    ui.row({ gap: 4, wrap: true }, faces),
+  ]);
+}
+
+// Plush tab: the six characters and the 14 felt shapes, then the faces, where "own" is a character's own face. Colors
+// work as in Open Bot Avatar: every tile shows its own default color, the selected one the bot's color.
+function plushPicker(current, color, onPick) {
+  const Plush = Bloub.Plush;
+  const inFamily = Plush.is(current);
+  const { body, face } = inFamily ? Plush.parse(current) : { body: null, face: "own" };
+  const rows = [];
+  for (let i = 0; i < Plush.BODIES.length; i += 7) {
+    const items = [];
+    for (let j = i; j < Math.min(i + 7, Plush.BODIES.length); j++) {
+      const id = Plush.id(Plush.BODIES[j], face);
+      const selected = Plush.BODIES[j] === body;
+      items.push(
+        Sprite.node({
+          key: Plush.BODIES[j],
+          avatar: id,
+          material: "flat",
+          color: selected ? color : Avatar.defaultColor(id),
+          state: "idle",
+          size: 34,
+          t: 0,
+          age: 0,
+          still: true,
+          selected,
+          label: Avatar.name(id),
+          help: Avatar.name(id),
+          onPress: () => {
+            onPick(id, selected);
+          },
+        }),
+      );
+    }
+    rows.push(ui.row({ key: "row" + i, gap: 2 }, items));
+  }
+  const faces = [];
+  for (const next of Plush.FACES) {
+    faces.push(
+      ui.button({
+        key: next,
+        text: deps.t("bloub.expression." + next),
+        variant: inFamily && next === face ? "primary" : "neutral",
+        size: "small",
+        onPress: () => {
+          onPick(Plush.id(body ?? "nexo", next), inFamily);
+        },
+      }),
+    );
+  }
+  return ui.col({ key: "plush", gap: 8 }, [
+    ui.col({ gap: 2 }, rows),
+    ui.text(deps.t("avatar.expression"), { size: 12, color: "text-weak" }),
+    ui.row({ gap: 4, wrap: true }, faces),
+  ]);
+}
+
+// A memo hit reuses the nodes of the build that missed; if that build ran while some tile images were still
+// decoding, their boxes would stay empty for good. So while the last build had pending stills, every render builds
+// again (the image landing re-runs the surface); once all landed, the memo holds.
+let gridBuild = 0;
+let gridWaiting = false;
+
+// onPick(id, keepColor): keepColor is true when the pick keeps the bot's color (a face change, or another shape in
+// the same Bloub family).
 function avatarGrid(view, current, material, color, onPick) {
-  return view.Memo("avatar-grid", `${current}|${material}|${color}`, () => {
+  const family = familyOf(current);
+  if (gridWaiting) {
+    gridBuild += 1;
+  }
+  return view.Memo("avatar-grid", `${family}|${current}|${material}|${color}|${gridBuild}`, () => {
+    Sprite.resetPending();
+    const out = gridBody(family, current, material, color, onPick);
+    gridWaiting = Sprite.pending() > 0;
+    return out;
+  });
+}
+
+function gridBody(family, current, material, color, onPick) {
+  {
+    if (family === "bloub") {
+      return ui.col({ gap: 8 }, [familyTabs(family), bloubPicker(current, color, onPick)]);
+    }
+    if (family === "plush") {
+      return ui.col({ gap: 8 }, [familyTabs(family), plushPicker(current, color, onPick)]);
+    }
     const rows = [];
     const count = Model.AVATARS.length;
     for (let i = 0; i < count; i += 6) {
@@ -191,8 +363,8 @@ function avatarGrid(view, current, material, color, onPick) {
       }
       rows.push(ui.row({ key: "row" + i, gap: 2 }, items));
     }
-    return ui.col({ gap: 2 }, rows);
-  });
+    return ui.col({ gap: 8 }, [familyTabs(family), ui.col({ key: "oba", gap: 2 }, rows)]);
+  }
 }
 
 // A multiline field only takes a press on its own text: the host draws the editor at its content height inside the
@@ -347,7 +519,7 @@ function header(view, bot) {
         bot.description && bot.description !== "" && bot.description !== bot.name
           ? bot.description
           : deps.t("status." + live),
-        MUTED,
+        { ...MUTED, color: "text-weak" }, // the bot's own title: readable over a dark wallpaper too
       ),
     ]),
     deps.call ? callButton(view, bot) : chatButton(view, bot),
@@ -393,11 +565,12 @@ function profile(view, bot, ed) {
         "avatar",
         deps.t("config.avatar"),
         deps.t("config.avatar.description"),
-        avatarGrid(view, bot.avatarId, material, bot.color, (id) => {
-          deps.updateBot(bot.id, { avatarId: id, color: Avatar.defaultColor(id) });
+        avatarGrid(view, bot.avatarId, material, bot.color, (id, keepColor) => {
+          deps.updateBot(bot.id, { avatarId: id, color: keepColor ? bot.color : Avatar.defaultColor(id) });
         }),
       ),
-      wide(
+      // Bloub avatars are flat by design, so the material row only shows for Open Bot Avatar rigs.
+      Avatar.isBloub(bot.avatarId) ? [] : wide(
         "material",
         deps.t("config.material"),
         deps.t("config.material.description"),
@@ -1422,10 +1595,20 @@ const CALL_W = 100;
 const CALL_H = 36;
 const calling = new Set();
 
+// The green phone is an image, and a memo hit keeps the image node it was built with: built while the icon was still
+// decoding, or after the host evicted it from its shared cache of data-URL images (the avatar stills fill it fast),
+// the button showed only its label. So the icon is loaded here every render and the memo rebuilds until it has landed.
+let callIconWait = 0;
+
 function callButton(view, bot) {
   const label = deps.t("call.start", { name: bot.name });
   const busy = calling.has(bot.id);
-  return view.Memo("call-btn:" + bot.id, label + "|" + busy, () => ui.box({
+  const icon = Avatar.loadStill(CALL_ICON);
+  const iconKey = icon === null ? "src" : icon[1] ? "ready:" + String(icon[0]) : "wait" + String(callIconWait++);
+  const iconNode = icon === null
+    ? ui.image({ key: "call-img", src: CALL_ICON, w: 32, h: 32, label })
+    : ui.image({ key: "call-img", image: icon[0], w: 32, h: 32, label });
+  return view.Memo("call-btn:" + bot.id, label + "|" + busy + "|" + iconKey, () => ui.box({
     key: "call",
     w: CALL_W,
     h: CALL_H,
@@ -1454,7 +1637,7 @@ function callButton(view, bot) {
   }, [
     ui.row({ key: "call-face", w: CALL_W, h: CALL_H, pl: 14, pr: 2, gap: 8, align: "center", justify: "end" }, [
       ui.text(deps.t("call.button"), { size: 13, weight: "semibold", color: "text-strong" }),
-      ui.image({ key: "call-img", src: CALL_ICON, w: 32, h: 32, label }),
+      iconNode,
     ]),
   ]));
 }

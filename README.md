@@ -41,7 +41,7 @@ glance.
 Clicking a bot opens its session in the main view, with its avatar, name, usage chips and the composer bound to that
 bot's model and permission. It keeps one OpenCode session, for as long as OpenCode keeps that session.
 
-### Native settings and 23 avatars
+### Native settings and three avatar families
 
 ![The bot settings panel](bots/docs/images/profile.png)
 
@@ -49,8 +49,9 @@ The panel is a native Settings page: **Profile**, **Behavior**, **Memory**, **Ro
 the name, avatar, material and colour, pick the model and the **Build** or **Plan** base, set the permission (`Ask`,
 `Read-only`, `Full`) and choose the skills. Saving writes the agent file, so OpenCode reloads it.
 
-The avatar gallery is **Open Bot Avatar v0.5.2** (MIT): 23 shapes, six states each and five materials. The animation
-pauses when the window loses focus.
+The avatar gallery is **Open Bot Avatar v0.5.2** (MIT): 23 shapes, six states each and five materials. Two
+more families, **Bloub** and **Bloub Plush** (MIT), come with an expression picker. The animation pauses when the window
+loses focus.
 
 ### Routines
 
@@ -187,5 +188,5 @@ the plugin and look at the app. Keep changes small, plain JavaScript on the Psyc
 ## License
 
 MIT. See [`LICENSE`](LICENSE). Third-party work is listed in
-[`bots/THIRD_PARTY_NOTICES.md`](bots/THIRD_PARTY_NOTICES.md): OpenCode base prompts (MIT) and Open Bot Avatar v0.5.2
-(MIT).
+[`bots/THIRD_PARTY_NOTICES.md`](bots/THIRD_PARTY_NOTICES.md): OpenCode base prompts, Open Bot Avatar v0.5.2,
+Bloub and Devices.css (all MIT).

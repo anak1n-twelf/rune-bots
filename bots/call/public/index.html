@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>rune-call</title>
+<meta name="theme-color" content="#141414"><title>rune-call</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -101,8 +101,9 @@
     <h2>Brain &amp; voice</h2>
     <!-- Proveedor guardado = voz + quién habla: fish+provider=fish, fish+opencode=opencode, elevenlabs, openai -->
     <div class="field"><span>Voice</span>
-      <div class="segmented four" role="radiogroup" id="voiceProvider" aria-label="Voice">
+      <div class="segmented five" role="radiogroup" id="voiceProvider" aria-label="Voice">
         <button role="radio" data-value="fish" aria-checked="true">🐟 Fish Audio</button>
+        <button role="radio" data-value="fish-realtime" aria-checked="false">⚡ Fish Realtime</button>
         <button role="radio" data-value="elevenlabs" aria-checked="false">🟣 ElevenLabs</button>
         <button role="radio" data-value="openai" aria-checked="false">🟢 OpenAI</button>
         <button role="radio" data-value="grok" aria-checked="false">Grok</button>

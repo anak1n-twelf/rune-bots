@@ -567,7 +567,7 @@ async function create(fromSession, args) {
     return [undefined, "Give the new bot a name."];
   }
   const count = Object.keys(deps.getBots()).length;
-  const avatarId = typeof args.avatar === "string" && Model.AVATARS.includes(args.avatar)
+  const avatarId = Model.isAvatar(args.avatar)
     ? args.avatar
     : Model.nextAvatar(count);
   const base = args.base === "plan" ? "plan" : "build";

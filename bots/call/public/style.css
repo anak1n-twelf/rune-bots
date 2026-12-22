@@ -196,6 +196,8 @@ svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width:
 .segmented.three { grid-template-columns: repeat(3, 1fr); }
 .segmented.four { grid-template-columns: repeat(4, 1fr); }
 .segmented.four button { font-size: 11.5px; }
+.segmented.five { grid-template-columns: repeat(5, 1fr); }
+.segmented.five button { padding: 9px 3px; font-size: 10.5px; line-height: 1.25; }
 .segmented button:disabled { opacity: .4; cursor: not-allowed; }
 .field { display: grid; gap: 6px; font-size: 13px; color: var(--ink-2); }
 .field select, .composer input { width: 100%; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--glass-line); background: rgba(0, 0, 0, .25); color: var(--ink); font: inherit; }

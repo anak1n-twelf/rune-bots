@@ -3,7 +3,7 @@
 import { readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
 
 export const KEY_NAMES = ['FISH_API_KEY', 'FISH_AGENT_ID', 'OPENAI_API_KEY', 'ELEVENLABS_API_KEY', 'ELEVENLABS_AGENT_ID', 'XAI_API_KEY'];
-export const PROVIDERS = ['fish', 'opencode-local', 'opencode', 'openai', 'elevenlabs', 'grok'];
+export const PROVIDERS = ['fish', 'fish-realtime', 'opencode-local', 'opencode', 'openai', 'elevenlabs', 'grok'];
 export const DEFAULT_OPTIONS = Object.freeze({ closeOnHangup: true, autoDial: true, captions: true, openChat: false });
 const BOT_ID = /^[\w.-]{1,80}$/;
 const MODEL = /^[\w.\/:@-]{0,200}$/;

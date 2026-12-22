@@ -125,6 +125,35 @@ module.exports = plugin.defineWindow((ctx) => {
 	function setBots(nextBots) {
 		bots.Set(nextBots);
 		changed.Fire();
+		provideBotSessions();
+	}
+
+	// Contract "bots.sessions" ({version: 1, sessionIds}): the bot chats, so other plugins can tell them apart. The
+	// separate Call plugin hides its own call entries there while Bots is on (Bots has its own Call for a bot). It goes
+	// away by itself when Bots is turned off or reloads.
+	let botSessionsShare = null;
+	let botSessionsKey = null;
+	function provideBotSessions() {
+		const ids = Model.botSessionIds(getBots());
+		const key = ids.join(",");
+		if (key === botSessionsKey) {
+			return;
+		}
+		botSessionsKey = key;
+		try {
+			botSessionsShare?.Withdraw?.();
+		} catch (e) {
+			// Already withdrawn.
+		}
+		botSessionsShare = null;
+		try {
+			const contracts = ctx.GetService("Contracts");
+			if (contracts != null && typeof contracts.Provide === "function") {
+				botSessionsShare = contracts.Provide("bots.sessions", { version: 1, sessionIds: ids });
+			}
+		} catch (e) {
+			// A host without contracts: Call keeps showing its entries everywhere.
+		}
 	}
 
 	// A record written by an older build or hand-edited may miss fields; fill them once on load so render never indexes
@@ -143,7 +172,7 @@ module.exports = plugin.defineWindow((ctx) => {
 				bot.name = id;
 				dirty = true;
 			}
-			if (typeof bot.avatarId !== "string" || !Model.AVATARS.includes(bot.avatarId)) {
+			if (!Model.isAvatar(bot.avatarId)) {
 				bot.avatarId = "cat";
 				dirty = true;
 			}
@@ -2357,7 +2386,7 @@ module.exports = plugin.defineWindow((ctx) => {
 					enum: ["build", "plan"],
 					description: "Base prompt it inherits: Build or Plan (default build).",
 				},
-				avatar: { type: "string", description: "Optional Open Bot Avatar id, such as cat, ghost, rocket." },
+				avatar: { type: "string", description: "Optional avatar id. Open Bot Avatar: cat, ghost, rocket and the like. Flat Bloub: bloub:<shape>:<expression>, such as bloub:ghost:happy. Plush Bloub: plush:<body>:<face>, such as plush:nexo:own or plush:octopus:curious, where <body> is a character (nexo, vita, cloe, malu, yoshi, fred) or a shape and <face> is an expression or own (the character's own face). Shapes: circle, pebble, squircle, capsule, triangle, hexagon, cloud, droplet, square, diamond, pentagon, ghost, jellyfish, octopus. Expressions: neutral, attentive, surprised, excited, happy, laughing, angry, sad, scared, wary, confused, curious, proud, shy, unimpressed, sleepy." },
 			},
 			required: ["name"],
 			additionalProperties: false,
@@ -2687,6 +2716,8 @@ module.exports = plugin.defineWindow((ctx) => {
 	// The call feature (call/) is internal and optional. `Call` is null when the folder is gone or its module failed
 	// to load; create() sits in a try/catch for a host without one of the services it asks for. Only a host that can
 	// really run it gets the two contributions: the + menu item for the clicked session and the palette command.
+	provideBotSessions();
+
 	call = null;
 	if (Call != null && typeof Call.create === "function") {
 		try {
@@ -2749,10 +2780,10 @@ module.exports = plugin.defineWindow((ctx) => {
 		}
 	}
 	// Settings › Bots › "Open calls in": where every Call entry (the green phone, the composer strip, the menus and the
-	// command) shows the phone page. "window" (default): an always-on-top Rune window centered over Rune (a plugin
-	// Dialog can't host the page); when this host cannot make one the call falls back to the bot's panel. "panel": the
-	// bot opens it in its session's browser pane. "browser": the system browser. Anything else (an older "inapp" or
-	// "dialog") means the window.
+	// command) shows the phone page. "window" (default): a window of its own from the system's browser, over Rune, which
+	// asks for the microphone once and remembers it; without such a browser it is a normal page in the default one.
+	// "panel": the bot opens it in its session's browser pane. "browser": the system browser. Anything else (an older
+	// "inapp" or "dialog") means the window.
 	const CALL_MODES = ["window", "panel", "browser"];
 	function callMode() {
 		const value = getPrefs().callOpenMode;
@@ -2768,13 +2799,14 @@ module.exports = plugin.defineWindow((ctx) => {
 			return;
 		}
 		if (mode === "window" && typeof call.openWindow === "function") {
-			const [ok, why] = await call.openWindow(bot, t("call.window.titleFor", { name: bot.name }), { frame: getPrefs().callFrame });
-			if (ok) {
-				return;
+			const [ok, why] = await call.openWindow(bot, { frame: getPrefs().callFrame });
+			if (!ok) {
+				logCall("call window failed: " + String(why ?? "?").slice(0, 160));
+				await call.openExternal(bot);
 			}
-			logCall("floating window failed: " + String(why ?? "?").slice(0, 160));
-			toast.Show({ title: t("call.window.fallback"), description: why ?? "", variant: "info" });
+			return;
 		}
+		call.calledInTab?.();
 		await askCall(bot);
 	}
 	if (viewDeps.call != null) {
@@ -2782,7 +2814,6 @@ module.exports = plugin.defineWindow((ctx) => {
 		viewDeps.startCall = startCall;
 		viewDeps.callMode = callMode;
 		viewDeps.getPref = (key) => getPrefs()[key];
-		viewDeps.callWindowAvailable = () => typeof call.windowAvailable === "function" && call.windowAvailable() === true;
 	}
 
 	if (call != null && call.available()) {
@@ -2808,7 +2839,7 @@ module.exports = plugin.defineWindow((ctx) => {
 			id: "call",
 			order: 21,
 			title: t("call.menu"),
-			icon: "call-phone",
+			icon: "phone-call",
 			keybind: `${ctx.id}.call`,
 			run: (sessionId) => {
 				const bot = callBot(sessionId);
@@ -2840,7 +2871,7 @@ module.exports = plugin.defineWindow((ctx) => {
 					id: "call",
 					order: 21,
 					title: t("composer.add.call"),
-					icon: "call-phone",
+					icon: "phone-call",
 					run: () => {
 						const bot = callBot(currentRouteSession());
 						if (bot != null) {

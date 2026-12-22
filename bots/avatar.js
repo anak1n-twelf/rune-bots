@@ -7,6 +7,7 @@ const Utf8 = require("./utf8");
 const RigData = require("./oba_rigs");
 const Motion = require("./motion");
 const Frame = require("./frame");
+const Bloub = require("./bloub");
 
 const A = {};
 
@@ -76,6 +77,16 @@ function mix(hex, other, amount) {
 
 A.mix = mix;
 
+// The darkest colours (the palette's near black) are almost the app's own background: the body gets this much light
+// at least, so it still reads as charcoal but stands out. The saved colour and its swatch stay as they are.
+const DARKEST = 0x55;
+function legible(color) {
+  const top = Math.max(...parseHex(color));
+  return top >= DARKEST ? color : mix(color, "#ffffff", (DARKEST - top) / (255 - top));
+}
+
+A.legible = legible;
+
 function rig(avatarId) {
   const id = RigData.loaders[avatarId] ? avatarId : "cat";
   const hit = rigs[id];
@@ -90,11 +101,24 @@ function rig(avatarId) {
 A.rig = rig;
 
 function defaultColor(avatarId) {
-  return rig(avatarId).color;
+  return Bloub.is(avatarId) ? Bloub.defaultColor(avatarId) : rig(avatarId).color;
 }
 
 function name(avatarId) {
-  return rig(avatarId).name;
+  return Bloub.is(avatarId) ? Bloub.name(avatarId) : rig(avatarId).name;
+}
+
+// Bloub avatars (bloub.js) are flat by design: they ignore the material.
+A.isBloub = Bloub.is;
+
+// One frame's SVG for any avatar family. `input` is the motion input (seed, time, state, mood, age, gaze, blend).
+function drawFrame(avatarId, material, color, input, size) {
+  if (Bloub.is(avatarId)) {
+    return Bloub.svg(avatarId, color, input, size);
+  }
+  const theRig = rig(avatarId);
+  const pose = Motion.pose({ seed: theRig.seed, time: input.time, state: input.state, mood: input.mood, age: input.age, gaze: input.gaze, blend: input.blend });
+  return Frame.svg(theRig, pose, input.time, size, legible(color), dressers[material] || dressers.flat);
 }
 
 A.defaultColor = defaultColor;
@@ -173,7 +197,7 @@ for (const materialName of A.MATERIALS) {
 
 function svg(avatarId, material, color, pose, time, size) {
   const theRig = rig(avatarId);
-  return Frame.svg(theRig, pose, time, size, color, dressers[material] || dressers.flat);
+  return Frame.svg(theRig, pose, time, size, legible(color), dressers[material] || dressers.flat);
 }
 
 A.svg = svg;
@@ -209,9 +233,7 @@ function frame(avatarId, material, color, input, size) {
     cache = {};
     cacheCount = 0;
   }
-  const theRig = rig(avatarId);
-  const pose = Motion.pose({ seed: theRig.seed, time: quantized, state: input.state, mood: input.mood, age: input.age, gaze, blend });
-  const url = encode(Frame.svg(theRig, pose, quantized, size, color, dressers[material] || dressers.flat));
+  const url = encode(drawFrame(avatarId, material, color, { time: quantized, state: input.state, mood: input.mood, age: input.age, gaze, blend }, size));
   cache[key] = url;
   cacheCount += 1;
   return url;
@@ -219,30 +241,23 @@ function frame(avatarId, material, color, input, size) {
 
 A.frame = frame;
 
-// Animated frames: every frame is an image the host decodes off the UI thread, so a frame is requested a few steps
-// before its time (a pose is a pure function of time) and the newest loaded frame is shown meanwhile. Stills do not
-// come through here any more: sprite.js serves them as data URLs (Avatar.frame), which the host stores source-keyed
-// on a separate budget, outside the per-plugin VM cap (32 live ids, LRU-evicted on every FromSvg since dev-538).
+// Animated frames: every frame is an image the host decodes off the UI thread. Stills do not come through here:
+// sprite.js serves them as data URLs (Avatar.frame), which the host stores source-keyed on a separate budget,
+// outside the per-plugin VM cap (32 live ids, LRU-evicted on every FromSvg since dev-538).
+//
+// Each sprite (stream key) holds at most two ids: the frame on screen and one frame decoding. A new frame is asked
+// for only when none is in flight, so a slow decode delays the animation instead of piling up requests; and with
+// many sprites at once (a long bots row plus the header and the composer) the ids stay under the cap, where the
+// old lookahead of several frames per sprite made the host evict frames before they had decoded, so some bots
+// never drew at all.
 let images = null;
-const LEAD = 2;
 const BLEND_S = 0.4;
-// Hard budget on live animated ids owned by this module, kept below the host cap so the host never has to evict:
-// our own least recently used entries (never a shown frame) are released first.
+// Our budget of live animated ids, kept below the host cap so the host never has to evict.
 const MAX_LIVE = 28;
-/** @type {Record<string, {id: any, used: number, streamKey: string, step: number}>} */
-const entries = {};
-/** @type {Record<string, any>} */
-const shown = {};
-// The highest step requested per stream key: a settle-triggered re-render inside the same step must not insert
-// again, or every decode starts the next one (the render -> insert -> settle loop).
-/** @type {Record<string, number>} */
-const requested = {};
-/** @type {Record<string, number>} */
-const seenStep = {};
-/** @type {Record<string, string>} */
-const lastVariant = {};
-/** @type {Record<string, number>} */
-const refusals = {};
+// A sprite not drawn for this long releases its ids (its surface went away or it changed key).
+const IDLE_S = 3;
+/** @type {Map<string, {key: string, shown: any, shownPose: string, flight: any, flightPose: string, used: number, advanced: number, refused: number, retryAt: number}>} */
+const streams = new Map();
 // Stream keys with a frame still decoding, mapped to an expiry (module clock seconds): the 12 Hz clock reads this
 // through Avatar.pending() and keeps repainting while a decode is genuinely in flight, but a key whose surface
 // went away expires instead of holding the fleet at 12 Hz forever.
@@ -257,61 +272,65 @@ function setImages(service) {
 
 A.setImages = setImages;
 
-function pendingAdd(streamKey) {
-  pending.set(streamKey, clock() + PENDING_TTL);
-}
-
-function pendingDrop(streamKey) {
-  pending.delete(streamKey);
-}
-
-// Releases one entry's host id and forgets it. The caller picks entries that are safe to drop (never a shown frame).
-function releaseEntry(key) {
-  const entry = entries[key];
-  if (entry === undefined) {
-    return;
+// A still's data URL loaded as a host image: [id, settled]. settled is false while it is still fetching or decoding,
+// so a memoized surface knows to build again once it lands (a memo hit would keep the empty box). null when the
+// image service is not there (tests), and the caller falls back to `src`.
+A.loadStill = function loadStill(src) {
+  if (images == null || typeof images.Load !== "function") {
+    return null;
   }
-  images.Release(entry.id);
-  delete entries[key];
+  const id = images.Load(src);
+  if (id === undefined || id === null) {
+    return null;
+  }
+  const status = images.State(id).status;
+  return [id, status === "loaded" || status === "failed"];
+};
+
+function release(id) {
+  if (id !== undefined && id !== null) {
+    images.Release(id);
+  }
 }
 
-// Keeps the live animated ids at or below MAX_LIVE by releasing the least recently used entries that are not
-// currently shown, so the host-side LRU eviction never fires for ids we still draw.
-function ensureBudget() {
-  let live = Object.keys(entries).length;
-  while (live >= MAX_LIVE) {
-    const keep = new Set(Object.values(shown));
-    let lruKey = null;
-    let lruUsed = Infinity;
-    for (const key of Object.keys(entries)) {
-      const entry = entries[key];
-      if (!keep.has(entry.id) && entry.used < lruUsed) {
-        lruUsed = entry.used;
-        lruKey = key;
-      }
-    }
-    if (lruKey === null) {
-      break;
-    }
-    releaseEntry(lruKey);
-    live -= 1;
+function liveCount() {
+  let n = 0;
+  for (const s of streams.values()) {
+    n += (s.shown !== undefined ? 1 : 0) + (s.flight !== undefined ? 1 : 0);
   }
+  return n;
+}
+
+// Over budget, sprites take turns: one with nothing on screen, or whose frame is older than another's, takes the
+// frame in flight of the sprite that advanced most recently (that one already shows a newer frame and only loses a
+// step). Without this the sprites first in render order always held the slots and the rest froze.
+function makeRoom(self, since) {
+  let pick = null;
+  for (const [key, s] of streams) {
+    if (key !== self && s.flight !== undefined && s.shown !== undefined && s.advanced > since && (pick === null || s.advanced > pick.advanced)) {
+      pick = s;
+    }
+  }
+  if (pick !== null) {
+    release(pick.flight);
+    pick.flight = undefined;
+    pending.delete(pick.key);
+    return true;
+  }
+  return false;
 }
 
 function sweep(now) {
-  if (now - lastSweep < 3) {
+  if (now - lastSweep < 1) {
     return;
   }
   lastSweep = now;
-  const keep = new Set();
-  for (const id of Object.values(shown)) {
-    keep.add(id);
-  }
-  for (const [key, entry] of Object.entries(entries)) {
-    if (now - entry.used > 3 && !keep.has(entry.id)) {
-      images.Release(entry.id);
-      pending.delete(entry.streamKey);
-      delete entries[key];
+  for (const [key, s] of Array.from(streams)) {
+    if (now - s.used > IDLE_S) {
+      release(s.shown);
+      release(s.flight);
+      streams.delete(key);
+      pending.delete(key);
     }
   }
 }
@@ -324,127 +343,83 @@ function stream(avatarId, material, color, input, size, still) {
   const step = Math.floor(input.time * FPS);
   const gaze = input.gaze;
   const streamKey = [avatarId, material, color, String(size), gaze ? "g" : "-"].join("|");
-  let current = undefined;
-  // On a new step, release this key's frames from before the previous step: without this every animated key
-  // keeps ~3 s of history (42 ids at 12 fps) alive against the host cap.
-  if (seenStep[streamKey] === undefined || step > seenStep[streamKey]) {
-    const advancing = seenStep[streamKey] !== undefined;
-    seenStep[streamKey] = step;
-    if (advancing) {
-      for (const key of Object.keys(entries)) {
-        const entry = entries[key];
-        if (entry.streamKey === streamKey && entry.step < step - 1 && entry.id !== shown[streamKey]) {
-          releaseEntry(key);
+  let s = streams.get(streamKey);
+  if (s === undefined) {
+    s = { key: streamKey, shown: undefined, shownPose: "", flight: undefined, flightPose: "", used: now, advanced: 0, refused: 0, retryAt: 0 };
+    streams.set(streamKey, s);
+  }
+  s.used = now;
+  // The frame in flight landed (it becomes the shown one) or was dropped by the host.
+  if (s.flight !== undefined) {
+    const status = images.State(s.flight).status;
+    if (status === "loaded") {
+      release(s.shown);
+      s.shown = s.flight;
+      s.shownPose = s.flightPose;
+      s.flight = undefined;
+      s.advanced = now;
+      pending.delete(streamKey);
+    } else if (status === "failed") {
+      s.flight = undefined;
+      pending.delete(streamKey);
+    }
+  }
+  // A shown frame the host evicted draws as an empty box: forget it, so the caller falls back to the still pose.
+  if (s.shown !== undefined && images.State(s.shown).status === "failed") {
+    s.shown = undefined;
+    s.shownPose = "";
+  }
+  // The pose this render wants. Gaze is quantized to 0.25 so the sidebar's grid of pointer cells reuses frames.
+  const blend = input.blend && input.blend.t < 1 ? input.blend : undefined;
+  const gazeQ = gaze ? (Math.round(gaze.x * 4) / 4).toFixed(2) + "," + (Math.round(gaze.y * 4) / 4).toFixed(2) : "-";
+  const pose = [
+    input.state, input.mood ?? "", String(step), String(Math.floor((input.age ?? 0) * FPS)), gazeQ,
+    blend ? blend.state + "," + blend.t.toFixed(2) : "-",
+  ].join("|");
+  if (s.flight === undefined && pose !== s.shownPose && now >= s.retryAt) {
+    let room = liveCount() < MAX_LIVE;
+    if (room && s.shown !== undefined && streams.size * 2 > MAX_LIVE) {
+      // More sprites than the budget feeds at once: a freed slot goes to the sprite whose frame is oldest, so they
+      // take turns instead of the first ones in render order taking every slot.
+      for (const other of streams.values()) {
+        if (other !== s && other.flight === undefined && other.shown !== undefined && now - other.used < 0.5 && other.advanced < s.advanced - 0.02) {
+          room = false;
+          break;
         }
       }
     }
-  }
-  // A new state, mood, gaze cell or blend is a different pose at the same step: the requested-step guard must not
-  // skip it, or a tile keeps the old variant until an unrelated render (the eyes would not follow the pointer).
-  const gazeNow = gaze ? (Math.round(gaze.x * 4) / 4).toFixed(2) + "," + (Math.round(gaze.y * 4) / 4).toFixed(2) : "-";
-  const variant = [input.state, input.mood ?? "", gazeNow, input.blend ? input.blend.state : "-"].join("|");
-  if (lastVariant[streamKey] !== variant) {
-    lastVariant[streamKey] = variant;
-    requested[streamKey] = step - 1;
-  }
-  // Every animated key holds LEAD+2 ids; past five keys on screen that alone would pass MAX_LIVE, so the prefetch
-  // shrinks to one frame ahead (3 ids per key) and the host still never evicts.
-  const liveKeys = (() => {
-    const seenKeys = new Set();
-    for (const entry of Object.values(entries)) {
-      seenKeys.add(entry.streamKey);
+    if (!room && s.shown === undefined) {
+      room = makeRoom(streamKey, -Infinity);
     }
-    return seenKeys.size;
-  })();
-  const last = still ? 0 : (liveKeys > 5 ? 1 : LEAD);
-  for (let k = 0; k <= last; k++) {
-    const ahead = k / FPS;
-    const blend = input.blend;
-    let shiftedBlend = undefined;
-    if (blend) {
-      const t = blend.t + ahead / BLEND_S;
-      if (t < 1) {
-        shiftedBlend = { state: blend.state, mood: blend.mood, age: blend.age + ahead, t };
-      }
-    }
-    const shifted = {
-      seed: input.seed,
-      time: (step + k) / FPS,
-      state: input.state,
-      mood: input.mood,
-      age: (input.age ?? 0) + ahead,
-      gaze,
-      blend: shiftedBlend,
-    };
-    const key = [
-      streamKey, input.state, input.mood ?? "", String(step + k), String(Math.floor((shifted.age ?? 0) * FPS)),
-      // Quantized to 0.25: the sidebar gaze grid would otherwise multiply entries by its 15 cells.
-      gaze ? (Math.round(gaze.x * 4) / 4).toFixed(2) + "," + (Math.round(gaze.y * 4) / 4).toFixed(2) : "-",
-      shiftedBlend ? shiftedBlend.state + "," + shiftedBlend.t.toFixed(2) : "-",
-    ].join("|");
-    let entry = entries[key];
-    let status = "";
-    let force = false;
-    if (entry !== undefined && k === 0) {
-      status = images.State(entry.id).status;
-      if (status === "failed") {
-        // The host dropped this id (see MAX_LIVE above). Forget the entry and request it again below — once,
-        // bypassing the requested-step guard — while the last shown frame keeps serving meanwhile. With the
-        // budget above this should be rare; it stays as the safety net for surfaces this module did not budget.
-        delete entries[key];
-        pendingDrop(streamKey);
-        entry = undefined;
-        status = "";
-        force = true;
-      }
-    }
-    let attempted = false;
-    if (entry === undefined) {
-      const wantStep = step + k;
-      const reqMax = requested[streamKey] ?? -1;
-      if (force || wantStep > reqMax || (k === 0 && shown[streamKey] === undefined)) {
-        ensureBudget();
-        const theRig = rig(avatarId);
-        const pose = Motion.pose({ seed: theRig.seed, time: shifted.time, state: shifted.state, mood: shifted.mood, age: shifted.age, gaze, blend: shiftedBlend });
-        attempted = true;
-        const id = images.FromSvg(Frame.svg(theRig, pose, shifted.time, size, color, dressers[material] || dressers.flat));
-        if (id !== undefined && id !== null) {
-          entry = { id, used: now, streamKey, step: wantStep };
-          entries[key] = entry;
-          requested[streamKey] = Math.max(reqMax, wantStep);
-          refusals[streamKey] = 0;
+    if (room) {
+      const id = images.FromSvg(drawFrame(avatarId, material, color, {
+        time: step / FPS, state: input.state, mood: input.mood, age: input.age, gaze, blend,
+      }, size));
+      if (id !== undefined && id !== null) {
+        s.refused = 0;
+        if (images.State(id).status === "loaded") {
+          release(s.shown);
+          s.shown = id;
+          s.shownPose = pose;
+          s.advanced = now;
         } else {
-          // The host refused the image outright (store not started): retry at most every ~10 s of steps instead
-          // of refreshing the pending TTL on every render and holding the clock at 12 Hz.
-          refusals[streamKey] = (refusals[streamKey] ?? 0) + 1;
-          if (refusals[streamKey] > 3) {
-            requested[streamKey] = wantStep + FPS * 10;
-          }
+          s.flight = id;
+          s.flightPose = pose;
+        }
+      } else {
+        // The host refused the image outright (store not started): retry every ~10 s instead of on every render.
+        s.refused += 1;
+        if (s.refused > 3) {
+          s.retryAt = now + 10;
         }
       }
-    }
-    if (entry !== undefined) {
-      entry.used = now;
-      if (k === 0) {
-        if (status === "") {
-          status = images.State(entry.id).status;
-        }
-        if (status === "loaded") {
-          current = entry.id;
-          pendingDrop(streamKey);
-        } else {
-          pendingAdd(streamKey);
-        }
-      }
-    } else if (k === 0 && attempted) {
-      pendingAdd(streamKey);
     }
   }
-  if (current !== undefined) {
-    shown[streamKey] = current;
+  if (s.flight !== undefined) {
+    pending.set(streamKey, now + PENDING_TTL);
   }
   sweep(now);
-  return current ?? shown[streamKey];
+  return s.shown;
 }
 
 A.stream = stream;

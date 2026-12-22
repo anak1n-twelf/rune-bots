@@ -46,6 +46,7 @@ assert.deepEqual(Object.keys(health).sort(), ['bridge', 'bridgeError', 'callLogs
 assert.equal(health.ends, 0, 'no hang-ups yet');
 assert.equal(health.closes, 0, 'no explicit closes yet');
 assert.equal(health.callLogs, 0, 'no call logs yet');
+assert.equal((await fetch(base + '/api/open-window', { method: 'POST' })).status, 403, 'other sites cannot open windows');
 assert.equal((await (await fetch(base + '/api/close', { method: 'POST', headers: H })).json()).closes, 1);
 assert.equal((await (await fetch(base + '/api/health')).json()).closes, 1, 'explicit close is counted');
 const logPost = await (await fetch(base + '/api/call-log', { method: 'POST', headers: H, body: JSON.stringify({ botId: 'b1', botName: 'Nyx', provider: 'fish', durationSec: 42, transcript: [{ who: 'you', text: 'Hola' }, { who: 'agent', text: 'Hola!' }] }) })).json();

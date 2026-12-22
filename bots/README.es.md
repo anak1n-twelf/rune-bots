@@ -136,7 +136,7 @@ ventana pierde el foco.
 
 ## Llamadas de voz
 
-Los bots pueden mantener llamadas de voz en tiempo real mediante **Fish Audio**, **OpenAI** (Realtime y GPT-Live),
+Los bots pueden mantener llamadas de voz en tiempo real mediante **Fish Audio** (Voice Agents o Realtime), **OpenAI** (Realtime y GPT-Live),
 **ElevenLabs Agents** o **Grok / xAI**, con delegación opcional (`think_with_opencode`) a la sesión real del bot en
 OpenCode. Inicia una llamada desde el icono verde de teléfono, la paleta de comandos o pidiéndoselo al bot (`bots_call`).
 Las cuatro vías son **sin túnel**: el proveedor ejecuta `think_with_opencode` como **Client Tool** en la página, sobre
@@ -144,7 +144,7 @@ el canal en tiempo real; la página llama al servidor local y la respuesta vuelv
 solo necesita la clave del proveedor: ni URL pública ni puerto expuesto.
 
 **Dónde se abren las llamadas:** Ajustes › Bots › Llamadas › **Abrir las llamadas en**: una **Ventana** del tamaño de un
-teléfono (por defecto, siempre encima, centrada sobre Rune; se puede arrastrar), el **Panel del bot** o el **Navegador
+teléfono (por defecto, de tu navegador: Chrome, Edge o Brave; centrada sobre Rune; se puede arrastrar), el **Panel del bot** o el **Navegador
 del sistema**. **Marco de teléfono** dibuja un iPhone 14 Pro, Pixel 6 Pro, Galaxy S8 o iPhone 8 alrededor de la
 ventana, con [Devices.css](https://github.com/picturepan2/devices.css) (MIT).
 

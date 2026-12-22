@@ -48,6 +48,7 @@ const Utf8 = require("./utf8");
  */
 
 const Prompts = require("./base_prompts");
+const Bloub = require("./bloub");
 
 const M = {};
 
@@ -56,6 +57,11 @@ M.AVATARS = [
   "cat", "ghost", "book", "brain", "rocket", "star", "cloud", "shield", "bunny", "camera", "palette", "witch-hat",
   "controller", "barbell", "mug", "lightbulb", "chat", "sprout", "watering-can", "bull", "egg", "magnifier", "paint-brush",
 ];
+
+// Any avatar id the plugin can draw: an Open Bot Avatar rig or a Bloub id ("bloub:<shape>:<expression>", bloub.js).
+M.isAvatar = function isAvatar(id) {
+  return typeof id === "string" && (M.AVATARS.includes(id) || Bloub.valid(id));
+};
 
 M.PERMISSIONS = ["ask", "readonly", "full"];
 
@@ -172,6 +178,18 @@ M.botForSession = function botForSession(bots, sessionId) {
     }
   }
   return null;
+};
+
+// The bot chats' session ids, sorted and unique, for the "bots.sessions" contract.
+M.botSessionIds = function botSessionIds(bots) {
+  const list = bots == null ? [] : Array.isArray(bots) ? bots : Object.values(bots);
+  const ids = new Set();
+  for (const bot of list) {
+    if (isTable(bot) && typeof bot.sessionId === "string" && bot.sessionId !== "") {
+      ids.add(bot.sessionId);
+    }
+  }
+  return [...ids].sort();
 };
 
 // The compact bot strip above the composer is visible unless the user turned its setting off. A saved prefs object
@@ -1218,7 +1236,7 @@ M.parseTemplate = function parseTemplate(raw) {
     name,
     description: M.oneLine(t.description ?? "").slice(0, 240),
     instructions: String(t.instructions ?? "").slice(0, 32000),
-    avatarId: typeof t.avatarId === "string" && M.AVATARS.includes(t.avatarId) ? t.avatarId : "cat",
+    avatarId: M.isAvatar(t.avatarId) ? t.avatarId : "cat",
     material: typeof t.material === "string" ? t.material : "solid",
     color: typeof t.color === "string" ? t.color : "",
     base: t.base === "plan" ? "plan" : "build",

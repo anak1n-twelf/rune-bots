@@ -10,6 +10,7 @@ const Model = require("./model");
 const Chat = require("./chat");
 const Sprite = require("./sprite");
 const Avatar = require("./avatar");
+const Bloub = require("./bloub");
 const Panel = require("./panel");
 const Workspace = require("./workspace");
 
@@ -337,7 +338,7 @@ function composerBefore(view, props) {
     buttons.push(ui.button({
       key: "call",
       text: deps.t("composer.bot.call"),
-      icon: "call-phone",
+      icon: "phone-call",
       variant: "ghost",
       size: "small",
       onPress: () => {
@@ -786,15 +787,19 @@ function newDialog(view, _props) {
     ui.field({ key: "description", editor: editors.description, placeholder: deps.t("config.description") }),
     ui.field({ key: "agentId", editor: editors.agentId, placeholder: deps.t("new.agentId.placeholder") }),
     Panel.multilineField(view, "instructions", editors.instructions, 96, deps.t("config.instructions.placeholder")),
-    Panel.avatarGrid(view, draft.avatar, draft.material, draft.color, (id) => {
+    Panel.avatarGrid(view, draft.avatar, draft.material, draft.color, (id, keepColor) => {
       draft.avatar = id;
-      draft.color = Avatar.defaultColor(id);
+      if (!keepColor) {
+        draft.color = Avatar.defaultColor(id);
+      }
       deps.changed.Fire();
     }),
-    Panel.materialChips(view, draft.material, (material) => {
-      draft.material = material;
-      deps.changed.Fire();
-    }),
+    Avatar.isBloub(draft.avatar)
+      ? ui.box({ key: "material", h: 0 })
+      : Panel.materialChips(view, draft.material, (material) => {
+        draft.material = material;
+        deps.changed.Fire();
+      }),
     Panel.swatches(view, draft.color, (hex) => {
       draft.color = hex;
       deps.changed.Fire();
@@ -986,6 +991,26 @@ function gallery() {
       items.push(Sprite.node({ key: id, avatar: id, material: "solid", color: Avatar.defaultColor(id), state: "idle", age: 0, size: 36, t: 0, still: true, label: Avatar.name(id), help: Avatar.name(id) }));
     }
     rows.push(ui.row({ key: "row" + String(i + 1), gap: 2 }, items));
+  }
+  // Bloub shapes, each with a different expression so the gallery shows the range.
+  const bloub = Bloub.SHAPES.map((shape, i) => Bloub.id(shape, Bloub.EXPRESSIONS[i % Bloub.EXPRESSIONS.length]));
+  for (let i = 0; i < bloub.length; i += 8) {
+    const items = [];
+    for (let j = i; j <= Math.min(i + 7, bloub.length - 1); j++) {
+      const id = bloub[j];
+      items.push(Sprite.node({ key: id, avatar: id, material: "flat", color: Avatar.defaultColor(id), state: "idle", age: 0, size: 36, t: 0, still: true, label: Avatar.name(id), help: Avatar.name(id) }));
+    }
+    rows.push(ui.row({ key: "bloub" + String(i + 1), gap: 2 }, items));
+  }
+  // Plush characters and felt shapes.
+  const plush = Bloub.Plush.BODIES.map((body) => Bloub.Plush.id(body, "own"));
+  for (let i = 0; i < plush.length; i += 8) {
+    const items = [];
+    for (let j = i; j <= Math.min(i + 7, plush.length - 1); j++) {
+      const id = plush[j];
+      items.push(Sprite.node({ key: id, avatar: id, material: "flat", color: Avatar.defaultColor(id), state: "idle", age: 0, size: 36, t: 0, still: true, label: Avatar.name(id), help: Avatar.name(id) }));
+    }
+    rows.push(ui.row({ key: "plush" + String(i + 1), gap: 2 }, items));
   }
   return ui.col({ gap: 2 }, rows);
 }
@@ -1524,11 +1549,10 @@ function callSections() {
   })));
   // Where calls open: a Bots pref (not a call-server option), so it applies at once and needs no server.
   const modeValue = typeof deps.callMode === "function" ? deps.callMode() : "window";
-  const windowOk = typeof deps.callWindowAvailable !== "function" || deps.callWindowAvailable();
   const modeRow = ui.settingsRow({
     id: "callOpenMode",
     title: deps.t("call.openMode"),
-    description: deps.t(windowOk ? "call.openMode.description" : "call.openMode.noWindow"),
+    description: deps.t("call.openMode.description"),
   }, ui.select({
     key: "callOpenMode",
     value: modeValue,
@@ -1628,7 +1652,7 @@ function settings(view, _props) {
         ui.button({
           text: deps.t(open ? "call.settings.hide" : "call.settings.toggle"),
           variant: open ? "primary" : "ghost",
-          icon: "call-phone",
+          icon: "phone-call",
           onPress: () => {
             const nextId = open ? null : bot.id;
             if (callUi.playingBot != null && callUi.playingBot !== nextId) {

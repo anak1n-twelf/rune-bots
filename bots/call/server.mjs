@@ -9,6 +9,7 @@ import { spawn } from 'node:child_process';
 import { homedir, tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { openAppWindow } from './lib/appwindow.mjs';
 import { loadConfig, envPath } from './lib/config.mjs';
 import { loadSettings, saveSettings, keyStatus, parseKeys, writeKeys } from './lib/settings.mjs';
 import { fishClient } from './lib/fish.mjs';
@@ -22,7 +23,9 @@ import { buildPersona, cleanInstructions, loadBotMemory } from './lib/persona.mj
 import { openaiClient, openaiVoices, buildSession, buildLiveSession, OPENAI_VOICES } from './lib/openai.mjs';
 import { elevenClient, elevenVoices, buildOverrides, ELEVEN_VOICES } from './lib/elevenlabs.mjs';
 import { grokClient, grokVoices, buildGrokSession } from './lib/grok.mjs';
-import { randomUUID } from 'node:crypto';
+import { buildFishRealtimeSession, openFishRealtime, FISH_REALTIME_MODEL, FISH_REALTIME_RATE } from './lib/fish-realtime.mjs';
+import { attachFishRealtimeRelay } from './lib/fish-realtime-relay.mjs';
+import { randomUUID, randomBytes, timingSafeEqual } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 // The plugin folder is a junction/symlink in Rune's data dir: compare real paths or the server believes it was imported.
 const isMain = (() => { try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return process.argv[1] === fileURLToPath(import.meta.url); } })();
@@ -81,6 +84,8 @@ function applyKeys() {
 }
 const openaiCalls = new Map(); // our session id -> OpenAI call id (for hangup)
 const directSessions = new Map(); // our session id -> { runeBotId, botName, voiceId, lang, model, voiceModel, instructions }
+const realtimeSessions = new Map(); // fr_... id -> pending browser relay token + Fish Realtime session (single use)
+const REALTIME_SESSION_TTL = 2 * 60_000; // a relay token must be used within 2 min of POST /api/fish-realtime/session
 let thinkApi = null; // set when the bridge starts: provider-neutral think tool
 let oc = null; // OpenCode serve client, set when the bridge starts
 async function personaForCall(bot, lang, instructions, agentPromptText) {
@@ -117,6 +122,7 @@ const VOICE_MODELS = Object.freeze({
   elevenlabs: ['eleven_v4_turbo', 'eleven_v4', 'eleven_v3_conversational', 'eleven_flash_v2_5', 'eleven_turbo_v2_5', 'eleven_multilingual_v2'],
   openai: ['gpt-live-1.1', 'gpt-live-1', 'gpt-realtime-2.1', 'gpt-realtime-2.1-mini', 'gpt-realtime-1.5', 'gpt-realtime-mini'],
   grok: ['grok-voice-latest', 'grok-voice-3.0'],
+  'fish-realtime': ['realtime-1-mini'],
 });
 const allowedVoiceModel = (provider, v) => (typeof v === 'string' && Array.isArray(VOICE_MODELS[provider]) && VOICE_MODELS[provider].includes(v) ? v : '');
 const promptCache = new Map(); // agentId -> { at, text }: the agent's own system prompt (shared rules + think tool)
@@ -239,6 +245,7 @@ export const server = http.createServer(async (req, res) => {
     }
     if (req.method !== 'GET' && req.headers['x-rune-call'] !== '1') return send(res, 403, { error: 'forbidden' }); // no cross-site posts
     if (url.pathname === '/api/health') return send(res, 200, { ok: true, bridge: bridgeStatus.ok, bridgeError: bridgeStatus.error, think: thinkReady(), ends: endsCount, closes: closeCount, callLogs: callLogs.length, liveAnswers: liveAnswers.length });
+    if (url.pathname === '/api/open-window' && req.method === 'POST') return send(res, 200, { opened: await openAppWindow(server.address().port, await readJson(req)) }); // the call in a browser window of its own
     if (url.pathname === '/api/close' && req.method === 'POST') { closeCount++; return send(res, 200, { ok: true, closes: closeCount }); }
     if (url.pathname === '/api/live-answers' && req.method === 'GET') {
       const since = Math.max(0, Number(url.searchParams.get('since') || 0) || 0);
@@ -324,7 +331,7 @@ export const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/runebots' && req.method === 'GET') return send(res, 200, loadRuneBots());
     if (url.pathname === '/api/voices' && req.method === 'GET') return send(res, 200, voiceListFor(url.searchParams.get('provider')));
     if (url.pathname === '/api/voice-models' && req.method === 'GET') return send(res, 200, { voiceModels: VOICE_MODELS });
-    if (url.pathname === '/api/providers' && req.method === 'GET') return send(res, 200, { fish: !!cfg.key, 'opencode-local': !!cfg.key, opencode: !!cfg.key, openai: !!openai, elevenlabs: !!eleven, grok: !!grok, think: thinkReady() });
+    if (url.pathname === '/api/providers' && req.method === 'GET') return send(res, 200, { fish: !!cfg.key, 'fish-realtime': !!cfg.key, 'opencode-local': !!cfg.key, opencode: !!cfg.key, openai: !!openai, elevenlabs: !!eleven, grok: !!grok, think: thinkReady() });
     if (url.pathname === '/api/diag' && req.method === 'POST') {
       const ev = await readJson(req);
       try { const f = path.join(tmpdir(), 'rune-call-diag.log'); if (existsSync(f) && statSync(f).size > 1e6) writeFileSync(f, ''); appendFileSync(f, new Date().toISOString() + ' ' + JSON.stringify(ev).slice(0, 2000) + String.fromCharCode(10)); } catch {}
@@ -334,8 +341,8 @@ export const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/settings') {
       if (req.method === 'GET') {
         return send(res, 200, { ...loadSettings(settingsFile, voices), catalog: {
-          providers: { fish: !!cfg.key, 'opencode-local': !!cfg.key, opencode: !!cfg.key, openai: !!openai, elevenlabs: !!eleven, grok: !!grok },
-          voices: { fish: voices, openai: openaiVoices(voices), elevenlabs: elevenVoices(voices), grok: grokVoices(voices) }, voiceModels: VOICE_MODELS, models: llmModels, defaultModel,
+          providers: { fish: !!cfg.key, 'fish-realtime': !!cfg.key, 'opencode-local': !!cfg.key, opencode: !!cfg.key, openai: !!openai, elevenlabs: !!eleven, grok: !!grok },
+          voices: { fish: voices, 'fish-realtime': voices, openai: openaiVoices(voices), elevenlabs: elevenVoices(voices), grok: grokVoices(voices) }, voiceModels: VOICE_MODELS, models: llmModels, defaultModel,
         } });
       }
       if (req.method === 'POST') return send(res, 200, saveSettings(settingsFile, await readJson(req), voices));
@@ -602,7 +609,31 @@ export const server = http.createServer(async (req, res) => {
       answers.setLang(sid, voice.lang || 'es');
       return send(res, 200, { session_id: sid, client_secret: r.secret, session: buildGrokSession({ persona, lang: voice.lang, voice: voice.id, model: allowedVoiceModel('grok', voiceModel) }) });
     }
-    const ot = url.pathname.match(/^\/api\/(?:openai|elevenlabs|grok|fish)\/think\/([\w-]+)$/);
+    if (url.pathname === '/api/fish-realtime/session' && req.method === 'POST') { // key stays here: the browser gets a single-use loopback relay token
+      if (!cfg.key) return send(res, 503, { error: 'FISH_API_KEY is not set' });
+      const { runeBotId, model, voiceId, instructions } = await readJson(req);
+      const bot = loadRuneBots().find((b) => b.id === runeBotId);
+      const voice = voices.find((x) => x.id === (voiceId || defaultVoiceFor(runeBotId, 'fish'))) || voices[0];
+      if (!bot) return send(res, 400, { error: 'unknown rune bot' });
+      if (!voice) return send(res, 400, { error: 'unknown voice' });
+      const agent = agentFor('default');
+      const persona = await personaForCall(bot, voice.lang, instructions, agent ? await agentPrompt(agent) : '');
+      let session;
+      try { session = buildFishRealtimeSession({ persona, lang: voice.lang, voice: voice.id, rate: FISH_REALTIME_RATE }); }
+      catch (e) { return send(res, 400, { error: String(e?.message || e) }); }
+      const now = Date.now();
+      for (const [id, s] of realtimeSessions) if (!s.used && now - s.createdAt > REALTIME_SESSION_TTL) realtimeSessions.delete(id);
+      const sid = `fr_${randomUUID().replace(/-/g, '').slice(0, 16)}`;
+      const token = randomBytes(24).toString('hex');
+      realtimeSessions.set(sid, { token, used: false, session, runeBotId, botName: bot.name || bot.id, voiceId: voice.id, lang: voice.lang, createdAt: now, close: null });
+      live.add(sid);
+      const thinking = llmModels.includes(model) ? model : (bot.model || '');
+      if (thinking) answers.setModel(sid, thinking);
+      answers.setBot(sid, runeBotId);
+      answers.setLang(sid, voice.lang || 'es');
+      return send(res, 200, { session_id: sid, model: FISH_REALTIME_MODEL, ws_url: `/api/fish-realtime/ws?sid=${sid}&t=${token}`, first_message: persona.first_message, input_rate: FISH_REALTIME_RATE, output_rate: FISH_REALTIME_RATE });
+    }
+    const ot = url.pathname.match(/^\/api\/(?:openai|elevenlabs|grok|fish-realtime|fish)\/think\/([\w-]+)$/);
     if (ot && req.method === 'POST' && live.has(ot[1])) { // the voice model called think_with_opencode
       if (!thinkApi) return send(res, 503, { status: 'failed', summary: 'The thinking bridge is not running.' });
       const { question, context } = await readJson(req);
@@ -624,7 +655,9 @@ export const server = http.createServer(async (req, res) => {
         const oc = openaiCalls.get(m[2]);
         const isDirect = directSessions.delete(m[2]);
         const isLive = m[2].startsWith('live_'); // GPT-Live WebRTC: the browser sends session.close on the data channel (the /live/sessions/{id}/hangup route is SIP-only)
-        const r = isLive ? { status: 200 } : oc ? await openai.hangup(oc) : (isDirect || m[2].startsWith('el_') || m[2].startsWith('gk_')) ? { status: 200 } : await fish.endSession(m[2]);
+        const rt = realtimeSessions.get(m[2]); // Fish Realtime: closing the relay also closes the upstream socket and stops billing
+        if (rt) { realtimeSessions.delete(m[2]); try { rt.close?.(); } catch {} }
+        const r = isLive ? { status: 200 } : oc ? await openai.hangup(oc) : (isDirect || rt || m[2].startsWith('el_') || m[2].startsWith('gk_')) ? { status: 200 } : await fish.endSession(m[2]);
         openaiCalls.delete(m[2]); live.delete(m[2]); ended.set(m[2], Date.now()); endsCount += 1; while (ended.size > 20) ended.delete(ended.keys().next().value);
         // Best effort and never awaited: the same bot session writes the call summary into the chat after the hangup.
         Promise.resolve(thinkApi?.endCall?.(m[2], { transcript: body.transcript })).catch(() => {});
@@ -634,6 +667,20 @@ export const server = http.createServer(async (req, res) => {
     }
     send(res, 404, { error: 'not found' });
   } catch (e) { send(res, 500, { error: String(e.message || e) }); }
+});
+// Fish Realtime relay: browser <-> loopback WebSocket <-> wss://api.fish.audio/v1/realtime (key never leaves the server).
+attachFishRealtimeRelay(server, {
+  path: '/api/fish-realtime/ws',
+  authorize: (sid, token) => {
+    const s = realtimeSessions.get(sid);
+    if (!s || s.used || Date.now() - s.createdAt > REALTIME_SESSION_TTL) return null;
+    const a = Buffer.from(String(token || ''), 'utf8'), b = Buffer.from(s.token, 'utf8');
+    if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
+    s.used = true;
+    return s;
+  },
+  connect: () => openFishRealtime({ key: cfg.key, api: cfg.api, model: FISH_REALTIME_MODEL }),
+  initial: (s) => [JSON.stringify({ type: 'session.update', session: s.session })],
 });
 if (isMain) server.listen(cfg.port, '127.0.0.1', () => console.log(`rune-call: http://127.0.0.1:${cfg.port}/`));
 

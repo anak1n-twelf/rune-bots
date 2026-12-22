@@ -70,6 +70,9 @@ export class CallClient extends EventTarget {
       const track = mic?.track?.mediaStreamTrack;
       this.#diag('mic: on', { ms: Date.now() - askedAt, label: track?.label, state: track?.readyState, muted: track?.muted, enabled: track?.enabled, settings: track?.getSettings?.() });
       if (track) { this.#emit('track', { kind: 'mic', track }); this.#meter(track); }
+      // A page that dialed by itself may not play sound until it has the microphone: start the agent's voice now.
+      await room.startAudio().catch((e) => this.#diag('audio: blocked', { message: String(e?.message || e) }));
+      this.#diag('audio: ready', { canPlay: room.canPlaybackAudio });
       this.#emit('state', 'connected');
       this.#poll(this.#sid);
     } catch (e) { this.#emit('error', String(e.message || e)); await this.stop(); }
