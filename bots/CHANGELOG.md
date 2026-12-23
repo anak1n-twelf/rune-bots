@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.13.1 - 2026-12-22
+
+- **Windows CLI lookup works on any test host:** `defaultCli` builds its `%LOCALAPPDATA%\Programs` paths with Windows path rules whenever it is asked for `win32`, so the voice call unit tests pass on Linux CI too.
+
 ## 0.13.0 - 2026-12-22
 
 - **Voice calls (call/):**

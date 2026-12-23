@@ -15,7 +15,7 @@ export function defaultCli({ env = process.env, platform = process.platform, exi
   const fromEnv = typeof env.OPENCODE_CLI === 'string' ? env.OPENCODE_CLI.trim() : '';
   if (fromEnv) return fromEnv;
   if (platform === 'win32' && env.LOCALAPPDATA) {
-    const found = WINDOWS_CLI.map((parts) => path.join(env.LOCALAPPDATA, 'Programs', ...parts)).find((file) => exists(file));
+    const found = WINDOWS_CLI.map((parts) => path.win32.join(env.LOCALAPPDATA, 'Programs', ...parts)).find((file) => exists(file));
     if (found) return found;
   }
   return 'opencode';
