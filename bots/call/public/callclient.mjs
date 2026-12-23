@@ -1,10 +1,11 @@
 // CallClient: all call logic, no DOM beyond audio elements. Reusable by the Rune plugin page.
-import { Room, RoomEvent } from 'https://esm.sh/livekit-client@2.26.2';
 async function micPermission() {
   try { return (await navigator.permissions.query({ name: 'microphone' })).state; } catch (e) { return 'unknown: ' + String(e?.message || e); }
 }
 export class CallClient extends EventTarget {
-  #room = null; #sid = null; #base;
+  // Loaded for the call, so a page whose copy fails to load still works with the other providers.
+  static loader = () => import('./vendor/livekit-client.mjs');
+  #room = null; #sid = null; #base; #starting = false;
   constructor(base = '') { super(); this.#base = base; }
   get active() { return !!this.#room; }
   #emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
@@ -17,8 +18,15 @@ export class CallClient extends EventTarget {
   voices() { return this.#api('/api/voices').then((r) => (r.ok && Array.isArray(r.data) ? r.data : [])); }
   voiceSample(id) { return this.#api(`/api/voice-sample/${id}`).then((r) => (r.ok ? r.data.url || '' : '')); }
   async start({ runeBotId, provider, model, voiceId, voiceModel, instructions } = {}) {
-    if (this.#room) return;
+    if (this.#room || this.#starting) return;
+    this.#starting = true;
+    try { await this.#start({ runeBotId, provider, model, voiceId, voiceModel, instructions }); } finally { this.#starting = false; }
+  }
+  async #start({ runeBotId, provider, model, voiceId, voiceModel, instructions }) {
     this.#emit('state', 'connecting');
+    let Room, RoomEvent;
+    try { ({ Room, RoomEvent } = await CallClient.loader()); } // before the session, which is billed once it exists
+    catch (e) { this.#emit('error', `voice library: ${String(e?.message || e)}`); this.#emit('state', 'idle'); return; }
     const r = await this.#api('/api/session', { runeBotId, provider, model, voiceId, voiceModel, instructions });
     if (!r.ok) { this.#emit('error', `session ${r.status}: ${JSON.stringify(r.data)}`); this.#emit('state', 'idle'); return; }
     this.#sid = r.data.session_id;

@@ -37,7 +37,7 @@ const BOTS_ROOT = process.env.BOTS_ROOT || path.join(HOME, 'OpenCode Bots');
 const OPENCODE_URL = process.env.BOTS_OPENCODE_URL || '';
 const OPENCODE_PASSWORD = process.env.BOTS_OPENCODE_PASSWORD || '';
 const PLATFORM = process.platform === 'win32' ? 'windows' : 'linux';
-const MAX_BODY = 64 * 1024 * 1024;
+const MAX_BODY = Number(process.env.BOTS_REMOTE_MAX_BODY) || 64 * 1024 * 1024;
 const MAX_KNOWLEDGE_FILE = 524288;
 
 const sha = (s) => createHash('sha256').update(String(s)).digest();
@@ -122,11 +122,13 @@ function handleWritePack(body) {
   rejectSymlink(topics);
   writeAtomic(path.join(dir, 'MEMORY.md'), mem);
   writeAtomic(path.join(dir, 'archive.md'), arch);
+  for (const t of topicFiles) writeAtomic(confined(topics, path.join(topics, t.name)), t.data);
+  // Only now the topics the pack no longer has: a failure above leaves the old ones in place.
+  const kept = new Set(topicFiles.map((t) => t.name.toLowerCase()));
   for (const entry of fs.readdirSync(topics)) {
-    if (!entry.endsWith('.md')) continue;
+    if (!entry.endsWith('.md') || kept.has(entry.toLowerCase())) continue;
     unlinkIfExists(confined(topics, path.join(topics, entry)));
   }
-  for (const t of topicFiles) writeAtomic(confined(topics, path.join(topics, t.name)), t.data);
   return { ok: true };
 }
 
@@ -323,15 +325,25 @@ function sendJson(res, code, obj) {
 }
 
 const server = http.createServer((req, res) => {
-  const url = new URL(req.url || '/', 'http://x');
+  let url;
+  try { url = new URL(req.url || '/', 'http://x'); } catch { return sendJson(res, 400, { error: 'bad request' }); }
   const route = req.method + ' ' + url.pathname;
   const finish = (code, obj) => { console.log(route + ' ' + code); sendJson(res, code, obj); };
   if (!authed(req)) return finish(401, { error: 'unauthorized' });
   const jsonBody = (done) => {
-    let data = '';
-    req.on('data', (d) => { data += d; if (data.length > MAX_BODY) req.destroy(); });
+    // Joined as bytes: a character can be split between two chunks.
+    let chunks = [];
+    let bytes = 0;
+    req.on('data', (d) => {
+      bytes += d.length;
+      if (bytes <= MAX_BODY) { chunks.push(d); return; }
+      if (chunks) { chunks = null; res.once('finish', () => req.destroy()); finish(413, { error: 'too large' }); }
+    });
     req.on('end', () => {
-      try { done(JSON.parse(data || '{}')); } catch { done(null); }
+      if (!chunks) return;
+      let body = null;
+      try { body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch { /* answered as bad json */ }
+      done(body);
     });
   };
   try {

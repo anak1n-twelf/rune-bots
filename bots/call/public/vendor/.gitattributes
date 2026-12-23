@@ -1,0 +1,2 @@
+# Byte for byte: their hashes are in README.md.
+*.mjs -text

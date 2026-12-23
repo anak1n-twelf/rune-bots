@@ -46,9 +46,10 @@ let deps = null;
 /** @type {Record<string, any>} */
 const exchanges = {};
 // The chain a bot's session is answering, set as a teammate's message is delivered into it.
-/** @type {Record<string, {chain: string, depth: number, at: number, asker: string|undefined}>} */
+/** @type {Record<string, {session: string, chain: string, depth: number, at: number, asker: string|undefined}>} */
 const sessionChain = {};
-/** @type {Record<string, number>} */
+// Messages sent in each chain, and when the last one was.
+/** @type {Record<string, {count: number, at: number}>} */
 const chainCount = {};
 /** @type {any[]} */
 const activity = [];
@@ -249,7 +250,29 @@ async function deliver(exchange, text) {
   }
 }
 
-function finishLate(exchange) {
+// The exchange is over: the bot that was answering is no longer in that chain, so what the user asks it next starts
+// clean. A newer message delivered to it since then keeps its own entry.
+function leaveChain(entry) {
+  if (sessionChain[entry.session] === entry) {
+    delete sessionChain[entry.session];
+  }
+}
+
+// A chain nobody has written in for CHAIN_TTL_S cannot be continued: its bookkeeping goes.
+function dropOldChains(now) {
+  for (const [id, entry] of Object.entries(chainCount)) {
+    if (now - entry.at >= CHAIN_TTL_S) {
+      delete chainCount[id];
+    }
+  }
+  for (const [id, entry] of Object.entries(sessionChain)) {
+    if (now - entry.at >= CHAIN_TTL_S) {
+      delete sessionChain[id];
+    }
+  }
+}
+
+function finishLate(exchange, entry) {
   task.spawn(async () => {
     const started = clock();
     const target = deps.getBots()[exchange.to];
@@ -260,12 +283,14 @@ function finishLate(exchange) {
         if (step(exchange, { kind: "reply", text: reply }, clock()) === "deliver") {
           await deliver(exchange, reply);
         }
+        leaveChain(entry);
         delete exchanges[exchange.id];
         return;
       }
     }
     step(exchange, { kind: "timeout", late: true }, clock());
     log("error", exchange.to, exchange.from, "no reply within 10 minutes");
+    leaveChain(entry);
     delete exchanges[exchange.id];
   });
 }
@@ -298,6 +323,7 @@ async function ask(fromSession, toRef, message, wait) {
   }
   // The chain: continue the one this session is answering, or start one.
   const now = clock();
+  dropOldChains(now);
   const current = sessionChain[fromSession];
   let chain;
   let depth;
@@ -319,8 +345,9 @@ async function ask(fromSession, toRef, message, wait) {
     return [undefined, "This conversation between bots is already " + String(MAX_DEPTH) + " bots deep. Answer with what "
       + "you have instead of asking another bot."];
   }
-  chainCount[chain] = (chainCount[chain] ?? 0) + 1;
-  if (chainCount[chain] > MAX_PER_CHAIN) {
+  const sent = (chainCount[chain]?.count ?? 0) + 1;
+  chainCount[chain] = { count: sent, at: now };
+  if (sent > MAX_PER_CHAIN) {
     log("blocked", from ? from.id : undefined, to.id, "too many messages in one chain: " + message);
     return [undefined, "Too many messages between bots for one request. Answer with what you have."];
   }
@@ -333,7 +360,8 @@ async function ask(fromSession, toRef, message, wait) {
   }
   const data = isTable(json) && isTable(json.data) ? json.data : json;
   const afterMessage = isTable(data) && typeof data.id === "string" ? data.id : "";
-  sessionChain[to.sessionId] = { chain, depth, at: now, asker: from ? from.id : undefined };
+  const entry = { session: to.sessionId, chain, depth, at: now, asker: from ? from.id : undefined };
+  sessionChain[to.sessionId] = entry;
   const exchange = {
     id: Model.newId("ex-"),
     chain,
@@ -348,7 +376,7 @@ async function ask(fromSession, toRef, message, wait) {
   log("ask", exchange.from, to.id, message);
   if (!wait) {
     step(exchange, { kind: "timeout", late: true }, now);
-    finishLate(exchange);
+    finishLate(exchange, entry);
     return [to.name + " got your message. Its reply will be delivered to this chat when it is ready.", undefined];
   }
   while (clock() - now < WAIT_S) {
@@ -358,13 +386,14 @@ async function ask(fromSession, toRef, message, wait) {
       // Cap the reply before it becomes this tool's result, so its full text never enters the asker's session.
       const trimmed = trimReply(reply, replyMax());
       step(exchange, { kind: "reply", text: trimmed }, clock());
+      leaveChain(entry);
       delete exchanges[exchange.id];
       log("reply", to.id, exchange.from, trimmed);
       return [to.name + " replied:\n\n" + trimmed, undefined];
     }
   }
   step(exchange, { kind: "timeout", late: false }, clock());
-  finishLate(exchange);
+  finishLate(exchange, entry);
   return [to.name + " is still working on it. Its reply will be delivered to this chat when it is ready; carry on "
     + "with other work meanwhile.", undefined];
 }

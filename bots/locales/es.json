@@ -27,6 +27,7 @@
   "settings.remote.urlPlaceholder": "http://127.0.0.1:8789",
   "settings.remote.token": "Token",
   "settings.remote.save": "Guardar servidor",
+  "settings.remote.tokenPlain": "Este sistema no tiene un llavero disponible, así que el token queda sin cifrar en los ajustes del plugin.",
   "settings.avatars": "Avatares",
   "settings.avatars.description": "Open Bot Avatar de Dominik Scholz (MIT) y Bloub de Jérémy Perret y MeowSora (MIT). La forma es la identidad; el color es solo una opción de render.",
   "toast.error": "Bots",

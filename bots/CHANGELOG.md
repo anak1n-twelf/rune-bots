@@ -1,5 +1,69 @@
 # Changelog
 
+## 0.13.0 - 2026-12-22
+
+- **Voice calls (call/):**
+  - On Windows the voice agent's OpenCode CLI is now found where the apps actually install it (OpenCode Rune or
+    ai.opencode.desktop under %LOCALAPPDATA%\Programs, then the older resources folder, then `opencode` on PATH), so
+    "thinking" works out of the box. If OpenCode stops, the server notices and starts it again with a growing wait.
+  - Finished answers and call transcripts no longer stop arriving after 100 answers or 50 calls: the server now
+    counts items with IDs that only grow, and the plugin follows them from events the server sends instead of asking
+    every 0.8 s. The server the app starts leaves after 10 minutes with nothing using it (when no tunnel bridge is on),
+    and the app starts it again on demand.
+  - The call page no longer reads Rune's SQLite database (and copies ~37 MB every 30 s): the plugin sends the bot list
+    it already has, and changes that do not affect calls send nothing.
+  - The voice libraries (livekit-client 2.26.2 and @elevenlabs/client 0.16.0) now ship inside the plugin
+    (`public/vendor/`), with their licence notices and hashes, and the page sends a Content-Security-Policy. Nothing is
+    loaded from a CDN.
+  - Long calls save their transcript in parts of at most 40 KB and the server joins them, so calls over the 64 KB
+    keepalive limit are no longer lost; the page warns if the transcript could not be saved.
+  - On hang-up, the call tab that belongs to that bot is closed, not whichever Rune browser tab happens to have the
+    keyboard.
+  - Programs the call server starts (OpenCode, the browser, the bridge CLI) no longer inherit the provider keys
+    loaded from `call/.env` or the bridge token. Keys set for the whole system still reach OpenCode.
+  - Grok calls now draw the microphone in the audio spectrum.
+  - The call server's diagnostic log starts over at 1 MB instead of growing without limit.
+  - Request bodies are joined as bytes and answered with 413 when too large, including in the remote bots companion;
+    remote mode runs local file scripts with the local computer's shell and keeps accents in PowerShell output.
+
+- **Bots files and routines:**
+  - Saving a bot writes memory, topics and the agent file in one process instead of two. Files whose contents did not
+    change are left untouched (OpenCode no longer reloads the agent for nothing), writes go through a temporary file,
+    and old topics are deleted only after the new ones are safely on disk; a failed write no longer costs the rest.
+  - Accents and emoji survive in file dialogs, knowledge imports and file reads/writes on Windows PowerShell.
+  - File dialogs stay open for up to 30 minutes instead of being cut off with the old 20 s process timeout.
+  - "Every N hours" routines accept only whole hours from 1 to 168: `0.5` and `1.5` are refused instead of becoming
+    "0 hours" and "1 hours".
+  - UTF-8 helpers (byte length, cut, base64) are about twice as fast and PowerShell scripts are encoded once.
+
+- **Lighter animation and redraws:** idle bots keep breathing, but only the avatars on screen do the work. Bots
+  sleeping in the tray, the gallery and layout preview, fleet rows and closed panels no longer rebuild on every frame,
+  and with no animated avatar visible the clock only checks once a second. Bot states follow the app's session events
+  instead of a 12 Hz poll.
+- **Remote server token in the system keyring:** the token is now kept through Rune's Secrets service instead of
+  in plain text in the plugin preferences, and its field is masked. An existing token moves on first load (checked
+  and read back before the old copy is removed); when the system has no keyring the plugin says so and keeps the old
+  behaviour. `plugin.toml` adds the `secrets` capability.
+- **Fixes:**
+  - Picking an avatar after switching to another bot with the same look now edits the bot whose panel is open.
+  - Changes made while a bot's first chat or new conversation is being created (name, server key) are kept.
+  - The phone button in a panel opened before its chat existed now uses the bot's current chat instead of creating a
+    second one.
+  - Two bots with the same avatar, material, colour and size animate independently.
+  - Saving a bot-owned skill no longer fails after writing the skill, and the list refreshes.
+  - A bot that finished answering a teammate is released from that chain, so the user asking it to write back is not
+    refused as a ping-pong.
+  - Saving a subagent routine waits for an in-progress file write instead of rewriting the files alongside it.
+  - Edits to the open-work list are written to the agent file right away (after the usual short debounce).
+  - The new-bot dialog leaves its Create button usable when creation fails.
+  - Knowledge files and own skills stored as objects now reload as lists and are not lost on the next save.
+  - EdgeDock subscribes to session and model events only while its window is open. Its history read remembers heavy
+    attachments per chat, so that chat keeps the shorter read and the others keep the full one instead of alternating.
+- **Memory review:** chats this window does not hold now read one newest message every 15 s and fetch the 100-message
+  window only when it changed, so teammates' and routines' replies are still learned without full reads at rest.
+- **Routines tab:** typing in the routine editor no longer asks the server for the automation list on every
+  keystroke; the list refreshes when a routine is changed, the tab opens, or every 30 s for the last-run line.
+
 ## 0.12.0 - 2026-12-21
 
 - **Plush material for Open Bot Avatar:** all 23 avatars now come in fur, in any color, with felt eyes that blink and
@@ -235,7 +299,6 @@
 - **Double click on a bot opens its panel.** One click still opens the chat. A second click on the same bot within
   0.4 s also brings the bot's panel (its settings tab beside the chat) to the front; until now the panel was only
   listed in the background. Rune reports presses only, so the double click is timed in the plugin. Both trees carry it.
-
 
 ## 0.6.1 - 2026-12-03
 

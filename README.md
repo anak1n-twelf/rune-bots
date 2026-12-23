@@ -184,11 +184,13 @@ On Linux, run the dependency-free backend checks without Rune:
 sh dev/check.sh
 ```
 
-They run `dev/test-platform.js` and verify the manifest and the plugin source. There are no automated UI tests: load
-the plugin and look at the app. Keep changes small, plain JavaScript on the Psychoscript runtime, and add every user-facing string to both locales.
+They run `dev/test-platform.js` and verify the manifest and the plugin source. The UI and plugin regression tests run
+with `node --test bots/test/*.test.js` against a host harness; load the plugin and look at the app for visual changes.
+Keep changes small, plain JavaScript on the Psychoscript runtime, and add every user-facing string to both locales.
 
 ## License
 
 MIT. See [`LICENSE`](LICENSE). Third-party work is listed in
 [`bots/THIRD_PARTY_NOTICES.md`](bots/THIRD_PARTY_NOTICES.md): OpenCode base prompts, Open Bot Avatar v0.5.2,
-Bloub and Devices.css (all MIT).
+Bloub and Devices.css (MIT), and the voice libraries bundled with the call page (Apache-2.0 and MIT; full texts in
+[`bots/call/public/vendor/LICENSES.txt`](bots/call/public/vendor/LICENSES.txt)).

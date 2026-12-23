@@ -18,7 +18,7 @@ export function cleanAgentText(raw) {
 }
 
 export class ElevenLabsClient extends EventTarget {
-  static loader = () => import('https://esm.sh/@elevenlabs/client@0.16.0');
+  static loader = () => import('./vendor/elevenlabs-client.mjs');
 
   #conv = null; #sid = null; #base = '';
   #live = false; #ended = false; #connected = false; #thinking = false; #polling = false;

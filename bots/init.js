@@ -89,36 +89,156 @@ module.exports = plugin.defineWindow((ctx) => {
 		}
 	}
 
-	const deps = { server, toast, t, models, log: logCall, remoteChat: (method, path, body, timeout) => AgentFile.remoteOpenCodeCall(method, path, body, timeout) };
+	// Settled once the bots server's token is in memory (it may have to come from the system keyring).
+	let remoteReady = null;
+	const deps = {
+		server,
+		toast,
+		t,
+		models,
+		log: logCall,
+		remoteChat: async (method, path, body, timeout) => {
+			await remoteReady;
+			return AgentFile.remoteOpenCodeCall(method, path, body, timeout);
+		},
+	};
 	// The optional call feature (call/): created below, after every helper it needs exists.
 	let call = null;
 	const bots = store.Value("bots", {});
 	const prefs = store.Value("prefs", { sidebarSize: "medium", followPointer: true, defaultMaterial: "solid", recent: [] });
-	AgentFile.setRemote({ url: getPrefs().botsRemoteUrl, token: getPrefs().botsRemoteToken });
 	const changed = ctx.CreateSignal();
 	let agentsVersion = 0;
+	// Narrower than `changed`: a frame of the animated avatars, a bot's state (idle, working...), and the list of
+	// routines the server holds. Only what depends on each builds (or is read) again.
 	const anim = ctx.CreateSignal();
+	const status = ctx.CreateSignal();
+	const routines = ctx.CreateSignal();
 	let disposed = false;
+	let focused = true;
+	let clockOn = false;
+	// How long the animation clock keeps its pace after the last render that drew an animated avatar.
+	const AWAKE_S = 1;
+	// One-shot timer for state changes time makes on its own (thinking -> working, done -> idle): no polling.
+	let tickTimer = null;
+	let tickTimerAt = 0;
 	ctx.Disposing.Connect(() => {
 		disposed = true;
+		if (tickTimer != null) {
+			try {
+				task.cancel(tickTimer);
+			} catch (e) {}
+			tickTimer = null;
+		}
 	});
+
+	// What every surface is written and coloured with: the interface language, the theme and the model catalog. Their
+	// changes count here, so a memo's version carries one number for them.
+	let envVersion = 0;
+	for (const name of ["I18n", "Theme", "Models"]) {
+		try {
+			ctx.GetService(name).Changed.Connect(() => {
+				envVersion += 1;
+				status.Fire();
+			});
+		} catch (e) {
+			// A host without the service or its signal: nothing to follow.
+		}
+	}
+
+	// A store value's own version: it moves with every Set, from this window or another.
+	function versionOf(stored, fallback) {
+		return typeof stored.Version === "function" ? stored.Version() : fallback;
+	}
+	function dataVersion() {
+		return String(versionOf(bots, "")) + "." + String(versionOf(prefs, ""));
+	}
+
+	// The bots server's token lives in the system keyring. Versions before 0.13 kept it in the prefs in clear: it moves
+	// once, and leaves the prefs only after the keyring gives the same value back.
+	const REMOTE_TOKEN_KEY = "bots-remote-token";
+	let remoteToken = "";
+	// Set as soon as the user saves remote settings, so a keyring read that started at load cannot overwrite them.
+	let remoteTouched = false;
+	function secretsService() {
+		try {
+			const secrets = ctx.GetService("Secrets");
+			return secrets != null && secrets.Available() === true ? secrets : null;
+		} catch (e) {
+			return null;
+		}
+	}
+	async function storeRemoteToken(token) {
+		const secrets = secretsService();
+		if (secrets == null) {
+			return false;
+		}
+		try {
+			return (await secrets.SetAsync(REMOTE_TOKEN_KEY, token)) === true && (await secrets.GetAsync(REMOTE_TOKEN_KEY)) === token;
+		} catch (e) {
+			return false;
+		}
+	}
+	async function loadRemoteToken() {
+		const saved = getPrefs();
+		const old = typeof saved.botsRemoteToken === "string" ? saved.botsRemoteToken : "";
+		const url = typeof saved.botsRemoteUrl === "string" ? saved.botsRemoteUrl : "";
+		if (old !== "") {
+			// Checked again after the wait: a token saved meanwhile is not this one to store or remove.
+			if (!remoteTouched) {
+				const stored = await storeRemoteToken(old);
+				if (stored && !remoteTouched && getPrefs().botsRemoteToken === old) {
+					setPref("botsRemoteToken", undefined);
+				}
+			}
+			return;
+		}
+		const secrets = url !== "" ? secretsService() : null;
+		if (secrets == null) {
+			return;
+		}
+		let token = null;
+		try {
+			token = await secrets.GetAsync(REMOTE_TOKEN_KEY);
+		} catch (e) {
+			token = null;
+		}
+		if (typeof token === "string" && token !== "" && !remoteTouched && remoteToken === "" && getPrefs().botsRemoteUrl === url) {
+			remoteToken = token;
+			AgentFile.setRemote({ url, token });
+			changed.Fire();
+		}
+	}
+	{
+		const saved = getPrefs();
+		remoteToken = typeof saved.botsRemoteToken === "string" ? saved.botsRemoteToken : "";
+		AgentFile.setRemote({ url: saved.botsRemoteUrl, token: remoteToken });
+		const loading = loadRemoteToken();
+		if (remoteToken === "") {
+			remoteReady = loading;
+		}
+	}
 
 	// The store hands records back as data objects: their lists (memories, archive, open work, skills, history) are
 	// index-keyed, not arrays, so for...of, spread and .length fail on them. Every reader downstream gets plain arrays
 	// from here instead. The result is cached while the store keeps returning the same value, so identity stays stable
 	// and writeFiles can still tell "compaction changed nothing" by comparing references.
-	let botsCache = { source: null, value: {} };
+	let botsCache = { source: null, version: null, value: {} };
 	function getBots() {
+		const version = versionOf(bots, null);
+		if (version !== null && botsCache.version === version) {
+			return botsCache.value;
+		}
 		const value = bots.Get();
 		const source = typeof value === "object" && value !== null ? value : {};
 		if (botsCache.source === source) {
+			botsCache.version = version;
 			return botsCache.value;
 		}
 		const normalized = {};
 		for (const [id, bot] of Object.entries(source)) {
 			normalized[id] = typeof bot === "object" && bot !== null ? Model.withLists(bot) : bot;
 		}
-		botsCache = { source, value: normalized };
+		botsCache = { source, version, value: normalized };
 		return normalized;
 	}
 
@@ -126,6 +246,7 @@ module.exports = plugin.defineWindow((ctx) => {
 		bots.Set(nextBots);
 		changed.Fire();
 		provideBotSessions();
+		startClock();
 	}
 
 	// Contract "bots.sessions" ({version: 1, sessionIds}): the bot chats, so other plugins can tell them apart. The
@@ -279,6 +400,12 @@ module.exports = plugin.defineWindow((ctx) => {
 		return first ?? null;
 	}
 
+	// The stored record of a bot a view or an earlier step is holding: whatever it holds may be older than a change made
+	// since (a chat created, a server key saved). Null once the bot was deleted.
+	function fresh(bot) {
+		return bot != null ? getBots()[bot.id] ?? null : null;
+	}
+
 	function updateBot(id, patch) {
 		const all = getBots();
 		const current = all[id];
@@ -351,6 +478,7 @@ module.exports = plugin.defineWindow((ctx) => {
 	// with the companion's reported OpenCode URL when possible, else the port,
 	// else the only non-local server listed. Null when ambiguous or unavailable.
 	async function remoteServerKey() {
+		await remoteReady;
 		let servers;
 		try {
 			servers = ctx.GetService("Servers");
@@ -419,8 +547,16 @@ module.exports = plugin.defineWindow((ctx) => {
 		} catch (e) {}
 	}
 
-	async function openChat(bot) {
+	async function openChat(held) {
+		let bot = fresh(held);
+		if (bot == null) {
+			return;
+		}
 		await connectBotServer(bot);
+		bot = fresh(bot);
+		if (bot == null) {
+			return;
+		}
 		rememberBot(bot.id);
 		if (bot.sessionId != null) {
 			markBotOwner(bot, bot.sessionId);
@@ -509,32 +645,49 @@ module.exports = plugin.defineWindow((ctx) => {
 		});
 	}
 
-	// Serializes writes per bot: never two at once for the same id. A request that arrives while one runs marks the id
-	// dirty; when it finishes, the latest record (re-read from the store) is written again. `fallback` covers a bot
-	// created but not stored yet.
+	// Serializes writes per bot: never two at once for the same id. A request that arrives while one runs asks for
+	// another pass with the latest record and gets the same promise, so every caller waits for its change to be on disk
+	// and hears about a failure. `fallback` covers a bot created but not stored yet.
 	const writing = {};
-	const pendingWriteBots = {};
-	async function writeBot(id, fallback) {
-		if (writing[id]) {
-			pendingWriteBots[id] = true;
-			return null;
+	// Bots being removed: a write asked for now would only put the files back after `AgentFile.remove`.
+	const removing = {};
+	function writeBot(id, fallback) {
+		if (removing[id] === true) {
+			return Promise.resolve(null);
 		}
-		writing[id] = true;
+		const running = writing[id];
+		if (running != null) {
+			running.again = true;
+			return running.done;
+		}
+		const job = { again: false, done: null };
+		writing[id] = job;
+		job.done = runWrites(id, job, fallback);
+		return job.done;
+	}
+
+	async function runWrites(id, job, fallback) {
 		let err = null;
 		let explicit = fallback;
-		do {
-			pendingWriteBots[id] = false;
-			let bot = getBots()[id];
-			if (bot == null && explicit != null) {
-				bot = explicit;
-				explicit = null;
-			}
-			if (bot == null) {
-				break;
-			}
-			err = await writeFiles(bot);
-		} while (pendingWriteBots[id]);
-		delete writing[id];
+		try {
+			await remoteReady;
+			do {
+				job.again = false;
+				let bot = getBots()[id];
+				if (bot == null && explicit != null) {
+					bot = explicit;
+					explicit = null;
+				}
+				if (bot == null) {
+					break;
+				}
+				err = await writeFiles(bot);
+			} while (job.again);
+		} catch (e) {
+			err = errorText(e);
+		} finally {
+			delete writing[id];
+		}
 		return err;
 	}
 
@@ -546,6 +699,7 @@ module.exports = plugin.defineWindow((ctx) => {
 	// The parent folder from Settings, or %USERPROFILE%\OpenCode Bots the first time a bot needs one.
 	// Returns [root, err].
 	async function botsRoot() {
+		await remoteReady;
 		// App is optional: resolve the shared platform before trim/isAbsolute below, which cannot yield.
 		Workspace.setPlatform(await AgentFile.platform(process));
 		const saved = getPrefs().botsRoot;
@@ -576,6 +730,7 @@ module.exports = plugin.defineWindow((ctx) => {
 	// `existing` keeps a bot in the folder it already has when the parent setting changes.
 	// Returns [directory, err].
 	async function prepareFolder(agentId, name, existing) {
+		await remoteReady;
 		// Same reason as botsRoot: trim/join/same run before the first async refresh when a root is already saved.
 		Workspace.setPlatform(await AgentFile.platform(process));
 		if (!Workspace.safeChild(agentId)) {
@@ -654,11 +809,18 @@ module.exports = plugin.defineWindow((ctx) => {
 		setSessionOwner(sessionId, null);
 	}
 
-	async function startChat(bot) {
-		await connectBotServer(bot);
+	async function startChat(held) {
+		await connectBotServer(held);
+		const bot = fresh(held);
+		if (bot == null) {
+			return;
+		}
 		const [directory, folderErr] = await prepareFolder(bot.agentId, bot.name, bot.directory);
 		if (folderErr != null || directory == null) {
 			toast.Show({ title: t("toast.error"), description: folderErr ?? t("workspace.notRegistered"), variant: "error" });
+			return;
+		}
+		if (fresh(bot) == null) {
 			return;
 		}
 		const [sessionId, err] = await Chat.createSession(deps, bot.agentId, directory);
@@ -667,14 +829,13 @@ module.exports = plugin.defineWindow((ctx) => {
 			return;
 		}
 		await Chat.renameSession(deps, sessionId, bot.name);
-		markBotOwner(bot, sessionId);
-		const all = getBots();
-		const nextBots = { ...all };
-		const updated = { ...bot };
-		updated.sessionId = sessionId;
-		updated.directory = directory;
-		nextBots[bot.id] = updated;
-		setBots(nextBots);
+		// Only what this step made: the rest of the record may have changed while the chat was being created.
+		updateBot(bot.id, { sessionId, directory });
+		const updated = fresh(bot);
+		if (updated == null) {
+			return;
+		}
+		markBotOwner(updated, sessionId);
 		openChat(updated);
 	}
 
@@ -702,13 +863,37 @@ module.exports = plugin.defineWindow((ctx) => {
 		}
 	}
 
+	// The one timer tickLive needs: it is set only for a state that time changes by itself (a thinking beat
+	// turning into working, a done state returning to idle), always for the earliest such deadline.
+	function scheduleTick(at) {
+		const now = clock();
+		const when = at <= now ? now + 0.05 : at;
+		if (tickTimer != null) {
+			if (tickTimerAt <= when) {
+				return;
+			}
+			try {
+				task.cancel(tickTimer);
+			} catch (e) {}
+		}
+		tickTimerAt = when;
+		tickTimer = task.delay(Math.max(0.05, when - now), () => {
+			tickTimer = null;
+			tickTimerAt = 0;
+			if (!disposed) {
+				tickLive();
+			}
+		});
+	}
+
 	// The bot's state from its session: waiting while it needs the user, thinking then working while a turn runs,
 	// done for a while after it, blocked when the turn failed, idle otherwise. "waiting" needs the detailed status
-	// (1.15+); on 1.13 the busy and lastErrorStatus pair drives the rest as before.
+	// (1.15+); on 1.13 the busy and lastErrorStatus pair drives the rest as before. Driven by Sessions.Changed and
+	// by the deadlines scheduled here, never by a polling loop.
 	function tickLive() {
 		const now = clock();
-		let changed = false;
-		let busyAny = false;
+		let moved = false;
+		let nextAt = null;
 		for (const bot of Object.values(getBots())) {
 			const entry = liveOf(bot);
 			const before = entry.state;
@@ -737,23 +922,28 @@ module.exports = plugin.defineWindow((ctx) => {
 			} else if (entry.state === "done" && now - entry.since > 8) {
 				setState(entry, "idle", now);
 			}
-			if (entry.wasBusy !== (busy || waiting)) {
-				changed = true;
-			}
 			entry.wasBusy = busy || waiting;
 			if (entry.state !== before) {
-				changed = true;
+				moved = true;
 			}
-			if (entry.wasBusy) {
-				busyAny = true;
+			if (entry.state === "thinking") {
+				const due = entry.busySince + 2.2;
+				if (due > now && (nextAt == null || due < nextAt)) {
+					nextAt = due;
+				}
+			} else if (entry.state === "done") {
+				const due = entry.since + 8.05;
+				if (due > now && (nextAt == null || due < nextAt)) {
+					nextAt = due;
+				}
 			}
 		}
-		if (Avatar.pending()) {
-			// A requested frame is still decoding (or was just re-requested after the host evicted
-			// its id): keep repainting until it settles, even with an idle fleet.
-			busyAny = true;
+		if (nextAt != null) {
+			scheduleTick(nextAt);
 		}
-		return { changed: changed, busy: busyAny };
+		if (moved) {
+			status.Fire();
+		}
 	}
 
 	function statusOf(bot) {
@@ -776,13 +966,18 @@ module.exports = plugin.defineWindow((ctx) => {
 		}
 		bursts[id] = burst;
 		anim.Fire();
+		startClock();
 	}
 
 	// A press opens the chat; a second press on the same bot within DOUBLE_PRESS seconds also brings the bot's panel
 	// (its settings tab beside the chat) to the front. Rune reports presses only, so the double click is timed here.
 	const DOUBLE_PRESS = 0.4;
 	const lastPress = {};
-	function pressBot(bot) {
+	function pressBot(held) {
+		const bot = fresh(held);
+		if (bot == null) {
+			return;
+		}
 		const now = clock();
 		const previous = lastPress[bot.id];
 		const double = previous != null && now - previous <= DOUBLE_PRESS;
@@ -835,6 +1030,7 @@ module.exports = plugin.defineWindow((ctx) => {
 		pointer = { id, x: x ?? 0, y: y ?? 0 };
 		hovered = id;
 		anim.Fire();
+		startClock();
 	}
 
 	// The pointer over the bots section but not on a tile (the space around and between the bots, the heading). The
@@ -844,7 +1040,7 @@ module.exports = plugin.defineWindow((ctx) => {
 	let band = null;
 	function setBand(x, y, key) {
 		if (x == null) {
-			if (key == null || (band != null && band.key === key)) {
+			if (band != null && (key == null || band.key === key)) {
 				band = null;
 				anim.Fire();
 			}
@@ -852,6 +1048,7 @@ module.exports = plugin.defineWindow((ctx) => {
 		}
 		band = { key: key ?? "", x, y: y ?? 0 };
 		anim.Fire();
+		startClock();
 	}
 
 	// Only the tile that owns the pointer may clear it: moving between two cells fires leave and enter, and the leave
@@ -1080,7 +1277,11 @@ module.exports = plugin.defineWindow((ctx) => {
 	}
 
 	// A bot adopted before adoption made copies: turn it into an owned one, keeping its chat, memory and routines.
-	async function makeEditable(bot) {
+	async function makeEditable(held) {
+		const bot = fresh(held);
+		if (bot == null) {
+			return null;
+		}
 		const [agentFound] = await Chat.agent(deps, bot.agentId);
 		const agent = agentFound ?? {};
 		const made = await createBot({
@@ -1274,6 +1475,29 @@ module.exports = plugin.defineWindow((ctx) => {
 	// (one a teammate or a routine talks to) every 15 s. The cursor only passes completed messages, so a reply still
 	// streaming is read again once it is done.
 	const reviewed = {};
+	// What the newest message of a chat this window does not hold was when it was last read whole: its id and whether it
+	// was finished. Every new message, and the end of a streaming one, changes it.
+	const externalSeen = {};
+	async function externalMoved(bot) {
+		const [newest, err] = await Chat.recent(deps, bot.sessionId, 1);
+		if (err != null) {
+			return false;
+		}
+		const message = newest[newest.length - 1];
+		if (typeof message !== "object" || message === null) {
+			// No messages yet: there is nothing to scan and no newest message to remember as seen.
+			delete externalSeen[bot.id];
+			return false;
+		}
+		const time = typeof message === "object" && message !== null ? message.time : null;
+		const done = typeof time === "object" && time !== null && time.completed != null;
+		const seen = bot.sessionId + "|" + (typeof message === "object" && message !== null ? String(message.id ?? "") : "") + "|" + String(done);
+		if (externalSeen[bot.id] === seen) {
+			return false;
+		}
+		externalSeen[bot.id] = seen;
+		return true;
+	}
 	let reviewTick = 0;
 	async function reviewMemories() {
 		reviewTick += 1;
@@ -1287,12 +1511,17 @@ module.exports = plugin.defineWindow((ctx) => {
 						reviewed[bot.id] = session.messagesVersion;
 					}
 				} else {
-					due = reviewTick % 5 === 0;
+					due = reviewTick % 5 === 0 && (await externalMoved(bot));
 				}
 				if (due) {
 					// 100, not 20: a long turn (many tool steps) can push the user message that started it out of a
 					// smaller window, and then its final reply would not teach.
-					const [messages] = await Chat.recent(deps, bot.sessionId, 100);
+					const [messages, readErr] = await Chat.recent(deps, bot.sessionId, 100);
+					if (readErr != null) {
+						// Not read: the next check must not take this chat as seen.
+						delete externalSeen[bot.id];
+						continue;
+					}
 					const cursor = bot.memoryCursor ?? "";
 					let newest = cursor;
 					let userTurn = false;
@@ -1365,12 +1594,8 @@ module.exports = plugin.defineWindow((ctx) => {
 			return false;
 		}
 		updateBot(bot.id, { handoff: text, handoffAt: Model.now() });
-		// Written before the session exists: the agent file the new session loads already carries the brief. A write
-		// already in flight for this bot re-reads the record when it finishes, so wait for it before going on.
+		// Written before the session exists: the agent file the new session loads already carries the brief.
 		const err = await writeBot(bot.id);
-		for (let attempt = 0; attempt < 50 && writing[bot.id]; attempt++) {
-			await task.wait(0.1);
-		}
 		if (err != null) {
 			fail(err);
 		}
@@ -1380,12 +1605,14 @@ module.exports = plugin.defineWindow((ctx) => {
 	// Shared loader for OpenCode automations: Resource answers from cache and fetches in the background,
 	// so handlers wait briefly for the read to land instead of mistaking "loading" for "no routines".
 	async function loadAutomations(directory) {
-		const version = changed.Version();
 		let path = "/api/experimental/automation";
 		if (typeof directory === "string" && directory !== "") {
 			path = path + "?directory=" + server.EncodeUri(directory);
 		}
 		server.Invalidate("/api/experimental/automation");
+		// One version for the whole read: two versions of one path would make the host read it over and over, and a
+		// fresh bucket between Resource and the read below would return an empty list while it loads.
+		const version = routinesVersion();
 		for (let attempt = 0; attempt < 30; attempt++) {
 			if (server.Resource(path, version).status !== "loading") {
 				break;
@@ -1393,6 +1620,13 @@ module.exports = plugin.defineWindow((ctx) => {
 			await task.wait(0.1);
 		}
 		return Chat.automations(deps, directory, version);
+	}
+
+	// The version of the routines list: it moves when the plugin changes one, when the Routines tab opens, and every
+	// ROUTINES_S while something reads it, which is how a finished run shows up.
+	const ROUTINES_S = 30;
+	function routinesVersion() {
+		return String(routines.Version()) + "." + String(Math.floor(clock() / ROUTINES_S));
 	}
 
 	// Recreates a bot's active/paused routines on its new session (same schedule, prompt and paused state)
@@ -1474,7 +1708,11 @@ module.exports = plugin.defineWindow((ctx) => {
 		return changedMeta ? meta : (bot.routineMeta ?? {});
 	}
 
-	async function newConversation(bot) {
+	async function newConversation(held) {
+		let bot = fresh(held);
+		if (bot == null) {
+			return;
+		}
 		const [directory, folderErr] = await prepareFolder(bot.agentId, bot.name, bot.directory);
 		if (folderErr != null || directory == null) {
 			fail(folderErr ?? t("workspace.notRegistered"));
@@ -1488,6 +1726,11 @@ module.exports = plugin.defineWindow((ctx) => {
 			return;
 		}
 		await Chat.renameSession(deps, sessionId, bot.name);
+		// The routines list may have changed while the hand-off was written and the session made.
+		bot = fresh(bot);
+		if (bot == null) {
+			return;
+		}
 		markBotOwner(bot, sessionId);
 		let routineMeta = bot.routineMeta;
 		try {
@@ -1496,17 +1739,19 @@ module.exports = plugin.defineWindow((ctx) => {
 			fail(errorText(e));
 		}
 		updateBot(bot.id, { sessionId, directory, routineMeta });
+		routines.Fire();
 		if (typeof oldSessionId === "string" && oldSessionId !== "" && oldSessionId !== sessionId) {
 			clearBotOwner(oldSessionId);
 		}
-		const fresh = getBots()[bot.id];
-		if (fresh != null) {
-			openChat(fresh);
-		}
+		openChat(bot);
 	}
 
 	// Existing chats stay where they were until this runs. A bot that already has a folder keeps it.
-	async function moveChat(bot) {
+	async function moveChat(held) {
+		const bot = fresh(held);
+		if (bot == null) {
+			return;
+		}
 		if (bot.sessionId == null) {
 			await startChat(bot);
 			return;
@@ -1527,11 +1772,26 @@ module.exports = plugin.defineWindow((ctx) => {
 	}
 
 	async function setRemoteBots(url, token) {
+		remoteTouched = true;
 		const cleanUrl = typeof url === "string" ? url.trim().replace(/\/+$/, "") : "";
 		const cleanToken = typeof token === "string" ? token.trim() : "";
-		AgentFile.setRemote({ url: cleanUrl, token: cleanToken });
+		remoteToken = cleanUrl === "" ? "" : cleanToken;
+		AgentFile.setRemote({ url: cleanUrl, token: remoteToken });
 		setPref("botsRemoteUrl", cleanUrl === "" ? undefined : cleanUrl);
-		setPref("botsRemoteToken", cleanToken === "" || cleanUrl === "" ? undefined : cleanToken);
+		if (remoteToken !== "" && !(await storeRemoteToken(remoteToken))) {
+			// No keyring on this system: the prefs are the only place left, and the user is told.
+			setPref("botsRemoteToken", cleanToken);
+			toast.Show({ title: t("toast.saved"), description: t("settings.remote.tokenPlain"), variant: "default" });
+			return true;
+		}
+		setPref("botsRemoteToken", undefined);
+		if (remoteToken === "") {
+			try {
+				await secretsService()?.DeleteAsync(REMOTE_TOKEN_KEY);
+			} catch (e) {
+				// Nothing stored, or no keyring: there is no token to remove.
+			}
+		}
 		toast.Show({ title: t("toast.saved"), variant: "success" });
 		return true;
 	}
@@ -1591,8 +1851,9 @@ module.exports = plugin.defineWindow((ctx) => {
 		return null;
 	}
 
-	async function runRoutine(bot, name, prompt) {
-		if (bot.sessionId == null) {
+	async function runRoutine(held, name, prompt) {
+		const bot = fresh(held);
+		if (bot == null || bot.sessionId == null) {
 			return;
 		}
 		// A routine run is not the user talking: the prefix keeps that turn from teaching memories.
@@ -1610,7 +1871,11 @@ module.exports = plugin.defineWindow((ctx) => {
 	}
 
 	// Async: waits for the automation list to load before it deletes the bot's routines.
-	async function removeBot(bot) {
+	async function removeBot(held) {
+		const bot = fresh(held);
+		if (bot == null) {
+			return;
+		}
 		// Routines outlive the record: delete the bot's automations first so they stop firing. Errors are shown but do
 		// not keep the bot from being removed.
 		let directory = bot.directory;
@@ -1660,7 +1925,15 @@ module.exports = plugin.defineWindow((ctx) => {
 			fail(errorText(e));
 		}
 		if (bot.owned === true) {
-			const err = await AgentFile.remove(process, bot.agentId);
+			// A write still running would put the files back after they are removed; new ones are refused now.
+			removing[bot.id] = true;
+			await writing[bot.id]?.done;
+			let err = null;
+			try {
+				err = await AgentFile.remove(process, bot.agentId);
+			} catch (e) {
+				err = errorText(e);
+			}
 			if (err != null) {
 				fail(err);
 			}
@@ -1672,9 +1945,11 @@ module.exports = plugin.defineWindow((ctx) => {
 		promptPending = PromptSync.clear(promptPending, bot.id);
 		delete foldedBots[bot.id];
 		delete externalActivity[bot.id];
+		delete externalSeen[bot.id];
 		delete pendingRename[bot.id];
 		delete pendingReasons[bot.id];
 		setBots(nextBots);
+		delete removing[bot.id];
 		// Clear the deleted bot's session ownership after the record is gone (other bots sharing it keep theirs).
 		clearBotOwner(sessionId);
 		setPref("selected", undefined);
@@ -1835,42 +2110,81 @@ module.exports = plugin.defineWindow((ctx) => {
 		}
 	});
 
-	// The 12 Hz animation clock only runs while the window has focus. The host reports focus changes; probe the signal
-	// so the plugin also loads on a host without it.
-	let focused = true;
+	// The animation clock. It runs at 12 Hz only while the window has focus and a surface on screen draws an animated
+	// avatar (Avatar.drawnAt); each tick asks those surfaces for a frame, and their memos build only the avatars again.
+	// With no animated avatar drawn it only checks once a second whether one came back, and fires nothing. Without
+	// focus, or without bots, it stops. The host reports focus changes; a host without them counts as focused.
+	function startClock() {
+		if (clockOn || disposed || !focused) {
+			return;
+		}
+		clockOn = true;
+		task.spawn(async () => {
+			try {
+				await runClock();
+			} finally {
+				clockOn = false;
+			}
+		});
+	}
+
+	async function runClock() {
+		const startedAt = clock();
+		let lastSweep = startedAt;
+		let first = true;
+		while (!disposed && focused && Object.keys(getBots()).length > 0) {
+			const drawn = Avatar.drawnAt();
+			const awake = drawn > 0 && clock() - drawn < AWAKE_S;
+			await task.wait(first || awake ? 1 / 12 : 1);
+			first = false;
+			if (disposed || !focused) {
+				return;
+			}
+			const now = clock();
+			const shown = Avatar.drawnAt();
+			if (shown > 0 && now - shown < AWAKE_S) {
+				anim.Fire();
+			}
+			// Releases frames of sprites no surface drew for a while; never inside a render.
+			if (now - lastSweep >= 1 && now - startedAt > Avatar.IDLE_S) {
+				lastSweep = now;
+				Avatar.sweep();
+			}
+		}
+	}
+
 	const focusSignal = ctx.FocusChanged;
 	if (focusSignal != null && typeof focusSignal.Connect === "function") {
 		try {
 			focusSignal.Connect((hasFocus) => {
 				focused = hasFocus;
 				if (hasFocus) {
-					const now = tickLive();
-					if (now.changed || now.busy) {
-						anim.Fire();
-					}
+					tickLive();
+					startClock();
 				}
 			});
 		} catch (e) {
 			// A host without focus reports: the clock simply keeps running.
 		}
 	}
-
-	task.spawn(async () => {
-		while (!disposed) {
-			await task.wait(1 / 12);
-			if (focused) {
-				const any = Object.keys(getBots()).length > 0;
-				if (any) {
-					const now = tickLive();
-					// An idle fleet has nothing to animate: firing here rebuilt every tile at 12 Hz for
-					// a still picture (6-9 ms a tick). Fire only on a change, or while one is busy.
-					if (now.changed || now.busy) {
-						anim.Fire();
-					}
-				}
-			}
-		}
-	});
+	try {
+		// Another window made the first bot.
+		bots.Changed.Connect(() => {
+			startClock();
+		});
+	} catch (e) {
+		// No store signal: this window's own changes start the clock (setBots).
+	}
+	// A session changing is the event that moves a bot between idle, thinking, working, waiting, done and blocked.
+	try {
+		sessions.Changed.Connect(() => {
+			tickLive();
+		});
+	} catch (e) {
+		// A host without the signal still refreshes on every tool call, dock sync and focus change.
+	}
+	tickLive();
+	startClock();
 
 	// Which slot the bot strip gets decides its shape: a wrapped grid in the sidebar, a single sideways row at the
 	// window's bottom. 1.14 added sidebar sections; older builds keep the bottom slot.
@@ -2137,6 +2451,13 @@ module.exports = plugin.defineWindow((ctx) => {
 		startChat,
 		statusOf,
 		animVersion: () => anim.Version(),
+		dataVersion,
+		envVersion: () => envVersion,
+		// Everything the surfaces read that is not a frame of an avatar, a text field or a server read.
+		version: () => [changed.Version(), dataVersion(), envVersion, status.Version()].join("|"),
+		routines,
+		routinesVersion,
+		remoteToken: () => remoteToken,
 		openChat,
 		updateBot,
 		models,
@@ -2151,7 +2472,7 @@ module.exports = plugin.defineWindow((ctx) => {
 		applyBehavior,
 		// Writes a bot's files now, without the debounced save's wait: the routine editor needs the agent file on
 		// disk before it asks the host for a subagent automation.
-		writeAgent: writeFiles,
+		writeAgent: (bot) => writeBot(bot.id),
 		removeBot,
 		gazeFor,
 		saveBot,
@@ -2194,7 +2515,8 @@ module.exports = plugin.defineWindow((ctx) => {
 		exportTemplate,
 		importTemplate,
 		// Composer strip action: opens this bot's settings panel beside its chat, the same call the menu and sidebar make.
-		openBotPanel: (bot) => {
+		openBotPanel: (held) => {
+			const bot = fresh(held);
 			const sessionId = bot != null && typeof bot.sessionId === "string" ? bot.sessionId : null;
 			try {
 				if (sessionId != null) {
@@ -2249,6 +2571,7 @@ module.exports = plugin.defineWindow((ctx) => {
 			"List the user's bots (persistent agents with their own chat): id, name, what each does, whether it is busy, which one is the main bot, and which one you are.",
 		inputSchema: { type: "object", properties: {}, additionalProperties: false },
 		call: (_args, context) => {
+			tickLive();
 			return Team.list(context.sessionId, statusOf);
 		},
 	});
@@ -2553,7 +2876,9 @@ module.exports = plugin.defineWindow((ctx) => {
 			appService.RouteChanged.Connect((route) => {
 				routeSessionCache = Model.routeSessionId(route);
 				routeSeen = true;
-				changed.Fire();
+				try {
+					view.whenRoute(route);
+				} catch (e) {}
 			});
 		} catch (e) {
 			// No RouteChanged: Route() is read on demand and Sessions.Routed() stays the fallback.
@@ -2742,13 +3067,21 @@ module.exports = plugin.defineWindow((ctx) => {
 	// The panel lists the Call tab only when the optional module loaded and this host can run it; otherwise deps.call
 	// stays null and the panel is exactly what it was.
 	viewDeps.call = call != null && typeof call.available === "function" && call.available() === true ? call : null;
+	if (viewDeps.call != null && appService != null && typeof appService.Route === "function") {
+		try {
+			view.whenRoute(appService.Route());
+		} catch (e) {
+			// No route yet: App.RouteChanged reports it when the user opens Settings › Bots.
+		}
+	}
 
 	// Rune refuses a third-party plugin's Browser.OpenAsync while the session's native browser is attached
 	// (host surfaces/browser/rpc/suppression.rs), so the plugin cannot open the call page itself. The bot's own browser
 	// tool can: every Call entry point asks the bot to start the call (bots_call returns the URL, the bot opens it in
 	// this session's side pane, inside Rune). The "[Call request]" marker keeps the turn out of memory learning.
 	const callingBots = new Set();
-	async function askCall(bot) {
+	async function askCall(held) {
+		const bot = held != null ? getBots()[held.id] : null;
 		if (bot == null || callingBots.has(bot.id)) {
 			return;
 		}
@@ -2789,7 +3122,8 @@ module.exports = plugin.defineWindow((ctx) => {
 		const value = getPrefs().callOpenMode;
 		return CALL_MODES.includes(value) ? value : "window";
 	}
-	async function startCall(bot) {
+	async function startCall(held) {
+		const bot = fresh(held);
 		if (bot == null || call == null) {
 			return;
 		}

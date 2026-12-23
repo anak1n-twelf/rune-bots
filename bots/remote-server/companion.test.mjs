@@ -34,7 +34,7 @@ before(async () => {
   const upstreamUrl = 'http://127.0.0.1:' + upstream.address().port;
   const serverFile = fileURLToPath(new URL('./bots-remote-server.mjs', import.meta.url));
   child = spawn(process.execPath, [serverFile], {
-    env: { ...process.env, BOTS_REMOTE_TOKEN: TOKEN, BOTS_REMOTE_PORT: '0', BOTS_HOME: home, BOTS_OPENCODE_URL: upstreamUrl, BOTS_OPENCODE_PASSWORD: 'serve-pw' },
+    env: { ...process.env, BOTS_REMOTE_TOKEN: TOKEN, BOTS_REMOTE_PORT: '0', BOTS_HOME: home, BOTS_REMOTE_MAX_BODY: '2048', BOTS_OPENCODE_URL: upstreamUrl, BOTS_OPENCODE_PASSWORD: 'serve-pw' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   base = await new Promise((resolve, reject) => {
@@ -158,3 +158,35 @@ test('unknown route is 404 and bad token on POST is 401', async () => {
   assert.equal((await call('POST', '/nope', {})).status, 404);
   assert.equal((await call('POST', '/write-pack', { botId: 'alpha', pack: '' }, 'bad-token-xxxxxxxx')).status, 401);
 });
+
+// A character split across two TCP chunks must survive; the server joins the bytes before decoding.
+test('a multibyte character split between request chunks is not corrupted', async () => {
+  const folder = path.join(home, 'OpenCode Bots', 'café ñandú 🐈');
+  const body = Buffer.from(JSON.stringify({ path: folder }), 'utf8');
+  const cut = body.findIndex((byte) => byte >= 0xc0) + 1; // in the middle of the first 2-byte character
+  assert.ok(cut > 0 && cut < body.length);
+  const answer = await new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port: Number(new URL(base).port), path: '/ensure-dir', method: 'POST', headers: { 'content-type': 'application/json', 'x-bots-token': TOKEN, 'content-length': body.length } }, (res) => {
+      let data = ''; res.setEncoding('utf8'); res.on('data', (d) => { data += d; }); res.on('end', () => resolve({ status: res.statusCode, data }));
+    });
+    req.on('error', reject);
+    req.write(body.subarray(0, cut));
+    setTimeout(() => { req.write(body.subarray(cut)); req.end(); }, 20);
+  });
+  assert.equal(answer.status, 200, answer.data);
+  assert.ok(fs.statSync(folder).isDirectory(), 'the folder name kept its accents and emoji');
+});
+
+test('a request body over the limit gets 413 and the server keeps serving', async () => {
+  const huge = 'x'.repeat(3000);
+  const status = await new Promise((resolve, reject) => {
+    const body = Buffer.from(JSON.stringify({ botId: 'beta', pack: 'MEM\t' + b64(huge) + '\nARCHIVE\t' + b64('y') }));
+    const req = http.request({ host: '127.0.0.1', port: Number(new URL(base).port), path: '/write-pack', method: 'POST', headers: { 'content-type': 'application/json', 'x-bots-token': TOKEN, 'content-length': body.length } }, (res) => { res.resume(); res.on('end', () => resolve(res.statusCode)); });
+    req.on('error', reject);
+    req.end(body);
+  });
+  assert.equal(status, 413);
+  const health = await call('GET', '/health');
+  assert.equal(health.status, 200, 'the server is still up after refusing the body');
+});
+

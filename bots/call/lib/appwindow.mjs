@@ -4,6 +4,7 @@
 import { spawn, execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
+import { childEnv } from './childenv.mjs';
 
 const WINDOWS = [
   ['chrome', /^Chrome/i, 'Google/Chrome/Application/chrome.exe'],
@@ -15,7 +16,7 @@ const LINUX = ['google-chrome', 'google-chrome-stable', 'microsoft-edge', 'brave
 
 function windowsDefault() {
   try {
-    const out = execFileSync('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\http\\UserChoice', '/v', 'ProgId'], { encoding: 'utf8', windowsHide: true, timeout: 3000 });
+    const out = execFileSync('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\http\\UserChoice', '/v', 'ProgId'], { env: childEnv(), encoding: 'utf8', windowsHide: true, timeout: 3000 });
     return /ProgId\s+REG_SZ\s+(\S+)/.exec(out)?.[1] || '';
   } catch { return ''; }
 }
@@ -59,7 +60,7 @@ export function openAppWindow(port, opts, { browser = findBrowser(), run = spawn
   if (spot) args.push(`--window-position=${spot}`);
   return new Promise((done) => {
     let child;
-    try { child = run(browser, args, { detached: true, stdio: 'ignore' }); } catch { done(false); return; }
+    try { child = run(browser, args, { detached: true, stdio: 'ignore', env: childEnv() }); } catch { done(false); return; }
     child.once('error', () => done(false));
     child.once('spawn', () => { child.unref(); done(true); });
   });

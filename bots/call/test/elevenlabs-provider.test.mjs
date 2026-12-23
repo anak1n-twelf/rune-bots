@@ -60,7 +60,7 @@ const makeConv = ({ throwOnEnd = false } = {}) => ({
 });
 
 const { ElevenLabsClient, cleanAgentText } = await import('../public/elevenlabs-provider.mjs');
-ElevenLabsClient.loader = loader; // the default would import the CDN
+ElevenLabsClient.loader = loader; // the default would import the real SDK
 
 const EVENTS = ['state', 'agentState', 'transcript', 'track', 'event', 'answer', 'approval', 'approvals', 'ended', 'error'];
 const watch = (client) => { const log = []; for (const t of EVENTS) client.addEventListener(t, (e) => log.push({ type: t, detail: e.detail })); return log; };
@@ -260,7 +260,8 @@ sessionReply = { session_id: 'conv_1', conversation_token: 'tok-1', overrides: {
 // ---------- no key leakage -------------------------------------------------------------
 const src = readFileSync(new URL('../public/elevenlabs-provider.mjs', import.meta.url), 'utf8');
 assert.ok(/static loader\s*=/.test(src), 'the SDK is loaded through the swappable static loader');
-assert.ok(/@elevenlabs\/client/.test(src), 'the loader points at the official SDK');
+assert.ok(/static loader = \(\) => import\('\.\/vendor\/elevenlabs-client\.mjs'\)/.test(src), 'the loader points at the vendored official SDK');
+assert.ok(!/https?:\/\//.test(src), 'no remote script URL in the provider');
 assert.ok(!/authorization/i.test(src), 'no auth header anywhere in the provider');
 assert.ok(!/xi-api-key/i.test(src), 'no ElevenLabs key header in the browser provider');
 assert.ok(!/API_KEY|apiKey\s*[:=]|sk-[A-Za-z0-9]{8}/i.test(src), 'no key material in the provider');

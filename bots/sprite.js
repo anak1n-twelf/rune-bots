@@ -6,15 +6,68 @@ const Avatar = require("./avatar");
 
 const S = {};
 
-// Stills built since the last resetPending() that had not landed yet (see panel.js avatarGrid).
-let pendingStills = 0;
-S.resetPending = () => {
-  pendingStills = 0;
+// What each memoized subtree drew when it was last built: its image ids and its animation streams.
+/** @type {Map<string, {images: any[], streams: string[]}>} */
+const held = new Map();
+// Memo keys carry bot ids, so deleted bots leave entries behind; past this the map starts over (one extra build each).
+const MAX_HELD = 400;
+let gather = null;
+
+// `view.Memo` for a subtree with avatars in it. A memo hit reuses the nodes of the last build, so a build that ran
+// while an image was decoding, or whose image the host evicted since, would keep an empty box: where each image stands
+// is therefore part of the version. It also tells avatar.js which animated sprites are on screen. `key` must be unique
+// across every surface, so it starts with the surface's name.
+S.memo = function memo(view, key, version, build) {
+  const last = held.get(key);
+  let drawn = "";
+  if (last !== undefined) {
+    for (const id of last.images) {
+      const status = Avatar.imageStatus(id);
+      drawn += status === "loaded" ? "1" : status === "failed" ? "x" : "0";
+    }
+    for (const streamKey of last.streams) {
+      Avatar.touch(streamKey);
+    }
+  }
+  const node = view.Memo(key, version + "|" + drawn, () => {
+    const outer = gather;
+    const mine = { images: [], streams: [] };
+    gather = mine;
+    try {
+      return build();
+    } finally {
+      gather = outer;
+      if (held.size >= MAX_HELD) {
+        held.clear();
+      }
+      held.set(key, mine);
+    }
+  });
+  // A memo inside another: the outer one shows these images too.
+  const own = gather !== null ? held.get(key) : undefined;
+  if (own !== undefined) {
+    gather.images.push(...own.images);
+    gather.streams.push(...own.streams);
+  }
+  return node;
 };
-S.pending = () => pendingStills;
+
+// A still image by its data URL, or null without the image service. Loaded here, a memo around it follows it as it does
+// the avatars'.
+S.still = function still(src) {
+  const loaded = Avatar.loadStill(src);
+  if (loaded === null) {
+    return null;
+  }
+  if (gather !== null) {
+    gather.images.push(loaded[0]);
+  }
+  return loaded[0];
+};
 
 // `args` (see the Luau Args type): key, avatar, material, color, state, size, t, age, blend, gaze, hover, selected,
-// onPress, onHover, label, help, pad, still, zoom. `zoom` draws the avatar larger than its box and lets the frame
+// onPress, onHover, label, help, pad, still, owner, zoom. `owner` names an animated sprite (surface and bot, avatar.js
+// stream). `zoom` draws the avatar larger than its box and lets the frame
 // clip the transparent margin around it: keep it at or under 1.2 so no pose or mark is cut.
 function node(args) {
   const pad = args.pad ?? 3;
@@ -36,7 +89,10 @@ function node(args) {
   let src = args.still
     ? Avatar.frame(args.avatar, args.material, args.color, input, px)
     : undefined;
-  let image = args.still ? undefined : Avatar.stream(args.avatar, args.material, args.color, input, px, false);
+  let image = args.still ? undefined : Avatar.stream(args.avatar, args.material, args.color, input, px, args.owner);
+  if (!args.still && gather !== null) {
+    gather.streams.push(Avatar.streamKey(args.owner, args.avatar, args.material, args.color, px));
+  }
   if (!args.still && (image === undefined || image === null)) {
     // No animated frame has landed yet for this avatar (just picked, or the first render): show its still pose
     // rather than an empty box until the stream catches up.
@@ -47,10 +103,10 @@ function node(args) {
     if (loaded !== null) {
       image = loaded[0];
       src = undefined;
-      if (!loaded[1]) {
-        pendingStills += 1;
-      }
     }
+  }
+  if (gather !== null && image !== undefined && image !== null) {
+    gather.images.push(image);
   }
   return ui.frame({
     key: args.key,

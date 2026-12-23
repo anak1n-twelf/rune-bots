@@ -576,8 +576,9 @@ test("saved POSIX root works with no App service before any async refresh", asyn
   const sb = sandbox();
   const saved = path.join(sb.root, "OpenCode Bots");
   const fake = new FakeProcess({}, { os: "Linux" }); // PowerShell exists, but $env:OS is not Windows_NT
-  const deps = loadInitDeps(fakeContext({ prefs: { botsRoot: saved }, bots: {} }, fake));
-  await deps.startChat({ agentId: "alpha", name: "Alpha" });
+  const alpha = { id: "alpha", agentId: "alpha", name: "Alpha" };
+  const deps = loadInitDeps(fakeContext({ prefs: { botsRoot: saved }, bots: { alpha } }, fake));
+  await deps.startChat(alpha);
 
   assert.equal(fake.specs[0].program, "powershell"); // probe still first, and classified linux
   assert.ok(psScript(fake.specs[0]).includes("$env:OS -ne 'Windows_NT'"));

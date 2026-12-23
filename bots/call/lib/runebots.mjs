@@ -1,4 +1,4 @@
-// The real rune-bots, read from Rune's own OpenCode database.
+// The real rune-bots: the app sends them (setRuneBots); a server started by hand reads Rune's own OpenCode database.
 // Rune keeps %APPDATA%\rune-opencode\opencode.sqlite locked, so we copy it (with its -wal) to a
 // throwaway directory and open that copy read-only. Nothing is ever written to Rune's data.
 // Fallback: the frontmatter of %USERPROFILE%\.config\opencode\agents\bot-*.md.
@@ -110,6 +110,13 @@ function fromAgents(agentsDir) {
   return bots.sort(pinnedFirst);
 }
 
+// The bots as the app itself has them, once it has said so (server.mjs reads them from stdin): no database to copy.
+let told = null;
+let toldBots = [];
+export function setRuneBots(raw) {
+  told = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : null;
+  toldBots = normalize(told);
+}
 const runtimeCache = new Map();
 /**
  * SERVER-SIDE ONLY (never sent to the page): how to run a bot as the real OpenCode agent: its id is the agent name,
@@ -119,7 +126,7 @@ const runtimeCache = new Map();
 export function runeBotRuntime(id, o = {}) {
   const dbDir = o.dbDir || runeDataDir();
   const hit = runtimeCache.get(dbDir);
-  let raw = hit && Date.now() - hit.at < 5_000 ? hit.raw : null;
+  let raw = told != null && !o.dbDir ? told : hit && Date.now() - hit.at < 5_000 ? hit.raw : null;
   if (!raw) { try { raw = readRaw(dbDir); } catch { raw = {}; } runtimeCache.set(dbDir, { at: Date.now(), raw }); }
   const rec = Object.hasOwn(raw || {}, id) ? raw[id] : Object.values(raw || {}).find((r) => r && r.id === id);
   if (!rec || typeof rec !== 'object') return null;
@@ -134,6 +141,8 @@ export function runeBotRuntime(id, o = {}) {
  * @returns {Array<{id:string, name:string, description:string, avatarId:string, material:string, color:string, model:string, pinned:boolean}>}
  */
 export function loadRuneBots(o = {}) {
+  const live = told != null && !o.dbDir && !o.agentsDir;
+  if (live) return toldBots;
   const dbDir = o.dbDir || runeDataDir();
   const agentsDir = o.agentsDir || runeAgentsDir();
   const now = o.now || Date.now;
@@ -141,7 +150,7 @@ export function loadRuneBots(o = {}) {
   const hit = cache.get(key);
   if (!o.fresh && hit && now() - hit.at < (o.cacheMs ?? CACHE_MS)) return hit.bots;
   let bots = [];
-  try { bots = fromDatabase(dbDir); } catch { bots = []; }
+  if (!live) try { bots = fromDatabase(dbDir); } catch { bots = []; }
   if (!bots.length) { try { bots = fromAgents(agentsDir); } catch { bots = []; } }
   cache.set(key, { at: now(), bots });
   return bots;

@@ -1,5 +1,6 @@
 import { readFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
+import './childenv.mjs'; // it notes which keys the system already had, before the .env values join them
 // RUNE_CALL_ENV_FILE lets the tests point at a temp file so the real .env is never touched.
 export const envPath = (dir) => process.env.RUNE_CALL_ENV_FILE || path.join(dir, '.env');
 export function loadConfig(dir) {

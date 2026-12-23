@@ -62,6 +62,12 @@ textures, downscaled) are generated from it; the full license text is in `assets
 edit) and the derivation in `assets/bloub/NOTICE.md`. Later upstream plush work (PolyForm Noncommercial) is not
 used. `bloub.js` and `bloub_plush.js` are original to Bots.
 
+## Voice libraries — Apache-2.0 and MIT
+
+The call page bundles `livekit-client` 2.26.2 (with `@livekit/protocol`, `@livekit/mutex` and `@bufbuild/protobuf`,
+Apache-2.0) and `@elevenlabs/client` 0.16.0 (MIT) unchanged in `call/public/vendor/`. The full licence texts,
+provenance and SHA-256 hashes are in `call/public/vendor/LICENSES.txt` and `call/public/vendor/README.md`.
+
 ## OpenCode Rune
 
 The plugin runs on the OpenCode Rune host; no host code is bundled here. Its JavaScript API is the

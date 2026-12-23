@@ -8,7 +8,7 @@ export function createAnswers({ maxSessions = 20, maxPerSession = 30 } = {}) {
   const map = new Map(); // sid -> { model, bot, lang, items: [], approvals: Map }
   let seq = 0;
   const slot = (sid) => {
-    if (!map.has(sid)) { map.set(sid, { model: null, bot: null, lang: null, items: [], approvals: new Map() }); if (map.size > maxSessions) map.delete(map.keys().next().value); }
+    if (!map.has(sid)) { map.set(sid, { model: null, bot: null, lang: null, items: [], lastId: 0, approvals: new Map() }); if (map.size > maxSessions) map.delete(map.keys().next().value); }
     return map.get(sid);
   };
   return {
@@ -32,7 +32,7 @@ export function createAnswers({ maxSessions = 20, maxPerSession = 30 } = {}) {
     }),
     pendingApprovals: (sid) => [...(map.get(sid)?.approvals.values() || [])].map(({ id, action, bot, resources, expiresAt }) => ({ id, action, bot, resources, expiresAt })),
     decideApproval: (sid, id, decision) => { const e = map.get(sid)?.approvals.get(id); if (!e) return false; e.finish(decision === 'once' ? 'once' : 'reject'); return true; },
-    add: (sid, a) => { const s = slot(sid); const item = { id: s.items.length + 1, ts: Date.now(), ...a }; s.items.push(item); if (s.items.length > maxPerSession) s.items.shift(); return item; },
+    add: (sid, a) => { const s = slot(sid); const item = { id: ++s.lastId, ts: Date.now(), ...a }; s.items.push(item); if (s.items.length > maxPerSession) s.items.shift(); return item; },
     list: (sid, after = 0) => (map.get(sid)?.items || []).filter((i) => i.id > after),
   };
 }
@@ -264,5 +264,5 @@ export function createThink({ generate, run, botFor, answers, token, models, def
       json(res, r.code, r.body);
     } catch (e) { try { res.destroy(); } catch {} }
   }
-  return { handler, execute, endCall, dropSession, busy: (sid) => flight.has(String(sid || 'none')), sessionId: (sid) => sessions.get(String(sid || 'none'))?.id ?? null };
+  return { handler, execute, endCall, dropSession, running: () => active, busy: (sid) => flight.has(String(sid || 'none')), sessionId: (sid) => sessions.get(String(sid || 'none'))?.id ?? null };
 }

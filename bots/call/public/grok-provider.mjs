@@ -95,7 +95,7 @@ export class GrokClient extends EventTarget {
       if (!this.#live) { for (const t of stream.getTracks()) { try { t.stop(); } catch {} } return; }
       this.#stream = stream;
       const track = stream.getAudioTracks()[0] || null;
-      if (track) this.#emit('track', { kind: 'user', track });
+      if (track) this.#emit('track', { kind: 'mic', track });
       await this.#startAudio(stream);
       if (!this.#live) return;
       this.#connected = true;
