@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.13.2 - 2026-12-24
+
+- **Lighter voice call page:** the background lights stay still, so the glass panels are no longer blurred again on every frame, and the idle audio spectrum draws at 15 fps.
+
 ## 0.13.1 - 2026-12-22
 
 - **Windows CLI lookup works on any test host:** `defaultCli` builds its `%LOCALAPPDATA%\Programs` paths with Windows path rules whenever it is asked for `win32`, so the voice call unit tests pass on Linux CI too.
