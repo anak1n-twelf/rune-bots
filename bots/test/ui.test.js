@@ -426,7 +426,8 @@ test("call settings load on the Settings route event, never by scheduling work i
     globalThis.setTimeout = realSetTimeout;
   }
   assert.equal(scheduled, 0, "rendering Settings schedules no timer");
-  h.routeChanged.Fire({ kind: "settings", settingsPage: "bots" });
+  // The name Rune really reports: "<plugin id>.<page id>".
+  h.routeChanged.Fire({ kind: "settings", settingsPage: "bots.bots" });
   for (let i = 0; i < 8; i++) {
     await settle();
   }

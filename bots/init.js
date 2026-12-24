@@ -2530,7 +2530,10 @@ module.exports = plugin.defineWindow((ctx) => {
 		},
 		call: null,
 	};
-	if (value === "windows" && process && typeof process.Spawn === "function") {
+	// EdgeDock is off for now: its program does not ship with the plugin, so the switch only gave an error. The module
+	// stays in the repo; with this false there is no setting, no command and no automatic start.
+	const EDGEDOCK = false;
+	if (EDGEDOCK && value === "windows" && process && typeof process.Spawn === "function") {
 		viewDeps.dock = require("./edgedock")(ctx, process, deps, getBots, selectedBot, fail, changed, getPrefs, setPref, tickLive, statusOf);
 	}
 	const view = View.new(viewDeps);

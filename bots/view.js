@@ -1956,8 +1956,10 @@ V.new = function (nextDeps) {
     settings,
     // The route is reported outside render (setup and App.RouteChanged): opening Settings › Bots starts the one call
     // settings read, so a render never schedules one.
+    // Rune names a plugin's page "<plugin id>.<page id>" (bots.bots, seen on 2.6.7), not by the page id alone.
     whenRoute: (route) => {
-      if (route != null && route.kind === "settings" && route.settingsPage === "bots" && deps.call != null && !callUi.loaded && !callUi.loading) {
+      const page = route != null && route.kind === "settings" ? route.settingsPage : null;
+      if ((page === deps.ctx.id + ".bots" || page === "bots") && deps.call != null && !callUi.loaded && !callUi.loading) {
         loadCall();
       }
     },

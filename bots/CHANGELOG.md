@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.13.3 - 2026-12-24
+
+- **Fix: Voice providers stayed on "Loading call settings…"** in Settings › Bots, and the **Call settings** button of each bot was missing. Rune reports the page as `bots.bots` and the plugin waited for `bots`. Broken since 0.13.0.
+- **EdgeDock is removed for now:** its program does not ship with the plugin, so turning it on only showed an error. The setting, the command and the automatic start are gone; bots and their chats are not affected.
+
 ## 0.13.2 - 2026-12-24
 
 - **Lighter voice call page:** the background lights stay still, so the glass panels are no longer blurred again on every frame, and the idle audio spectrum draws at 15 fps.
