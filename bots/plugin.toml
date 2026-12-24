@@ -1,6 +1,6 @@
 id = "bots"
 name = "Bots"
-version = "0.13.3"
+version = "0.13.4"
 contract = "1.22"
 description = "Persistent bots built on OpenCode agents: one continuous chat, avatars, routines and memory."
 authors = ["anak1n-twelf"]

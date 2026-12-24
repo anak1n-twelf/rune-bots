@@ -2530,11 +2530,30 @@ module.exports = plugin.defineWindow((ctx) => {
 		},
 		call: null,
 	};
-	// EdgeDock is off for now: its program does not ship with the plugin, so the switch only gave an error. The module
-	// stays in the repo; with this false there is no setting, no command and no automatic start.
-	const EDGEDOCK = false;
-	if (EDGEDOCK && value === "windows" && process && typeof process.Spawn === "function") {
-		viewDeps.dock = require("./edgedock")(ctx, process, deps, getBots, selectedBot, fail, changed, getPrefs, setPref, tickLive, statusOf);
+	// EdgeDock's program does not ship with the plugin, so its setting, command and automatic start exist only where
+	// the program is installed in the Bots data folder. The view reads viewDeps.dock on each draw.
+	if (value === "windows" && process && typeof process.Spawn === "function" && typeof appService.PluginDataDir === "function") {
+		let closed = false;
+		ctx.Disposing.Connect(() => {
+			closed = true;
+		});
+		task.spawn(async () => {
+			try {
+				const dir = appService.PluginDataDir();
+				if (!dir) {
+					return;
+				}
+				// where.exe only answers with its exit code: 0 when the file is there.
+				const out = await process.RunAsync({ program: "where.exe", args: ["/Q", dir + ":EdgeDock.Bots.v2.exe"], timeout: 10 });
+				if (!out.ok || closed) {
+					return;
+				}
+				viewDeps.dock = require("./edgedock")(ctx, process, deps, getBots, selectedBot, fail, changed, getPrefs, setPref, tickLive, statusOf);
+				changed.Fire();
+			} catch (e) {
+				// Without an answer the dock stays hidden; the bots do not depend on it.
+			}
+		});
 	}
 	const view = View.new(viewDeps);
 
@@ -2794,7 +2813,6 @@ module.exports = plugin.defineWindow((ctx) => {
 		description: t("settings.description"),
 		icon: "brain",
 		entries: [
-			...(viewDeps.dock ? [{ id: "edgeDock", title: t("dock.title") }] : []),
 			{ id: "bots", title: t("settings.bots") },
 			{ id: "gallery", title: t("settings.avatars") },
 		],

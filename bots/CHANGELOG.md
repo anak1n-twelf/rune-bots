@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.13.4 - 2026-12-24
+
+- **EdgeDock is back where its program is installed:** the setting, the command and the automatic start appear only when `EdgeDock.Bots.v2.exe` is in the Bots data folder. The program is not part of the download, so everyone else sees nothing about it.
+
 ## 0.13.3 - 2026-12-24
 
 - **Fix: Voice providers stayed on "Loading call settings…"** in Settings › Bots, and the **Call settings** button of each bot was missing. Rune reports the page as `bots.bots` and the plugin waited for `bots`. Broken since 0.13.0.

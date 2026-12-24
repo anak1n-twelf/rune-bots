@@ -509,3 +509,41 @@ test("S1: saving remote settings stores the token in Secrets, or tells the user 
   h.dispose();
   h2.dispose();
 });
+
+test("EdgeDock shows only where its program is installed", async () => {
+  const signal = () => ({ Connect: () => ({ Disconnect() {} }) });
+  const open = async (installed, prefs) => {
+    const started = [];
+    const asked = [];
+    const h = await openWindow({
+      bots: { a: bot("a") }, prefs, sessions: { ses_a: { id: "ses_a" } },
+      app: { Platform: "windows", PluginDataDir: () => "C:\\data\\bots" },
+      process: {
+        RunAsync: async (spec) => {
+          if (spec.program === "where.exe") asked.push(spec.args);
+          return { ok: installed, stdout: "", stderr: "", error: "" };
+        },
+        Spawn: (spec) => {
+          started.push(spec.program);
+          return { Exited: signal(), Output: signal(), Write() {} };
+        },
+      },
+    });
+    for (let i = 0; i < 4; i++) {
+      await settle();
+    }
+    const shown = find(h.render("settings", "bots", {}), (n) => n.props.id === "edgeDock").length;
+    h.dispose();
+    return { shown, started, asked };
+  };
+  const missing = await open(false, { edgeDock: true });
+  assert.equal(missing.shown, 0, "no switch without the program");
+  assert.deepEqual(missing.started, [], "nothing is started without the program, even with the preference on");
+  assert.deepEqual(missing.asked, [["/Q", "C:\\data\\bots:EdgeDock.Bots.v2.exe"]]);
+  const off = await open(true, {});
+  assert.equal(off.shown, 1);
+  assert.deepEqual(off.started, [], "installed but off: shown, not started");
+  const on = await open(true, { edgeDock: true });
+  assert.equal(on.shown, 1);
+  assert.deepEqual(on.started, ["C:\\data\\bots\\EdgeDock.Bots.v2.exe"]);
+});
