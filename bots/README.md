@@ -192,6 +192,9 @@ replacing that folder; nothing polls GitHub for you.
 2. Replace the `bots` folder with the `bots` folder from the new `bots-<version>.zip`.
 3. Reload: **Settings › Extensions › Plugins › Bots › Reload**, or restart Rune.
 
+After updating, Rune may ask you to enable Bots again if the release adds a permission (0.10.0: `windows`, 0.13.0:
+`secrets`). `secrets` is only for VPS (remote server) setups; see [PRIVACY.md](PRIVACY.md).
+
 Bot memory and agent files live under `%USERPROFILE%\.config\opencode` on Windows or `$XDG_CONFIG_HOME/opencode`
 (default `$HOME/.config/opencode`) on Linux, outside the plugin folder, so they survive an update. Keeping a copy of the
 old folder is still a good idea.

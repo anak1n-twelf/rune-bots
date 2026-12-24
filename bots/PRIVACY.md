@@ -27,5 +27,9 @@ A pattern check skips a new memory line that looks like a password, token, key, 
 best-effort. It does not stop the message you already typed from reaching the provider, and it does not inspect
 provider logs. Do not store secrets as memories.
 
+**Why Bots asks for `secrets`:** it is only for VPS (remote server) setups, to keep your bots server token in the system
+keyring. If you run Bots locally, it stores nothing there. If your computer has no keyring, the token of a VPS setup is
+kept in the plugin preferences in plain text, and Bots tells you.
+
 Bots does not control how long the provider keeps prompts, who can read them, or whether they are used for training.
 Those terms are the ones on the account connected to OpenCode.

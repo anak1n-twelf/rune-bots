@@ -85,6 +85,11 @@ actualización.
 2. Sustituye la carpeta `bots` por la del nuevo `bots-<version>.zip`.
 3. Recarga: **Settings › Extensions › Plugins › Bots › Reload**, o reinicia Rune.
 
+Después de actualizar, Rune puede pedirte que actives Bots otra vez si la versión añade un permiso (0.10.0: `windows`,
+0.13.0: `secrets`). `secrets` solo es para instalaciones con VPS (servidor remoto): guarda el token del servidor de bots
+en el llavero del sistema. Si usas Bots en local, no guarda nada ahí. Si tu computadora no tiene llavero, el token del
+VPS se queda en las preferencias del plugin en texto plano y Bots te avisa.
+
 O usa el actualizador desde un checkout:
 
 ```powershell
