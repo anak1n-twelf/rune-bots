@@ -138,11 +138,11 @@ powershell -ExecutionPolicy Bypass -File dev/update.ps1 -Check
 powershell -ExecutionPolicy Bypass -File dev/update.ps1
 ```
 
-After updating, Rune may ask you to enable Bots again if the release adds a permission (0.10.0: `windows`, 0.13.0:
-`secrets`). `secrets` is only for VPS (remote server) setups; see [PRIVACY.md](bots/PRIVACY.md).
-
 It downloads the latest release, backs up the installed folder, replaces it and prints the reload step. It refuses to
 replace a junction. Details: [Updating](bots/README.md#updating).
+
+After updating, Rune may ask you to enable Bots again if the release adds a permission (0.10.0: `windows`, 0.13.0:
+`secrets`). `secrets` is only for VPS (remote server) setups; see [PRIVACY.md](bots/PRIVACY.md).
 
 ## Repository layout
 
