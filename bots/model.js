@@ -247,6 +247,8 @@ M.withLists = function withLists(bot) {
   copy.openWork = M.toList(bot.openWork);
   copy.skills = M.toList(bot.skills);
   copy.history = M.toList(bot.history);
+  copy.knowledge = M.toList(bot.knowledge);
+  copy.ownSkills = M.toList(bot.ownSkills);
   return copy;
 };
 

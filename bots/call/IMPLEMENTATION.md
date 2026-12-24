@@ -209,8 +209,8 @@ Routes:
 
 Bridge block (`if (isMain && process.env.BRIDGE_TOOL_TOKEN)`): reads optional `projects.json`, resolves the OpenCode CLI
 (`defaultCli()`: `OPENCODE_CLI`, else the desktop app's bundled exe on Windows, else `opencode` on PATH), creates
-`createBridge({token, projects, run: cliRunner({cli}), storeFile: jobs.json})`, lists models, prepares `opencode serve`
-on `OPENCODE_SERVE_PORT` (default 4578) via `lazyOpenCode` (started on demand), then `createLlm` and `createThink`, and listens on
+`createBridge({token, projects, run: cliRunner({cli}), storeFile: jobs.json})`, lists models, starts `opencode serve`
+on `OPENCODE_SERVE_PORT` (default 4578) via `lib/ocserve.mjs`, then `createLlm` and `createThink`, and listens on
 `BRIDGE_PORT` (default 8788) with a tiny router: `/v1/*` → LLM, `/fish/tools/think_with_opencode` → think, everything
 else → bridge. A listen error only prints `bridge port N unavailable (EADDRINUSE): think/tools through the tunnel are
 off in this process` — and because `thinkApi` is still set, the loopback `/api/*/think/:sid` routes keep working while
@@ -228,22 +228,18 @@ the tunnel points at the other process.
   parallel, `jobs.json` persistence (a `running` job is failed on restart), Bearer token compared with
   `timingSafeEqual` over sha256, `speakable()` strips ANSI/code and caps the spoken summary. Legacy path; the current
   think tool goes through `think.handler`, not here.
-- **`ocserve.mjs` — `startOpenCode`, `lazyOpenCode`, `reapOrphan`, `listModels`.** Spawns `opencode serve --hostname 127.0.0.1 --port <n>` and reads
+- **`ocserve.mjs` — `startOpenCode`, `listModels`.** Spawns `opencode serve --hostname 127.0.0.1 --port <n>` and reads
   the generated password from stdout. `run({model, agent, directory, text, signal, permissions, onPermission,
   onDenied, pollMs})` creates a session with the model, agent, `location.directory` and permission rules, sends the
   prompt, then polls `/api/experimental/session/:id/wait` plus `/api/session/:id/permission`, replying `once`/`reject`;
   a rejected permission is reported through `onDenied` and the agent is told not to retry. `generate(model, prompt,
   signal, agent)` is the one-shot, tool-less path on a cached session. `stop()` kills the child.
-  `lazyOpenCode` starts that server on first use (or when a call page opens) and stops it after `OPENCODE_IDLE_MS`
-  unused. It notes pid, URL and password in `.opencode-serve.json` (git-ignored; mode `0600` on Linux and macOS), so
-  `reapOrphan` can stop a server left behind by a killed call server, only if it answers with that password.
 - **`think.mjs`** — the brain (§7).
-- **`runebots.mjs` — `loadRuneBots`, `runeBotRuntime`, `runeDataDir`, `runeAgentsDir`.** Opens the live
-  `opencode.sqlite` read-only with `node:sqlite` (only if that fails, a temp copy of it and its `-wal`), reads
+- **`runebots.mjs` — `loadRuneBots`, `runeBotRuntime`, `runeDataDir`, `runeAgentsDir`.** Copies `opencode.sqlite`
+  (+ `-wal`) to a temp dir and opens it read-only with `node:sqlite`, reads
   `state / plugin.bots / bots`, and exposes exactly `id, name, description, avatarId, material, color, model, pinned`.
   Fallback: `~/.config/opencode/agents/bot-*.md` frontmatter. `runeBotRuntime(id)` is server-only and returns
-  `{agent: id, directory, permission: "full"|"ask"}` — this is how a bot is run as itself. The
-  database is read once per call page (`GET /api/runebots`); that snapshot serves the whole call, with no polling;
+  `{agent: id, directory, permission: "full"|"ask"}` — this is how a bot is run as itself. 30 s cache;
   `RUNE_OPENCODE_DIR` overrides the data dir for tests. Data dir by platform: `%APPDATA%\rune-opencode` on Windows, `~/Library/Application Support/rune-opencode` on macOS, `$XDG_DATA_HOME/rune-opencode` (default `~/.local/share/rune-opencode`) on Linux.
 - **`persona.mjs` — `buildPersona`, `cleanInstructions`, `sharedPart`.** One Fish agent serves every bot: identity,
   language rule, the user's per-bot instructions and (when the agent prompt exists) its shared part minus the
@@ -303,7 +299,6 @@ the tunnel points at the other process.
 | `BRIDGE_TOOL_TOKEN` | Bearer token for the bridge/think/LLM ports and the webhook tools; ≥16 chars. Also required for the bridge block to start at all. |
 | `BRIDGE_PORT` | Public tunnel target; default **8788**. |
 | `OPENCODE_SERVE_PORT` | Private `opencode serve`; default 4578. The plugin also passes a free port in the child env. |
-| `OPENCODE_IDLE_MS` | Stop the private `opencode serve` after this long unused; default 600000 (10 min). |
 | `OPENCODE_CLI` | Path to the OpenCode CLI; default: bundled `opencode-cli.exe` on Windows, `opencode` on PATH elsewhere. |
 | `PORT` | Page server port; the plugin always passes a free one. Default 8787 when started by hand. |
 | `LLM_DEFAULT_MODEL` | Default reasoning model; else the first of `opencode models`. |
@@ -488,8 +483,7 @@ node test/sessions.test.mjs
 | `test/llm.test.mjs` | `createLlm`: SSE shape, auth, timeout fallback (`FALLBACK`), `buildPrompt`. |
 | `test/bridge.test.mjs` | `createBridge`/`speakable`: token length, allowlist, task refs, status 404, output cap. |
 | `test/persona.test.mjs` | `node:test` cases for `buildPersona`, `cleanInstructions`, `sharedPart`. |
-| `test/ocserve-lazy.test.mjs` | `lazyOpenCode` start/stop, owner-only pid file, `reapOrphan`. Uses a fake server. |
-| `test/runebots.test.mjs` | Builds its own temp SQLite databases and an agents dir: whitelist, pinned order, fallback, snapshot, `runeBotRuntime`. Never reads Rune's real DB. |
+| `test/runebots.test.mjs` | Builds its own temp SQLite databases and an agents dir: whitelist, pinned order, fallback, caching, `runeBotRuntime`. Never reads Rune's real DB. |
 | `test/elevenlabs.test.mjs` | `lib/elevenlabs.mjs`: voice map, `agentBody` shape, token/create/update clients, key redaction (15 blocks). |
 | `test/openai.test.mjs` | `lib/openai.mjs`: voice map, tools, `buildSession`, `createCall` multipart + `Location`, `hangup` (9 blocks). |
 | `test/elevenlabs-provider.test.mjs` | `public/elevenlabs-provider.mjs` with a fake SDK and browser globals: session POST body/headers, `startSession` args, mic/agent tracks, transcript/mode/thinking mapping, disconnect reasons, mute/text/decide, stop → `/api/end` even on throw, no credentials in any request. |
@@ -528,7 +522,7 @@ Other levers:
 - `POST /api/end/:sid` is idempotent-ish (404 for a foreign id) and safe to call when a call is stuck.
 - The plugin's own messages (`call.*` locale keys) go to `Console:Warn("bots call: …")` and a toast when the feature
   opened itself.
-- Never point a debugging run at the real Rune database writes: `lib/runebots.mjs` only ever opens it read-only.
+- Never point a debugging run at the real Rune database writes: `lib/runebots.mjs` only ever reads a copy.
 
 ## 11. Known limits and open issues
 

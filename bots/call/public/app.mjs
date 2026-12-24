@@ -5,6 +5,7 @@ import { ElevenLabsClient } from './elevenlabs-provider.mjs';
 import { GrokClient } from './grok-provider.mjs';
 import { FishRealtimeClient } from './fish-realtime-provider.mjs';
 import { inAppWindow, closeAppWindow, onlyOne } from './appwindow.mjs';
+import { sendCallLog } from './calllog.mjs';
 import { darkSelectAll, closeDarkSelect } from './darkselect.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -376,7 +377,33 @@ async function resync() {
   await fetchSettings();
   if (store.state === 'idle' && !pending && store.bot) await selectBot(store.bot.id);
 }
-window.addEventListener('focus', resync);
+// A bot's look (avatar, material, color, name) edited in Rune shows here without reopening the page, even mid-call.
+const LOOK = ['name', 'description', 'avatarId', 'material', 'color'];
+let lookBusy = false, lookAt = 0;
+async function refreshLook() {
+  // A hidden page still asks once a minute: the server leaves when no page uses it.
+  if (lookBusy || (document.visibilityState === 'hidden' && Date.now() - lookAt < 60_000)) return;
+  lookBusy = true;
+  lookAt = Date.now();
+  try {
+    const fresh = await client.runebots();
+    if (!Array.isArray(fresh) || !fresh.length) return;
+    const changed = fresh.length !== store.bots.length || fresh.some((b) => {
+      const old = store.bots.find((o) => o.id === b.id);
+      return !old || LOOK.some((k) => old[k] !== b[k]);
+    });
+    if (!changed) return;
+    for (const b of fresh) {
+      const old = store.bots.find((o) => o.id === b.id);
+      if (old) Object.assign(old, b); else store.bots.push(b);
+    }
+    store.bots = store.bots.filter((o) => fresh.some((b) => b.id === o.id) || o === store.bot);
+    paintBot();
+    renderBotList();
+  } catch { /* server restarting: try again next tick */ } finally { lookBusy = false; }
+}
+setInterval(refreshLook, 4000);
+window.addEventListener('focus', () => { resync(); refreshLook(); });
 window.addEventListener('pagehide', flushCfg); // the tab may close right after an edit (hang-up closes it)
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') resync(); });
 
@@ -477,18 +504,13 @@ function flushCallLog() {
   callTranscript = [];
   callConnectedAt = 0;
   if (transcript.length === 0 && durationSec < 2) return;
-  fetch('/api/call-log', {
-    method: 'POST',
-    headers: { 'x-rune-call': '1', 'content-type': 'application/json' },
-    body: JSON.stringify({
-      botId: store.bot?.id || '',
-      botName: store.bot?.name || '',
-      provider: store.provider || 'fish',
-      durationSec,
-      transcript,
-    }),
-    keepalive: true,
-  }).catch(() => {});
+  sendCallLog({
+    botId: store.bot?.id || '',
+    botName: store.bot?.name || '',
+    provider: store.provider || 'fish',
+    durationSec,
+    transcript,
+  }).then((ok) => { if (!ok) log('sys', '⚠ The transcript of this call could not be saved.'); });
 }
 client.addEventListener('state', (e) => {
   if (e.detail === 'connecting') { callStarted = true; callTranscript = []; callConnectedAt = 0; }
@@ -501,7 +523,7 @@ client.addEventListener('state', (e) => {
   // Its own browser window closes itself; after an error it stays, so the reason can be read.
   if (inAppWindow && !failed && store.settings.options.closeOnHangup !== false) setTimeout(closeAppWindow, 800);
   // Do not call window.close() here: inside Rune's embedded WebView it destroys the renderer process
-  // ("This page stopped working"). plugin.js closes the tab cleanly via browser.close on /api/health.
+  // ("This page stopped working"). plugin.js closes the tab when the server tells it about the hang-up.
 });
 client.addEventListener('error', () => { callErrored = true; });
 client.addEventListener('state', (e) => { if (e.detail === 'connected' && store.settings.options.openChat === true) openChat(); });
@@ -528,7 +550,7 @@ $('close').addEventListener('click', () => {
   if (store.state !== 'idle') client.stop();
   // Ask the plugin to close Rune's browser tab cleanly (calling window.close() crashes the embedded WebView).
   if (inAppWindow) { setTimeout(closeAppWindow, 300); return; } // the call log goes out first (keepalive)
-  fetch('/api/close', { method: 'POST', headers: { 'x-rune-call': '1' } }).catch(() => {});
+  fetch('/api/close', { method: 'POST', headers: POST_HEADERS, body: JSON.stringify({ botId: store.bot?.id || '' }) }).catch(() => {});
 });
 $('botChip').addEventListener('click', () => openSheet('botSheet'));
 $('settings').addEventListener('click', () => { renderModels(); openSheet('brainSheet'); });

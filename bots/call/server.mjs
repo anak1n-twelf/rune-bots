@@ -1,5 +1,6 @@
-import { appendFileSync as __af } from 'node:fs'; import { tmpdir as __td } from 'node:os';
-const __lg = (m) => { try { __af(__td() + '/rune-call-server.log', new Date().toISOString() + ' ' + m + String.fromCharCode(10)); } catch {} };
+import { tmpdir as __td } from 'node:os';
+import { createLogger } from './lib/log.mjs';
+const __lg = createLogger(__td() + '/rune-call-server.log');
 process.on('uncaughtException', (e) => { __lg('uncaught ' + (e && e.stack || e)); process.exit(1); });
 process.on('unhandledRejection', (e) => __lg('rejection ' + (e && e.stack || e)));
 // rune-call web: loopback companion + call UI. Zero dependencies (Node 20+).
@@ -14,11 +15,15 @@ import { loadConfig, envPath } from './lib/config.mjs';
 import { loadSettings, saveSettings, keyStatus, parseKeys, writeKeys } from './lib/settings.mjs';
 import { fishClient } from './lib/fish.mjs';
 import { createBridge, cliRunner } from './lib/bridge.mjs';
-import { startOpenCode, lazyOpenCode, reapOrphan, listModels, defaultCli } from './lib/ocserve.mjs';
+import { startOpenCode, keepOpenCode, listModels, defaultCli } from './lib/ocserve.mjs';
+import { childEnv } from './lib/childenv.mjs';
+import { readBody } from './lib/body.mjs';
+import { createInterface } from 'node:readline';
+import { createFeed, createParts, eventLine, botsFromLine } from './lib/feeds.mjs';
 import { createLlm } from './lib/llm.mjs';
 import { createThink, createAnswers } from './lib/think.mjs';
 import { cardInstructions } from './lib/cardprompt.mjs';
-import { loadRuneBots, runeBotRuntime } from './lib/runebots.mjs';
+import { loadRuneBots, runeBotRuntime, setRuneBots } from './lib/runebots.mjs';
 import { buildPersona, cleanInstructions, loadBotMemory } from './lib/persona.mjs';
 import { openaiClient, openaiVoices, buildSession, buildLiveSession, OPENAI_VOICES } from './lib/openai.mjs';
 import { elevenClient, elevenVoices, buildOverrides, ELEVEN_VOICES } from './lib/elevenlabs.mjs';
@@ -31,6 +36,9 @@ import { realpathSync } from 'node:fs';
 const isMain = (() => { try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return process.argv[1] === fileURLToPath(import.meta.url); } })();
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const pub = path.join(dir, 'public');
+// The app picks this port for the server it starts. Read before .env joins: only a server the app started has it, and
+// /api/health repeats it, so a window can tell its own server from another window's on the same address.
+const servePort = Number(process.env.OPENCODE_SERVE_PORT) || 0;
 const cfg = loadConfig(dir);
 __lg('boot port=' + (process.env.PORT || cfg.port) + ' token=' + (process.env.BRIDGE_TOOL_TOKEN || '').length);
 // No exit without a Fish key: the server must run so Rune's Settings can save the keys it is missing.
@@ -39,10 +47,17 @@ let fish = fishClient(cfg);
 const settingsFile = process.env.RUNE_CALL_SETTINGS_FILE || path.join(dir, 'callsettings.json');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.ttf': 'font/ttf', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' };
 const send = (res, code, obj) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
-const readJson = (req, limit = 1e5) => new Promise((ok) => { let b = ''; req.on('data', (d) => { b += d; if (b.length > limit) req.destroy(); }); req.on('end', () => { try { ok(JSON.parse(b || '{}')); } catch { ok({}); } }); });
+const readJson = async (req, limit = 1e5) => { const b = await readBody(req, limit); try { return JSON.parse(b || '{}') ?? {}; } catch { return {}; } };
+// The page only runs code from this folder. Worklets come as blobs the voice SDK builds itself; the voice services are reached over https/wss at addresses their APIs hand out per call.
+const CSP = [
+  "default-src 'self'", "script-src 'self' blob:", "worker-src 'self' blob:", "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:", "font-src 'self'", "media-src 'self' blob: data: https:",
+  "connect-src 'self' https: wss: ws://127.0.0.1:* ws://localhost:*",
+  "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'self'",
+].join('; ');
 const agentFor = (botId) => { const b = cfg.bots.find((x) => x.id === botId) || cfg.bots[0]; return b.agentId || cfg.defaultAgent; };
 let llmModels = [], defaultModel = process.env.LLM_DEFAULT_MODEL || 'opencode-go/deepseek-v4.1-flash';
-const liveAnswers = []; // think_with_opencode answers pushed live so the plugin can deliver them to the bot's real Rune chat
+const liveAnswers = createFeed(100); // think_with_opencode answers pushed live so the plugin can deliver them to the bot's real Rune chat
 const answers = (() => {
   const store = createAnswers();
   const origAdd = store.add;
@@ -50,7 +65,6 @@ const answers = (() => {
     const saved = origAdd(sid, item);
     if (saved && saved.kind !== 'call-summary' && !saved.inPersistentSession && typeof saved.text === 'string' && saved.text.trim() !== '') {
       liveAnswers.push({
-        id: liveAnswers.length + 1,
         botId: store.bot(sid) || '',
         by: saved.by || '',
         model: saved.model || '',
@@ -59,7 +73,7 @@ const answers = (() => {
         summary: saved.summary || '',
         at: Date.now(),
       });
-      if (liveAnswers.length > 100) liveAnswers.splice(0, liveAnswers.length - 100);
+      announce();
     }
     return saved;
   };
@@ -86,6 +100,7 @@ const openaiCalls = new Map(); // our session id -> OpenAI call id (for hangup)
 const directSessions = new Map(); // our session id -> { runeBotId, botName, voiceId, lang, model, voiceModel, instructions }
 const realtimeSessions = new Map(); // fr_... id -> pending browser relay token + Fish Realtime session (single use)
 const REALTIME_SESSION_TTL = 2 * 60_000; // a relay token must be used within 2 min of POST /api/fish-realtime/session
+let bridgeUp = false; // the tunnel port is listening
 let thinkApi = null; // set when the bridge starts: provider-neutral think tool
 let oc = null; // OpenCode serve client, set when the bridge starts
 async function personaForCall(bot, lang, instructions, agentPromptText) {
@@ -112,8 +127,59 @@ const thinkReady = () => typeof thinkApi?.handler === 'function';
 const live = new Set(); // sessions started here, so /api/end can't touch foreign ids
 const ended = new Map(); // sessions that hung up here: their chat (incl. the call summary) stays readable for a while
 let endsCount = 0; // hang-ups so far, in /api/health: the plugin closes the call tab when it grows
+let settingsCount = 0; // saves of the call options, from the page or from Settings
+let lastBot = ''; // whose call the newest hang-up or close was: the plugin closes that bot's tab
+const botIdOf = (v) => (typeof v === 'string' && /^[\w.-]{1,120}$/.test(v) ? v : '');
+// The plugin half reads these lines from our stdout (lib/feeds.mjs).
+function announce() {
+  if (isMain) process.stdout.write(eventLine({ ends: endsCount, closes: closeCount, callLogs: callLogs.last, liveAnswers: liveAnswers.last, settings: settingsCount, bot: lastBot }));
+}
 let closeCount = 0; // explicit close button presses, in /api/health: always closes the call tab immediately
-const callLogs = []; // completed call transcripts posted by the page so the plugin can deliver them into the bot's Rune chat
+const callLogs = createFeed(50); // completed call transcripts posted by the page so the plugin can deliver them into the bot's Rune chat
+// Files the transcript of a finished call and queues it for the bot's chat.
+function recordCall(body) {
+  const raw = Array.isArray(body.transcript) ? body.transcript : [];
+  const transcript = raw
+    .filter((item) => item && typeof item.text === 'string' && item.text.trim() !== '')
+    .slice(0, 300)
+    .map((item) => ({ who: item.who === 'you' ? 'you' : 'agent', text: item.text.trim().slice(0, 2000) }));
+  const entry = {
+    botId: typeof body.botId === 'string' ? body.botId.slice(0, 120) : '',
+    botName: typeof body.botName === 'string' ? body.botName.slice(0, 120) : '',
+    provider: typeof body.provider === 'string' ? body.provider.slice(0, 40) : '',
+    durationSec: typeof body.durationSec === 'number' && body.durationSec >= 0 ? Math.round(body.durationSec) : 0,
+    endedAt: Date.now(),
+    transcript,
+    transcriptFile: '',
+    cardFile: '',
+  };
+  // Save verbatim transcript under ~/.config/opencode/bots/<botId>/calls/ (same home as MEMORY.md)
+  // so the chat prompt stays a single clean line instead of dumping a raw transcript wall.
+  if (entry.botId && /^[\w.-]{1,80}$/.test(entry.botId) && transcript.length > 0) {
+    try {
+      const callsDir = path.join(homedir(), '.config', 'opencode', 'bots', entry.botId, 'calls');
+      mkdirSync(callsDir, { recursive: true });
+      const stamp = new Date(entry.endedAt).toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      const file = path.join(callsDir, `${stamp}.md`);
+      const md = [
+        `# Voice call (${entry.durationSec}s · ${entry.provider || 'voice'})`,
+        '',
+        ...transcript.map((item) => `- **${item.who === 'you' ? 'You' : (entry.botName || entry.botId)}**: ${item.text}`),
+        '',
+      ].join('\n');
+      writeFileSync(file, md, 'utf8');
+      entry.transcriptFile = file;
+      // The card instructions go in a file too: the chat shows the prompt's text as is, so it stays one line.
+      const card = path.join(callsDir, `${stamp}.card.md`);
+      writeFileSync(card, cardInstructions(entry), 'utf8');
+      entry.cardFile = card;
+    } catch { /* best effort */ }
+  }
+  const saved = callLogs.push(entry);
+  announce();
+  return saved;
+}
+const callParts = createParts({ onReady: recordCall });
 // Curated voices (voices.json): the only voice ids a page may ask for. Fish accepts voice_id/language as per-session overrides.
 const voices = JSON.parse(readFileSync(path.join(dir, 'voices.json'), 'utf8'));
 // Voice/TTS models a page may pick per provider. Anything outside these lists is ignored, never forwarded upstream.
@@ -156,7 +222,6 @@ async function voiceSample(id) { // public preview audio of a library voice; cac
 // this computer. Only one preview plays at a time; a newer request replaces the one before. The player and the
 // download are injectable (tests never play audio).
 const OPENAI_SAMPLE = { es: 'Hola, así sueno en una llamada.', en: 'Hi, this is how I sound on a call.' };
-const PREVIEW_STRIP = ['FISH_API_KEY', 'OPENAI_API_KEY', 'ELEVENLABS_API_KEY', 'XAI_API_KEY', 'BRIDGE_TOOL_TOKEN'];
 // Paths go in through the environment, never into the command text: nothing the caller sends reaches the script.
 const PREVIEW_PS = [
   'Add-Type -AssemblyName PresentationCore',
@@ -177,8 +242,7 @@ async function defaultDownload({ url, method = 'GET', headers = {}, body }) {
 }
 function defaultPlay(file) { // resolves with a stop() once the player has started; the temp file is removed on exit
   if (process.platform !== 'win32') throw new Error('voice preview plays on Windows only');
-  const env = { ...process.env, RUNE_PREVIEW_FILE: file };
-  for (const k of PREVIEW_STRIP) delete env[k];
+  const env = childEnv({ RUNE_PREVIEW_FILE: file });
   const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-Command', PREVIEW_PS], { env, windowsHide: true, stdio: 'ignore' });
   const done = new Promise((ok) => { child.on('exit', ok); child.on('error', ok); });
   return { done, stop: () => { try { child.kill(); } catch {} } };
@@ -232,74 +296,41 @@ async function voicePreview({ provider, voiceId, botId } = {}) {
   return [200, { ok: true, voiceId: id }];
 }
 
+// The app writes its bots to our stdin, one line each time one changes. Without them (started by hand) they are read
+// from a copy of the app's database.
+if (isMain && servePort) {
+  process.stdin.on('error', () => {});
+  createInterface({ input: process.stdin }).on('line', (line) => { const bots = botsFromLine(line); if (bots) setRuneBots(bots); });
+}
+let lastUse = Date.now();
 export const server = http.createServer(async (req, res) => {
   try {
     const host = (req.headers.host || '').split(':')[0];
     if (host !== '127.0.0.1' && host !== 'localhost') { res.writeHead(403); return res.end(); } // DNS rebinding
     const url = new URL(req.url, 'http://x');
+    if (url.pathname !== '/api/health' && !(url.pathname === '/api/settings' && req.method === 'GET')) lastUse = Date.now(); // those two are how the app watches us
     if (req.method === 'GET' && !url.pathname.startsWith('/api/')) {
       const full = path.join(pub, url.pathname === '/' ? 'index.html' : url.pathname.slice(1));
       if (!full.startsWith(pub + path.sep) || !existsSync(full)) { res.writeHead(404); return res.end(); }
-      if (path.extname(full) === '.html') oc?.warm?.(); // a call page opened: have OpenCode ready by the first question
-      res.writeHead(200, { 'content-type': MIME[path.extname(full)] || 'application/octet-stream', 'cache-control': 'no-store' });
+      res.writeHead(200, { 'content-type': MIME[path.extname(full)] || 'application/octet-stream', 'cache-control': 'no-store', 'content-security-policy': CSP, 'x-content-type-options': 'nosniff' });
       return res.end(readFileSync(full));
     }
     if (req.method !== 'GET' && req.headers['x-rune-call'] !== '1') return send(res, 403, { error: 'forbidden' }); // no cross-site posts
-    if (url.pathname === '/api/health') return send(res, 200, { ok: true, bridge: bridgeStatus.ok, bridgeError: bridgeStatus.error, think: thinkReady(), ends: endsCount, closes: closeCount, callLogs: callLogs.length, liveAnswers: liveAnswers.length });
+    if (url.pathname === '/api/health') return send(res, 200, { ok: true, bridge: bridgeStatus.ok, bridgeError: bridgeStatus.error, think: thinkReady(), ends: endsCount, closes: closeCount, callLogs: callLogs.last, liveAnswers: liveAnswers.last, ...(servePort ? { serve: servePort, settings: settingsCount } : {}) });
     if (url.pathname === '/api/open-window' && req.method === 'POST') return send(res, 200, { opened: await openAppWindow(server.address().port, await readJson(req)) }); // the call in a browser window of its own
-    if (url.pathname === '/api/close' && req.method === 'POST') { closeCount++; return send(res, 200, { ok: true, closes: closeCount }); }
+    if (url.pathname === '/api/close' && req.method === 'POST') { closeCount++; lastBot = botIdOf((await readJson(req)).botId); announce(); return send(res, 200, { ok: true, closes: closeCount }); }
     if (url.pathname === '/api/live-answers' && req.method === 'GET') {
       const since = Math.max(0, Number(url.searchParams.get('since') || 0) || 0);
-      return send(res, 200, { items: liveAnswers.slice(since), next: liveAnswers.length });
+      return send(res, 200, liveAnswers.since(since));
     }
     if (url.pathname === '/api/call-log') {
       if (req.method === 'GET') {
         const since = Math.max(0, Number(url.searchParams.get('since') || 0) || 0);
-        return send(res, 200, { items: callLogs.slice(since), next: callLogs.length });
+        return send(res, 200, callLogs.since(since));
       }
       if (req.method === 'POST') {
-        const body = await readJson(req);
-        const raw = Array.isArray(body.transcript) ? body.transcript : [];
-        const transcript = raw
-          .filter((item) => item && typeof item.text === 'string' && item.text.trim() !== '')
-          .slice(0, 300)
-          .map((item) => ({ who: item.who === 'you' ? 'you' : 'agent', text: item.text.trim().slice(0, 2000) }));
-        const entry = {
-          id: callLogs.length + 1,
-          botId: typeof body.botId === 'string' ? body.botId.slice(0, 120) : '',
-          botName: typeof body.botName === 'string' ? body.botName.slice(0, 120) : '',
-          provider: typeof body.provider === 'string' ? body.provider.slice(0, 40) : '',
-          durationSec: typeof body.durationSec === 'number' && body.durationSec >= 0 ? Math.round(body.durationSec) : 0,
-          endedAt: Date.now(),
-          transcript,
-          transcriptFile: '',
-          cardFile: '',
-        };
-        // Save verbatim transcript under ~/.config/opencode/bots/<botId>/calls/ (same home as MEMORY.md)
-        // so the chat prompt stays a single clean line instead of dumping a raw transcript wall.
-        if (entry.botId && /^[\w.-]{1,80}$/.test(entry.botId) && transcript.length > 0) {
-          try {
-            const callsDir = path.join(homedir(), '.config', 'opencode', 'bots', entry.botId, 'calls');
-            mkdirSync(callsDir, { recursive: true });
-            const stamp = new Date(entry.endedAt).toISOString().replace(/[:.]/g, '-').slice(0, 19);
-            const file = path.join(callsDir, `${stamp}.md`);
-            const md = [
-              `# Voice call (${entry.durationSec}s · ${entry.provider || 'voice'})`,
-              '',
-              ...transcript.map((item) => `- **${item.who === 'you' ? 'You' : (entry.botName || entry.botId)}**: ${item.text}`),
-              '',
-            ].join('\n');
-            writeFileSync(file, md, 'utf8');
-            entry.transcriptFile = file;
-            // The card instructions go in a file too: the chat shows the prompt's text as is, so it stays one line.
-            const card = path.join(callsDir, `${stamp}.card.md`);
-            writeFileSync(card, cardInstructions(entry), 'utf8');
-            entry.cardFile = card;
-          } catch { /* best effort */ }
-        }
-        callLogs.push(entry);
-        if (callLogs.length > 50) callLogs.splice(0, callLogs.length - 50);
-        return send(res, 200, { ok: true, id: entry.id, total: callLogs.length });
+        const entry = callParts.add(await readJson(req));
+        return send(res, 200, entry ? { ok: true, id: entry.id, total: callLogs.size } : { ok: true, pending: true });
       }
     }
     const tp = url.pathname.match(/^\/api\/test\/(fish|elevenlabs|openai|grok|opencode)$/); // "Test" buttons of the settings: is this provider's key usable?
@@ -329,7 +360,7 @@ export const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/bots') return send(res, 200, cfg.bots.map(({ id, name, emoji, customLlm }) => ({ id, name, emoji, customLlm: !!customLlm })));
     if (url.pathname === '/api/models') return send(res, 200, { models: llmModels, default: defaultModel });
-    if (url.pathname === '/api/runebots' && req.method === 'GET') return send(res, 200, loadRuneBots({ fresh: true })); // the one read per call page
+    if (url.pathname === '/api/runebots' && req.method === 'GET') return send(res, 200, loadRuneBots());
     if (url.pathname === '/api/voices' && req.method === 'GET') return send(res, 200, voiceListFor(url.searchParams.get('provider')));
     if (url.pathname === '/api/voice-models' && req.method === 'GET') return send(res, 200, { voiceModels: VOICE_MODELS });
     if (url.pathname === '/api/providers' && req.method === 'GET') return send(res, 200, { fish: !!cfg.key, 'fish-realtime': !!cfg.key, 'opencode-local': !!cfg.key, opencode: !!cfg.key, openai: !!openai, elevenlabs: !!eleven, grok: !!grok, think: thinkReady() });
@@ -346,7 +377,7 @@ export const server = http.createServer(async (req, res) => {
           voices: { fish: voices, 'fish-realtime': voices, openai: openaiVoices(voices), elevenlabs: elevenVoices(voices), grok: grokVoices(voices) }, voiceModels: VOICE_MODELS, models: llmModels, defaultModel,
         } });
       }
-      if (req.method === 'POST') return send(res, 200, saveSettings(settingsFile, await readJson(req), voices));
+      if (req.method === 'POST') { const saved = saveSettings(settingsFile, await readJson(req), voices); settingsCount++; announce(); return send(res, 200, saved); }
     }
     // Provider keys: GET says only which are set; POST writes .env and reloads the clients. Values never come back.
     if (url.pathname === '/api/keys') {
@@ -659,7 +690,7 @@ export const server = http.createServer(async (req, res) => {
         const rt = realtimeSessions.get(m[2]); // Fish Realtime: closing the relay also closes the upstream socket and stops billing
         if (rt) { realtimeSessions.delete(m[2]); try { rt.close?.(); } catch {} }
         const r = isLive ? { status: 200 } : oc ? await openai.hangup(oc) : (isDirect || rt || m[2].startsWith('el_') || m[2].startsWith('gk_')) ? { status: 200 } : await fish.endSession(m[2]);
-        openaiCalls.delete(m[2]); live.delete(m[2]); ended.set(m[2], Date.now()); endsCount += 1; while (ended.size > 20) ended.delete(ended.keys().next().value);
+        openaiCalls.delete(m[2]); live.delete(m[2]); ended.set(m[2], Date.now()); endsCount += 1; lastBot = answers.bot(m[2]) || ''; announce(); while (ended.size > 20) ended.delete(ended.keys().next().value);
         // Best effort and never awaited: the same bot session writes the call summary into the chat after the hangup.
         Promise.resolve(thinkApi?.endCall?.(m[2], { transcript: body.transcript })).catch(() => {});
         return send(res, 200, { status: r.status });
@@ -667,7 +698,7 @@ export const server = http.createServer(async (req, res) => {
       if (m[1] === 'transcript') { const r = await fish.getSession(m[2]); return send(res, r.status, r.data); }
     }
     send(res, 404, { error: 'not found' });
-  } catch (e) { send(res, 500, { error: String(e.message || e) }); }
+  } catch (e) { if (!res.headersSent) send(res, e?.status === 413 ? 413 : 500, { error: String(e.message || e) }); }
 });
 // Fish Realtime relay: browser <-> loopback WebSocket <-> wss://api.fish.audio/v1/realtime (key never leaves the server).
 attachFishRealtimeRelay(server, {
@@ -683,30 +714,44 @@ attachFishRealtimeRelay(server, {
   connect: () => openFishRealtime({ key: cfg.key, api: cfg.api, model: FISH_REALTIME_MODEL }),
   initial: (s) => [JSON.stringify({ type: 'session.update', session: s.session })],
 });
-if (isMain) server.listen(cfg.port, '127.0.0.1', () => console.log(`rune-call: http://127.0.0.1:${cfg.port}/`));
+if (isMain) server.listen(cfg.port, '127.0.0.1', () => { console.log(`rune-call: http://127.0.0.1:${cfg.port}/`); announce(); });
+
+// A server the app started leaves when nobody uses it: opening Settings once would otherwise keep it, and its
+// OpenCode, running until the app closes. The app starts another when it needs one. An open page asks for something
+// every few seconds, so it counts as use. With the tunnel bridge on, calls come from outside: it stays.
+if (isMain && servePort && !process.env.BRIDGE_TOOL_TOKEN) {
+  const idleMs = Number(process.env.RUNE_CALL_IDLE_MS) || 10 * 60_000;
+  let quiet = false; // seen idle once: after the computer sleeps an open page gets a moment to ask again
+  const check = () => {
+    const left = lastUse + idleMs - Date.now();
+    const idle = left <= 0 && !thinkApi?.running() && !callParts.waiting;
+    if (idle && quiet) { __lg('idle: leaving'); process.exit(0); }
+    quiet = idle;
+    setTimeout(check, idle ? Math.min(idleMs, 90_000) : Math.max(left, Math.min(idleMs, 30_000))).unref();
+  };
+  setTimeout(check, idleMs).unref();
+}
 
 // Local OpenCode engine for zero-tunnel Client Tools (think_with_opencode) and Direct mode (opencode-local).
 if (isMain) {
   const cli = defaultCli();
   llmModels = await listModels(cli);
   if (!llmModels.includes(defaultModel)) defaultModel = llmModels[0];
-  let llm = null, think = null;
+  let llm = null;
   try {
     if (!llmModels.length) throw new Error('no se listaron modelos de OpenCode');
-    // Started on first use (or when a call page opens) and stopped after OPENCODE_IDLE_MS without use: see lazyOpenCode.
-    const pidFile = path.join(dir, '.opencode-serve.json');
-    await reapOrphan(pidFile);
-    oc = lazyOpenCode({
-      start: () => startOpenCode({ cli, cwd: path.join(dir, 'voice'), port: Number(process.env.OPENCODE_SERVE_PORT || 4578) }),
-      idleMs: Number(process.env.OPENCODE_IDLE_MS) > 0 ? Number(process.env.OPENCODE_IDLE_MS) : 10 * 60_000,
-      pidFile,
-    });
     // The thinking brain of a Rune bot is the bot itself: its real OpenCode agent, with its tools and skills, in its own folder.
     const botFor = (id) => { const rt = id && runeBotRuntime(id); return rt && rt.directory ? { ...rt, name: loadRuneBots().find((b) => b.id === id)?.name } : null; };
-    think = createThink({ generate: oc.generate, run: oc.run, botFor, answers, token: process.env.BRIDGE_TOOL_TOKEN || '', models: llmModels, defaultModel, openSession: (o) => oc.createSession(o) }); // one session per call
-    thinkApi = think;
+    const generate = (...a) => oc.generate(...a), run = (...a) => oc.run(...a); // `oc` changes when OpenCode is started again
+    const think = createThink({ generate, run, botFor, answers, token: process.env.BRIDGE_TOOL_TOKEN || '', models: llmModels, defaultModel, openSession: (o) => oc.createSession(o) }); // one session per call
+    const engine = await keepOpenCode({
+      start: (onExit) => startOpenCode({ cli, cwd: path.join(dir, 'voice'), port: Number(process.env.OPENCODE_SERVE_PORT || 4578), onExit }),
+      onUp: (client) => { oc = client; thinkApi = think; if (bridgeUp) { bridgeStatus.ok = true; bridgeStatus.error = null; } },
+      onDown: (why) => { thinkApi = null; bridgeStatus.ok = false; bridgeStatus.error = why.slice(0, 160); __lg('opencode down: ' + why); },
+    });
+    process.on('exit', () => engine.stop());
     if (process.env.BRIDGE_TOOL_TOKEN) {
-      llm = createLlm({ generate: oc.generate, token: process.env.BRIDGE_TOOL_TOKEN, models: llmModels, defaultModel });
+      llm = createLlm({ generate, token: process.env.BRIDGE_TOOL_TOKEN, models: llmModels, defaultModel });
     }
   } catch (e) { bridgeStatus.ok = false; bridgeStatus.error = String(e?.message || e).slice(0, 160); console.error('OpenCode engine desactivado:', e.message); }
 
@@ -718,13 +763,14 @@ if (isMain) {
     const port = Number(process.env.BRIDGE_PORT || 8788);
     http.createServer((req, res) => {
       const pathname = (req.url || '').split('?')[0]; // ignore any query string for the not-running checks below
-      if (!think && pathname === '/fish/tools/think_with_opencode') return send(res, 503, { status: 'failed', summary: 'The thinking bridge is not running.' });
-      if (!llm && pathname.startsWith('/v1/')) return send(res, 503, { status: 'failed', summary: 'The thinking bridge is not running.' });
-      return pathname.startsWith('/v1/') && llm ? llm.handler(req, res) : pathname === '/fish/tools/think_with_opencode' && think ? think.handler(req, res) : bridge.handler(req, res);
+      if (!thinkApi && pathname === '/fish/tools/think_with_opencode') return send(res, 503, { status: 'failed', summary: 'The thinking bridge is not running.' });
+      if (!(llm && thinkApi) && pathname.startsWith('/v1/')) return send(res, 503, { status: 'failed', summary: 'The thinking bridge is not running.' });
+      return pathname.startsWith('/v1/') && llm ? llm.handler(req, res) : pathname === '/fish/tools/think_with_opencode' ? thinkApi.handler(req, res) : bridge.handler(req, res);
     })
       .on('error', (e) => { bridgeStatus.ok = false; bridgeStatus.error = `${e.code || 'error'} on port ${port}`; console.error(`bridge port ${port} unavailable (${e.code}): think/tools through the tunnel are off in this process`); })
       .listen(port, '127.0.0.1', () => {
-        if (think) { bridgeStatus.ok = true; bridgeStatus.error = null; }
+        bridgeUp = true;
+        if (thinkApi) { bridgeStatus.ok = true; bridgeStatus.error = null; }
         else { bridgeStatus.ok = false; if (!bridgeStatus.error) bridgeStatus.error = 'the thinking bridge did not start'; }
         console.log(`public port: http://127.0.0.1:${port}  tools=/fish/tools/*  llm=${llm ? '/v1/chat/completions' : 'off'}  models=${llmModels.length}`);
       });

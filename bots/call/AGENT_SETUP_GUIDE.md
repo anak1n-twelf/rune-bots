@@ -56,9 +56,9 @@ Before configuring, an OpenCode agent should verify:
    ```powershell
    node -v
    ```
-2. **No external `npm install` needed:** `bots/call/` uses zero npm packages on the server (only `node:*` builtins). The browser UI loads `livekit-client@2.26.2` and `@elevenlabs/client@0.16.0` from `esm.sh` at runtime.
+2. **No external `npm install` needed:** `bots/call/` uses zero npm packages on the server (only `node:*` builtins). The browser UI loads `livekit-client@2.26.2` and `@elevenlabs/client@0.16.0` from its own `public/vendor/` copies (pinned versions with integrity hashes in `public/vendor/README.md`); no CDN is used.
 3. **OpenCode CLI** (needed for `think_with_opencode`):
-   - Default on Windows: the desktop app's bundled `opencode-cli.exe` (`%LOCALAPPDATA%\Programs\ai.opencode.desktop\resources\opencode-cli.exe`)
+   - Default on Windows: the bundled `opencode-cli.exe`, probed in this order: `%LOCALAPPDATA%\Programs\OpenCode Rune\opencode-cli.exe`, `%LOCALAPPDATA%\Programs\ai.opencode.desktop\opencode-cli.exe`, `%LOCALAPPDATA%\Programs\ai.opencode.desktop\resources\opencode-cli.exe`; if none exists, `opencode` on PATH
    - Default on Linux/macOS: `opencode` on PATH. Set `OPENCODE_CLI=/path/to/opencode` in `.env` only if it is not on PATH.
 4. **Nothing else.** No tunnel binary and no extra port.
 

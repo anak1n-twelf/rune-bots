@@ -49,12 +49,15 @@ async function run(process, script, env) {
   return [reason, ""];
 }
 
-// Unknown values are ignored, as in AgentFile.setPlatform.
+// Unknown values are ignored, as in AgentFile.setPlatform. In remote mode the value is the server's platform, which only
+// decides how these paths are written: agentfile.js keeps running its scripts on this computer.
 W.setPlatform = function setPlatform(value) {
   if (value === "windows" || value === "linux") {
     platform = value;
   }
-  AgentFile.setPlatform(value);
+  if (!AgentFile.isRemote()) {
+    AgentFile.setPlatform(value);
+  }
 };
 
 W.same = function same(a, b) {

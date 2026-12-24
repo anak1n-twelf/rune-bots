@@ -32,7 +32,7 @@ const drafts = new Map();
 /** Per-bot preview state for the avatar's forced animation state ("" or undefined = live). */
 const previewState = new Map();
 let modelOptions = null;
-const skillsVersion = 0;
+let skillsVersion = 0;
 
 /** Seconds on the monotonic clock, as Luau's os.clock() returns them. */
 const clock = () => Utf8.clock();
@@ -63,13 +63,7 @@ function editorsFor(bot) {
   if (existing) {
     return existing;
   }
-  const make = (text) => {
-    const editor = deps.ctx.CreateEditor(text);
-    editor.Changed.Connect(() => {
-      deps.changed.Fire();
-    });
-    return editor;
-  };
+  const make = (text) => deps.ctx.CreateEditor(text);
   const set = {
     name: make(bot.name),
     description: make(bot.description ?? ""),
@@ -135,6 +129,8 @@ function swatches(view, current, onPick) {
         radius: 11,
         fill: hex,
         border: (current ?? "").toLowerCase() === hex ? "border-strong" : "border-weak",
+        role: "button",
+        focusable: true,
         label: hex,
         onPress: () => {
           onPick(hex);
@@ -163,55 +159,55 @@ function chips(options, current, onPick) {
 }
 
 // The avatar picker has one tab per family: Open Bot Avatar rigs and Bloub shapes (bloub.js). The tab follows the
-// current avatar until the user switches it; picking inside a tab is what changes the bot.
-let pickerFamily = "oba";
-let pickerFor = null;
-// The style the Bloub tab shows while the bot still wears an Open Bot Avatar; null follows the bot's material.
-let pickerStyle = null;
+// current avatar until the user switches it; picking inside a tab is what changes the bot. Each picker (a bot's panel,
+// the new-bot dialog) is a `scope` with its own tab: `style` is the one the Bloub tab shows while the bot still wears an
+// Open Bot Avatar, null to follow the bot's material.
+const pickers = new Map();
 
-function familyOf(current) {
-  if (pickerFor !== current) {
-    pickerFor = current;
-    pickerFamily = Bloub.is(current) ? "bloub" : "oba";
-    pickerStyle = null;
+function pickerOf(scope, current) {
+  let picker = pickers.get(scope);
+  if (picker === undefined || picker.current !== current) {
+    picker = { current, family: Bloub.is(current) ? "bloub" : "oba", style: null };
+    pickers.set(scope, picker);
   }
-  return pickerFamily;
+  return picker;
 }
 
-function bloubStyle(current, material) {
+function bloubStyle(picker, current, material) {
   if (Bloub.is(current)) {
     return Bloub.style(current);
   }
-  return pickerStyle ?? (material === "plush" ? "plush" : "flat");
+  return picker.style ?? (material === "plush" ? "plush" : "flat");
 }
 
 // The Material row belongs to the tab on screen: the six materials of Open Bot Avatar, or Bloub's Flat and Plush.
 // A Bloub's style is part of its avatar id, so changing it is a pick that keeps the bot's color.
-function materialChips(view, current, material, onMaterial, onPick) {
-  if (familyOf(current) !== "bloub") {
+function materialChips(view, scope, current, material, onMaterial, onPick) {
+  const picker = pickerOf(scope, current);
+  if (picker.family !== "bloub") {
     return chips(Avatar.MATERIALS, material, onMaterial);
   }
-  return chips(Bloub.STYLES, bloubStyle(current, material), (style) => {
+  return chips(Bloub.STYLES, bloubStyle(picker, current, material), (style) => {
     if (Bloub.is(current)) {
       onPick(Bloub.withStyle(current, style), true);
       return;
     }
-    pickerStyle = style;
+    picker.style = style;
     deps.changed.Fire();
   });
 }
 
-function familyTabs(family) {
+function familyTabs(picker) {
   const items = [];
   for (const id of ["oba", "bloub"]) {
     items.push(
       ui.button({
         key: id,
         text: deps.t("avatar.family." + id),
-        variant: family === id ? "primary" : "ghost",
+        variant: picker.family === id ? "primary" : "ghost",
         size: "small",
         onPress: () => {
-          pickerFamily = id;
+          picker.family = id;
           deps.changed.Fire();
         },
       }),
@@ -285,32 +281,19 @@ function bloubPicker(current, style, color, onPick) {
   ]);
 }
 
-// A memo hit reuses the nodes of the build that missed; if that build ran while some tile images were still
-// decoding, their boxes would stay empty for good. So while the last build had pending stills, every render builds
-// again (the image landing re-runs the surface); once all landed, the memo holds.
-let gridBuild = 0;
-let gridWaiting = false;
-
 // onPick(id, keepColor): keepColor is true when the pick keeps the bot's color (a face change, or another shape in
-// the same Bloub family).
-function avatarGrid(view, current, material, color, onPick) {
-  const family = familyOf(current);
-  if (gridWaiting) {
-    gridBuild += 1;
-  }
-  const style = family === "bloub" ? bloubStyle(current, material) : "";
-  return view.Memo("avatar-grid", `${family}|${style}|${current}|${material}|${color}|${gridBuild}`, () => {
-    Sprite.resetPending();
-    const out = gridBody(family, style, current, material, color, onPick);
-    gridWaiting = Sprite.pending() > 0;
-    return out;
-  });
+// the same Bloub family). The memo keeps the `onPick` it was built with, which belongs to one bot: `scope` names it.
+function avatarGrid(view, scope, current, material, color, onPick) {
+  const picker = pickerOf(scope, current);
+  const style = picker.family === "bloub" ? bloubStyle(picker, current, material) : "";
+  const version = [picker.family, style, current, material, color, deps.envVersion()].join("|");
+  return Sprite.memo(view, "avatar-grid:" + scope, version, () => gridBody(picker, style, current, material, color, onPick));
 }
 
-function gridBody(family, style, current, material, color, onPick) {
+function gridBody(picker, style, current, material, color, onPick) {
   {
-    if (family === "bloub") {
-      return ui.col({ gap: 8 }, [familyTabs(family), bloubPicker(current, style, color, onPick)]);
+    if (picker.family === "bloub") {
+      return ui.col({ gap: 8 }, [familyTabs(picker), bloubPicker(current, style, color, onPick)]);
     }
     const rows = [];
     const count = Model.AVATARS.length;
@@ -340,7 +323,7 @@ function gridBody(family, style, current, material, color, onPick) {
       }
       rows.push(ui.row({ key: "row" + i, gap: 2 }, items));
     }
-    return ui.col({ gap: 8 }, [familyTabs(family), ui.col({ key: "oba", gap: 2 }, rows)]);
+    return ui.col({ gap: 8 }, [familyTabs(picker), ui.col({ key: "oba", gap: 2 }, rows)]);
   }
 }
 
@@ -473,12 +456,17 @@ function chatButton(view, bot) {
 }
 
 function header(view, bot) {
+  return Sprite.memo(view, "panel:head:" + bot.id, deps.version() + "|" + deps.animVersion(), () => headerBody(view, bot));
+}
+
+function headerBody(view, bot) {
   const [live, age, blend] = deps.animation(bot);
   const forced = previewState.get(bot.id);
   const state = forced != null && forced !== "" ? forced : live;
   return ui.row(HEAD, [
     Sprite.node({
       key: "preview",
+      owner: "panel:" + bot.id,
       avatar: bot.avatarId,
       material: bot.material ?? "solid",
       color: bot.color,
@@ -545,13 +533,13 @@ function profile(view, bot, ed) {
         "avatar",
         deps.t("config.avatar"),
         deps.t("config.avatar.description"),
-        avatarGrid(view, bot.avatarId, material, bot.color, pickAvatar),
+        avatarGrid(view, "panel:" + bot.id, bot.avatarId, material, bot.color, pickAvatar),
       ),
       wide(
         "material",
         deps.t("config.material"),
         deps.t("config.material.description"),
-        materialChips(view, bot.avatarId, material, (next) => {
+        materialChips(view, "panel:" + bot.id, bot.avatarId, material, (next) => {
           deps.updateBot(bot.id, { material: next });
         }, pickAvatar),
       ),
@@ -917,8 +905,7 @@ function templateSection(bot) {
   ]);
 }
 
-function memorySection(view, bot, ed) {
-  const query = Model.trim(ed.search.Text()).toLowerCase();
+function memoryRows(bot, query) {
   const items = [];
   const memories = bot.memories ?? [];
   for (let index = memories.length - 1; index >= 0; index--) {
@@ -964,6 +951,14 @@ function memorySection(view, bot, ed) {
   if (items.length === 0) {
     items.push(ui.text(memories.length === 0 ? deps.t("memory.empty") : deps.t("memory.noMatch"), NOTE));
   }
+  return ui.col({ gap: 4, w: "full" }, items);
+}
+
+function memorySection(view, bot, ed) {
+  const query = Model.trim(ed.search.Text()).toLowerCase();
+  const memories = bot.memories ?? [];
+  // Apart from the fields beside it: a keystroke in one of them builds the section, not up to hundreds of rows.
+  const rows = view.Memo("memories:" + bot.id, deps.version() + "|" + query, () => memoryRows(bot, query));
   const add = async () => {
     const text = Model.trim(ed.memory.Text());
     if (text !== "") {
@@ -1001,7 +996,7 @@ function memorySection(view, bot, ed) {
             placeholder: deps.t("memory.search"),
             clearable: true,
           }),
-          ui.col({ gap: 4, w: "full" }, items),
+          rows,
         ]),
       ),
       [
@@ -1021,7 +1016,8 @@ function memorySection(view, bot, ed) {
 function openWorkSection(view, bot, ed) {
   const items = bot.openWork ?? [];
   const save = (next) => {
-    deps.updateBot(bot.id, { openWork: next });
+    // Its agent file carries the open work, so the bot only knows about a change once that is written.
+    deps.saveBot(bot.id, { openWork: next }, true);
   };
   const rows = [];
   const full = items.length >= Model.OPEN_WORK_LIMIT;
@@ -1292,7 +1288,8 @@ function routineEditor(view, bot, ed, directory) {
       await Chat.automationAction(deps, "pause", id);
     }
     if (typeof id === "string") {
-      const meta = { ...(bot.routineMeta ?? {}) };
+      // Read now: saving took several requests, and the record may have changed since this was drawn.
+      const meta = { ...((deps.getBots()[bot.id] ?? bot).routineMeta ?? {}) };
       if (oldId != null) {
         delete meta[oldId];
       }
@@ -1310,6 +1307,7 @@ function routineEditor(view, bot, ed, directory) {
     }
     draft.open = false;
     deps.toast.Show({ title: deps.t("routines.saved"), variant: "success" });
+    deps.routines.Fire();
     deps.changed.Fire();
   };
   return wide(
@@ -1348,15 +1346,33 @@ function routineEditor(view, bot, ed, directory) {
   );
 }
 
-function routinesSection(view, bot, props, ed) {
+// The last list the server gave for each folder: while a newer one is on its way the tab keeps showing it.
+const lastRoutines = new Map();
+
+function routinesOf(bot, props) {
+  const session = deps.sessions.Get(bot.sessionId);
+  const directory = session != null ? session.directory : props.directory;
+  const path = "/api/experimental/automation" + (typeof directory === "string" && directory !== "" ? "?directory=" + deps.server.EncodeUri(directory) : "");
+  const version = deps.routinesVersion();
+  const resource = deps.server.Resource(path, version);
+  return { directory, version, status: resource.status, generation: resource.generation };
+}
+
+function routinesSection(view, bot, ed, read) {
   if (bot.sessionId == null) {
     return ui.settingsList({ title: deps.t("config.routines") }, [
       ui.settingsRow({ id: "noSession", title: deps.t("routines.noSession") }),
     ]);
   }
-  const session = deps.sessions.Get(bot.sessionId);
-  const directory = session != null ? session.directory : props.directory;
-  const [automations, err] = Chat.automations(deps, directory, deps.changed.Version());
+  const directory = read.directory;
+  let [automations, err] = Chat.automations(deps, directory, read.version);
+  if (read.status !== "loading") {
+    if (err == null) {
+      lastRoutines.set(directory ?? "", automations);
+    }
+  } else if (automations.length === 0) {
+    automations = lastRoutines.get(directory ?? "") ?? automations;
+  }
   const rows = [];
   for (const automation of automations) {
     if (automationBelongs(automation, bot)) {
@@ -1407,7 +1423,7 @@ function routinesSection(view, bot, props, ed) {
               if (actionErr != null) {
                 deps.toast.Show({ title: deps.t("toast.error"), description: actionErr, variant: "error" });
               }
-              deps.changed.Fire();
+              deps.routines.Fire();
             },
           }),
         ),
@@ -1436,6 +1452,7 @@ function routinesSection(view, bot, props, ed) {
                   runErr = e instanceof Error ? e.message : String(e);
                 }
                 if (runErr == null) {
+                  deps.routines.Fire();
                   deps.toast.Show({ title: deps.t("routines.ran", { name: String(automation.name ?? "") }), variant: "success" });
                   return;
                 }
@@ -1457,7 +1474,7 @@ function routinesSection(view, bot, props, ed) {
             if (deleteErr != null) {
               deps.toast.Show({ title: deps.t("toast.error"), description: deleteErr, variant: "error" });
             }
-            deps.changed.Fire();
+            deps.routines.Fire();
           }),
         ]),
       ];
@@ -1572,20 +1589,18 @@ const CALL_W = 100;
 const CALL_H = 36;
 const calling = new Set();
 
-// The green phone is an image, and a memo hit keeps the image node it was built with: built while the icon was still
-// decoding, or after the host evicted it from its shared cache of data-URL images (the avatar stills fill it fast),
-// the button showed only its label. So the icon is loaded here every render and the memo rebuilds until it has landed.
-let callIconWait = 0;
-
 function callButton(view, bot) {
   const label = deps.t("call.start", { name: bot.name });
   const busy = calling.has(bot.id);
-  const icon = Avatar.loadStill(CALL_ICON);
-  const iconKey = icon === null ? "src" : icon[1] ? "ready:" + String(icon[0]) : "wait" + String(callIconWait++);
+  return Sprite.memo(view, "call-btn:" + bot.id, label + "|" + busy + "|" + deps.envVersion(), () => callButtonBody(bot, label, busy));
+}
+
+function callButtonBody(bot, label, busy) {
+  const icon = Sprite.still(CALL_ICON);
   const iconNode = icon === null
     ? ui.image({ key: "call-img", src: CALL_ICON, w: 32, h: 32, label })
-    : ui.image({ key: "call-img", image: icon[0], w: 32, h: 32, label });
-  return view.Memo("call-btn:" + bot.id, label + "|" + busy + "|" + iconKey, () => ui.box({
+    : ui.image({ key: "call-img", image: icon, w: 32, h: 32, label });
+  return ui.box({
     key: "call",
     w: CALL_W,
     h: CALL_H,
@@ -1596,6 +1611,8 @@ function callButton(view, bot) {
     hover: "surface-hover",
     cursor: busy ? "default" : "pointer",
     opacity: busy ? 0.6 : 1,
+    role: "button",
+    focusable: true,
     label,
     help: label,
     onPress: async () => {
@@ -1616,16 +1633,34 @@ function callButton(view, bot) {
       ui.text(deps.t("call.button"), { size: 13, weight: "semibold", color: "text-strong" }),
       iconNode,
     ]),
-  ]));
+  ]);
 }
 
-function conversation(view, bot) {
-  // Read once, in render, so the row and the host's own session stay in step (Sessions.Get registers the dependency).
+// What the Chat tab shows of the bot's session and its compaction, as plain data: it is also the tab's version. The two
+// times are already in the units drawn, so the tab is built when a figure changes and not before.
+function chatFacts(bot) {
   const session = bot.sessionId != null ? deps.sessions.Get(bot.sessionId) : undefined;
   const [used, limit] = Chat.contextOf(deps, session);
   // The compaction status and settings are injected by init.js: reading them through guards keeps a host
   // without them on the previous panel instead of throwing during render.
-  const status = typeof deps.contextStatus === "function" ? deps.contextStatus(bot) : undefined;
+  const found = typeof deps.contextStatus === "function" ? deps.contextStatus(bot) : undefined;
+  const status = found !== null && typeof found === "object" ? found : null;
+  const now = Date.now() / 1000;
+  return {
+    held: session != null,
+    directory: session != null ? session.directory : "",
+    used,
+    limit,
+    status,
+    // Minutes since the last successful compaction.
+    ago: status !== null && typeof status.lastOkAt === "number" && status.lastOkAt > 0 ? Math.max(0, Math.floor((now - status.lastOkAt) / 60)) : null,
+    // Seconds are rounded up so a pending retry never reads as "in 0s".
+    retry: status !== null && typeof status.nextTryAt === "number" && status.nextTryAt > now ? Math.max(0, Math.ceil(status.nextTryAt - now)) : null,
+  };
+}
+
+function conversation(view, bot, facts) {
+  const { used, limit, status } = facts;
   const contextSettings = typeof deps.contextSettings === "function" ? deps.contextSettings() : undefined;
   const settings = typeof contextSettings === "object" && contextSettings !== null ? contextSettings : undefined;
   // The threshold the background check compacts at, shown in k so the row explains when it will act on its own:
@@ -1665,16 +1700,10 @@ function conversation(view, bot) {
     // The host queues a fold for the bot's next turn; say so, or the number would look stuck.
     contextLine = contextLine + deps.t("routines.separator") + deps.t("config.compact.queued");
   }
-  if (
-    status !== null &&
-    typeof status === "object" &&
-    typeof status.lastOkAt === "number" &&
-    status.lastOkAt > 0
-  ) {
-    // Minutes since the last successful compaction, plus the running total: proof the fold is actually helping.
-    const ago = Math.max(0, Math.floor((Date.now() / 1000 - status.lastOkAt) / 60));
+  if (facts.ago !== null) {
+    // The running total goes with it: proof the fold is actually helping.
     contextLine =
-      contextLine + deps.t("routines.separator") + deps.t("config.compact.last", { ago, count: status.compactions ?? 0 });
+      contextLine + deps.t("routines.separator") + deps.t("config.compact.last", { ago: facts.ago, count: status.compactions ?? 0 });
   }
   const rows = [
     ui.settingsRow(
@@ -1704,7 +1733,7 @@ function conversation(view, bot) {
         key: "compact",
         text: deps.t("config.compact"),
         variant: "neutral",
-        disabled: session == null,
+        disabled: !facts.held,
         onPress: async () => {
           const id = bot.sessionId;
           if (id == null) {
@@ -1796,17 +1825,12 @@ function conversation(view, bot) {
     status.lastError !== ""
   ) {
     // A failed compaction must not be silent: the error is the title, and the next retry (when one is booked)
-    // is the description. Seconds are rounded up so a pending retry never reads as "in 0s".
+    // is the description.
     rows.push(
       ui.settingsRow({
         id: "compactFailed",
         title: deps.t("config.compact.failed", { count: status.failures ?? 0, error: status.lastError }),
-        description:
-          typeof status.nextTryAt === "number" && status.nextTryAt > Date.now() / 1000
-            ? deps.t("config.compact.retryIn", {
-                s: Math.max(0, Math.ceil(status.nextTryAt - Date.now() / 1000)),
-              })
-            : undefined,
+        description: facts.retry !== null ? deps.t("config.compact.retryIn", { s: facts.retry }) : undefined,
       }),
     );
   }
@@ -1841,7 +1865,7 @@ function conversation(view, bot) {
       ),
     );
   }
-  const sessionDir = session != null ? session.directory : "";
+  const sessionDir = facts.directory;
   const placed = typeof folder === "string" && folder !== "" && Workspace.same(sessionDir, folder);
   if (bot.sessionId != null && !placed) {
     rows.push(
@@ -1920,9 +1944,45 @@ function tabsFor() {
 }
 let currentTab = "profile";
 
+// The text fields each tab draws: a memo around a field needs its version (view.js editorsVersion).
+const TAB_FIELDS = {
+  profile: ["name", "description"],
+  behavior: ["instructions", "skillName", "skillDesc", "skillBody"],
+  memory: ["memory", "search", "noteName", "noteBody"],
+  routines: ["routineName", "routinePrompt", "routineTime", "routineValue"],
+  team: [],
+  chat: ["work"],
+};
+
+function fieldsVersion(ed, tab) {
+  return TAB_FIELDS[tab].map((name) => (typeof ed[name].Version === "function" ? ed[name].Version() : ed[name].Text())).join(",");
+}
+
 function render(view, bot, props) {
-  deps.animVersion();
   const ed = editorsFor(bot);
+  const version = [deps.version(), currentTab, fieldsVersion(ed, currentTab)];
+  // What a tab reads besides the records and its fields goes here, read on every render so the host follows it too.
+  let read;
+  if (currentTab === "behavior" && bot.owned === true && bot.skillsMode === "selected") {
+    const resource = deps.server.Resource("/api/skill", skillsVersion);
+    version.push(resource.status, resource.generation);
+  } else if (currentTab === "memory") {
+    version.push(deps.memoryPath(bot));
+  } else if (currentTab === "routines" && bot.sessionId != null) {
+    read = routinesOf(bot, props);
+    version.push(read.directory, read.version, read.status, read.generation);
+  } else if (currentTab === "chat") {
+    read = chatFacts(bot);
+    version.push(JSON.stringify(read));
+  }
+  return ui.col(ROOT, [
+    header(view, bot),
+    // Everything under the header rests between changes; the avatar in the header is what moves.
+    Sprite.memo(view, "panel:body:" + bot.id, version.join("|"), () => panelBody(view, bot, ed, read)),
+  ]);
+}
+
+function panelBody(view, bot, ed, read) {
   const tabs = [];
   for (const id of tabsFor()) {
     tabs.push(
@@ -1933,6 +1993,9 @@ function render(view, bot, props) {
         size: "small",
         onPress: () => {
           currentTab = id;
+          if (id === "routines") {
+            deps.routines.Fire();
+          }
           deps.changed.Fire();
         },
       }),
@@ -1956,19 +2019,17 @@ function render(view, bot, props) {
     sections.push(knowledgeSection(view, bot, ed));
     sections.push(memorySection(view, bot, ed));
   } else if (currentTab === "routines") {
-    sections.push(routinesSection(view, bot, props, ed));
+    sections.push(routinesSection(view, bot, ed, read));
   } else if (currentTab === "team") {
     sections.push(...teamSection(view, bot));
   } else {
-    sections.push(conversation(view, bot));
+    sections.push(conversation(view, bot, read));
     sections.push(openWorkSection(view, bot, ed));
   }
-  const body = ui.col({ grow: 1, scrollY: true, px: 16, py: 14, gap: 14 }, sections);
-  return ui.col(ROOT, [
-    header(view, bot),
-    ui.row({ w: "full", px: 12, pb: 8, gap: 4, wrap: true }, tabs),
+  return ui.col({ grow: 1, w: "full", minH: 0 }, [
+    ui.row({ key: "tabs", w: "full", px: 12, pb: 8, gap: 4, wrap: true }, tabs),
     ui.divider(),
-    body,
+    ui.col({ key: "body", grow: 1, minH: 0, scrollY: true, px: 16, py: 14, gap: 14 }, sections),
   ]);
 }
 

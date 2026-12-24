@@ -1,13 +1,13 @@
 id = "bots"
 name = "Bots"
-version = "0.12.0"
+version = "0.13.2"
 contract = "1.22"
 description = "Persistent bots built on OpenCode agents: one continuous chat, avatars, routines and memory."
 authors = ["anak1n-twelf"]
 homepage = "https://github.com/anak1n-twelf/rune-bots"
 license = "MIT"
 os = ["windows", "linux"]
-capabilities = ["process", "network", "server-write", "servers", "embeds", "windows"]
+capabilities = ["process", "network", "server-write", "servers", "embeds", "windows", "secrets"]
 
 [[stores]]
 name = "bots"

@@ -44,10 +44,10 @@ function trigger(schedule) {
   } else if (kind === "hours") {
     const raw = schedule.value ?? "";
     const n = raw.trim() === "" ? NaN : Number(raw);
-    if (Number.isNaN(n) || n <= 0 || n > 168) {
+    if (!Number.isInteger(n) || n < 1 || n > 168) {
       return [undefined, "hours"];
     }
-    return [{ type: "every", every: String(Math.floor(n)) + (n === 1 ? " hour" : " hours") }, undefined];
+    return [{ type: "every", every: String(n) + (n === 1 ? " hour" : " hours") }, undefined];
   } else if (kind === "once") {
     const match = /^\s*(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2})\s*$/.exec(schedule.value ?? "");
     if (match === null) {

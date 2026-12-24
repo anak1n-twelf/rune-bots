@@ -18,8 +18,9 @@ export function createLlm({ generate, token, models, defaultModel, timeoutMs = 2
   async function handle(req, res) {
     if (req.method !== 'POST' || !/^\/v1\/chat\/completions\/?$/.test(req.url)) { res.writeHead(404); return res.end(); }
     if (!authed(req)) { res.writeHead(401, { 'content-type': 'application/json' }); return res.end('{"error":"unauthorized"}'); }
-    let raw = '';
-    for await (const c of req) { raw += c; if (raw.length > 5e5) { res.writeHead(413); return res.end(); } }
+    const chunks = []; let bytes = 0; // joined as bytes: a character can be split between two chunks
+    for await (const c of req) { const part = Buffer.from(c); chunks.push(part); bytes += part.length; if (bytes > 5e5) { res.writeHead(413); return res.end(); } }
+    const raw = Buffer.concat(chunks).toString('utf8');
     let b; try { b = JSON.parse(raw); } catch { res.writeHead(400); return res.end(); }
     const asked = b.fishaudio_extra_body?.model;
     const model = models.includes(asked) ? asked : defaultModel;

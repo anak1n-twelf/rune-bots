@@ -18,7 +18,6 @@ let platform = undefined;
 // The resolved config folder for F.memoryDir, which cannot yield.
 let configRoot = undefined;
 
-const HOME_WINDOWS = "[Console]::Out.Write($env:USERPROFILE)";
 const POSIX_HOME = "printf '%s' \"$HOME\"";
 const POSIX_CONFIG = "printf '%s' \"${XDG_CONFIG_HOME:-$HOME/.config}/opencode\"";
 
@@ -30,14 +29,33 @@ const POSIX_GUARD = "set -eu; "
   + "base=$CONFIG_DIR; bots=$base/bots; agents=$base/agents; "
   + "case \"$bots/$id\" in \"$bots\"/*) : ;; *) echo 'path outside base' >&2; exit 1 ;; esac; ";
 
+// put FILE BASE64: the bytes go to a file beside it that then takes its name, so a write cut short never leaves half a
+// file, and a file that already has them is not touched (OpenCode reloads an agent file on every change). A symlinked
+// file keeps being a link.
+const POSIX_PUT = "put() { t=\"$1.tmp-$$\"; "
+  + "printf '%s' \"$2\" | base64 -d > \"$t\" || { rm -f \"$t\"; echo 'write failed: '\"$1\" >&2; exit 1; }; "
+  + "if cmp -s \"$t\" \"$1\" 2>/dev/null; then rm -f \"$t\"; "
+  + "elif [ -L \"$1\" ]; then cat \"$t\" > \"$1\" || { rm -f \"$t\"; exit 1; }; rm -f \"$t\"; "
+  + "else mv -f \"$t\" \"$1\" || { rm -f \"$t\"; exit 1; }; fi; }; ";
+
+// Runs last in POSIX_WRITE, once the memory is on disk.
+const POSIX_WRITE_AGENT = "if [ \"$agent\" -eq 1 ]; then "
+  + "if [ -L \"$agents\" ]; then echo 'reparse point: '\"$agents\" >&2; exit 1; fi; "
+  + "case \"$agents/$id.md\" in \"$agents\"/*) : ;; *) echo 'path outside base' >&2; exit 1 ;; esac; "
+  + "mkdir -p \"$agents\"; "
+  + "put \"$agents/$id.md\" \"$agentB64\"; "
+  + "fi";
+
 const POSIX_WRITE = POSIX_GUARD
-  + "dir=$bots/$id; topics=$dir/topics; memB64=; archB64=; topicsPack=; mem=0; arch=0; tab=$(printf '\\t'); nl='\n'; "
+  + POSIX_PUT
+  + "dir=$bots/$id; topics=$dir/topics; memB64=; archB64=; agentB64=; topicsPack=; mem=0; arch=0; agent=0; tab=$(printf '\\t'); nl='\n'; names=$nl; "
   + "while IFS=\"$tab\" read -r kind name data || [ -n \"$kind\" ]; do "
   + "case \"$kind\" in "
   + "MEM) memB64=\"$name\"; mem=1 ;; "
   + "ARCHIVE) archB64=\"$name\"; arch=1 ;; "
+  + "AGENT) agentB64=\"$name\"; agent=1 ;; "
   + "TOPIC) case \"$name\" in ''|.*|*/*|*[!A-Za-z0-9_.-]*) echo 'invalid topic file' >&2; exit 1 ;; esac; "
-  + "topicsPack=\"$topicsPack$kind$tab$name$tab$data$nl\" ;; "
+  + "names=\"$names$name$nl\"; topicsPack=\"$topicsPack$kind$tab$name$tab$data$nl\" ;; "
   + "*) echo 'unknown payload line' >&2; exit 1 ;; "
   + "esac; "
   + "done; "
@@ -45,28 +63,23 @@ const POSIX_WRITE = POSIX_GUARD
   + "for d in \"$bots\" \"$dir\" \"$topics\"; do if [ -L \"$d\" ]; then echo 'reparse point: '\"$d\" >&2; exit 1; fi; done; "
   + "mkdir -p \"$topics\"; "
   + "for d in \"$dir\" \"$topics\"; do if [ -L \"$d\" ]; then echo 'reparse point: '\"$d\" >&2; exit 1; fi; done; "
-  + "printf '%s' \"$memB64\" | base64 -d > \"$dir/MEMORY.md\"; "
-  + "printf '%s' \"$archB64\" | base64 -d > \"$dir/archive.md\"; "
-  + "rm -f \"$topics\"/*.md; "
+  + "put \"$dir/MEMORY.md\" \"$memB64\"; "
+  + "put \"$dir/archive.md\" \"$archB64\"; "
   + "if [ -n \"$topicsPack\" ]; then "
   + "printf '%s' \"$topicsPack\" | while IFS=\"$tab\" read -r kind name data || [ -n \"$kind\" ]; do "
-  + "printf '%s' \"$data\" | base64 -d > \"$topics/$name\"; "
+  + "put \"$topics/$name\" \"$data\"; "
   + "done || { echo 'topic write failed' >&2; exit 1; }; "
-  + "fi";
-
-const POSIX_WRITE_AGENT = POSIX_GUARD
-  + "if [ -L \"$agents\" ]; then echo 'reparse point: '\"$agents\" >&2; exit 1; fi; "
-  + "case \"$agents/$id.md\" in \"$agents\"/*) : ;; *) echo 'path outside base' >&2; exit 1 ;; esac; "
-  + "mkdir -p \"$agents\"; "
-  + "IFS= read -r b64 || [ -n \"$b64\" ]; "
-  + "printf '%s' \"$b64\" | base64 -d > \"$agents/$id.md\"";
+  + "fi; "
+  // Only now the topics the bot no longer has: a failure above leaves the old ones in place.
+  + "for f in \"$topics\"/*.md; do case \"$names\" in *\"$nl${f##*/}$nl\"*) : ;; *) rm -f \"$f\" ;; esac; done; "
+  + POSIX_WRITE_AGENT;
 
 const POSIX_REMOVE = POSIX_GUARD
   + "dir=$bots/$id; topics=$dir/topics; "
   + "for d in \"$bots\" \"$agents\" \"$dir\" \"$topics\"; do if [ -L \"$d\" ]; then echo 'reparse point: '\"$d\" >&2; exit 1; fi; done; "
   + "case \"$agents/$id.md\" in \"$agents\"/*) : ;; *) echo 'path outside base' >&2; exit 1 ;; esac; "
-  + "rm -f \"$agents/$id.md\" \"$dir/MEMORY.md\" \"$dir/archive.md\"; "
-  + "if [ -d \"$topics\" ]; then rm -f \"$topics\"/*.md; rmdir \"$topics\" 2>/dev/null || :; fi; "
+  + "rm -f \"$agents/$id.md\" \"$agents/$id.md\".tmp-* \"$dir/MEMORY.md\" \"$dir/archive.md\" \"$dir\"/*.tmp-*; "
+  + "if [ -d \"$topics\" ]; then rm -f \"$topics\"/*.md \"$topics\"/*.tmp-*; rmdir \"$topics\" 2>/dev/null || :; fi; "
   + "rmdir \"$dir\" 2>/dev/null || :";
 
 // An agent id safe to use as one path segment below: 1-64 chars of letters, digits, "_", "-" and ".", starting with a
@@ -86,38 +99,55 @@ const CHECK = "function Check($base, $p) { $root = [IO.Path]::GetFullPath($base)
   + "if ($full.Length -le $root.Length -or -not $full.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) { "
   + "throw ('path outside base: ' + $full) }; return $full }; ";
 
+// [Console]::In and Out use the console's code page, which breaks accents in names and texts: both sides are UTF-8.
+const TEXT_IO = "$utf8 = New-Object Text.UTF8Encoding($false); "
+  + "function ReadIn { return (New-Object IO.StreamReader([Console]::OpenStandardInput(), $utf8)).ReadToEnd() }; "
+  + "function WriteOut($text) { $b = $utf8.GetBytes([string]$text); $o = [Console]::OpenStandardOutput(); $o.Write($b, 0, $b.Length); $o.Flush() }; ";
+
+const HOME_WINDOWS = TEXT_IO + "WriteOut $env:USERPROFILE";
+
+// The same as POSIX_PUT. The copy is for a file another program holds open in a way that only allows writing to it.
+const PUT = "function Put($p, $b64) { "
+  + "$bytes = [Convert]::FromBase64String($b64); "
+  + "$there = [IO.File]::Exists($p); "
+  + "if ($there -and [Convert]::ToBase64String([IO.File]::ReadAllBytes($p)) -ceq [Convert]::ToBase64String($bytes)) { return }; "
+  + "if ($there -and ([IO.File]::GetAttributes($p) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { [IO.File]::WriteAllBytes($p, $bytes); return }; "
+  + "$tmp = $p + '.tmp-' + $PID; "
+  + "try { [IO.File]::WriteAllBytes($tmp, $bytes); "
+  + "if (-not $there) { [IO.File]::Move($tmp, $p) } "
+  + "else { try { [IO.File]::Replace($tmp, $p, [NullString]::Value) } catch { [IO.File]::Copy($tmp, $p, $true) } } } "
+  + "finally { [IO.File]::Delete($tmp) } }; ";
+
 const WRITE = "$ErrorActionPreference = 'Stop'; "
   + "$c = Join-Path $env:USERPROFILE '.config\\opencode'; "
   + "$a = Join-Path $c 'agents'; "
   + "$bots = Join-Path $c 'bots'; "
   + CHECK
+  + TEXT_IO
+  + PUT
   + "$m = Check $bots (Join-Path $bots $env:BOT_ID); "
   + "$topics = Check $bots (Join-Path $m 'topics'); "
   + "$mem = Check $bots (Join-Path $m 'MEMORY.md'); "
   + "$archive = Check $bots (Join-Path $m 'archive.md'); "
+  + "$agent = Check $a (Join-Path $a ($env:BOT_ID + '.md')); "
   + "foreach ($d in @($m, $topics)) { if (Test-Path -LiteralPath $d) { if (((Get-Item -LiteralPath $d).Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw ('reparse point: ' + $d) } } }; "
   + "New-Item -ItemType Directory -Force -Path $a, $topics | Out-Null; "
-  + "$pack = [Console]::In.ReadToEnd(); "
-  + "$memB64 = $null; $archB64 = $null; $topicLines = @(); "
+  + "$pack = ReadIn; "
+  + "$memB64 = $null; $archB64 = $null; $agentB64 = $null; $topicLines = @(); "
   + "foreach ($line in ($pack -split \"`n\")) { "
   + "$f = $line -split \"`t\", 3; "
   + "if ($f.Count -eq 2 -and $f[0] -eq 'MEM') { $memB64 = $f[1] } "
   + "elseif ($f.Count -eq 2 -and $f[0] -eq 'ARCHIVE') { $archB64 = $f[1] } "
+  + "elseif ($f.Count -eq 2 -and $f[0] -eq 'AGENT') { $agentB64 = $f[1] } "
   + "elseif ($f.Count -eq 3 -and $f[0] -eq 'TOPIC') { $topicLines += ,$f } }; "
   + "if (-not $memB64 -or -not $archB64) { throw 'missing memory payload' }; "
-  + "[IO.File]::WriteAllBytes($mem, [Convert]::FromBase64String($memB64)); "
-  + "[IO.File]::WriteAllBytes($archive, [Convert]::FromBase64String($archB64)); "
-  + "Get-ChildItem -LiteralPath $topics -Filter *.md -File -ErrorAction SilentlyContinue | ForEach-Object { $f = Check $topics $_.FullName; Remove-Item -LiteralPath $f -Force }; "
-  + "foreach ($f in $topicLines) { $file = Check $bots (Join-Path $topics $f[1]); [IO.File]::WriteAllBytes($file, [Convert]::FromBase64String($f[2])) }";
-
-const WRITE_AGENT = "$ErrorActionPreference = 'Stop'; "
-  + "$c = Join-Path $env:USERPROFILE '.config/opencode'; "
-  + "$a = Join-Path $c 'agents'; "
-  + CHECK
-  + "New-Item -ItemType Directory -Force -Path $a | Out-Null; "
-  + "$file = Check $a (Join-Path $a ($env:BOT_ID + '.md')); "
-  + "$b64 = [Console]::In.ReadToEnd(); "
-  + "[IO.File]::WriteAllBytes($file, [Convert]::FromBase64String($b64))";
+  + "Put $mem $memB64; "
+  + "Put $archive $archB64; "
+  + "$kept = @(); "
+  + "foreach ($f in $topicLines) { $file = Check $bots (Join-Path $topics $f[1]); $kept += $file; Put $file $f[2] }; "
+  // Only now the topics the bot no longer has: a failure above leaves the old ones in place.
+  + "Get-ChildItem -LiteralPath $topics -Filter *.md -File -ErrorAction SilentlyContinue | ForEach-Object { $f = Check $topics $_.FullName; if ($kept -notcontains $f) { Remove-Item -LiteralPath $f -Force } }; "
+  + "if ($agentB64) { Put $agent $agentB64 }";
 
 // Only the files this plugin writes: MEMORY.md, archive.md and topics/*.md. The folders go only if they end empty.
 const REMOVE = "$ErrorActionPreference = 'Stop'; "
@@ -140,31 +170,23 @@ const REMOVE = "$ErrorActionPreference = 'Stop'; "
 // truncate the script there, leaving it waiting on stdin forever. -EncodedCommand
 // (UTF-16LE base64) contains no quotes at all, so no quoting layer can mangle it.
 // Execution policy does not apply to inline commands, so Bypass goes with the switch.
-const B64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-function base64Bytes(bytes) {
-  let out = "";
-  for (let i = 0; i < bytes.length; i += 3) {
-    const a = bytes[i];
-    const hasB = i + 1 < bytes.length;
-    const hasC = i + 2 < bytes.length;
-    const b = hasB ? bytes[i + 1] : 0;
-    const c = hasC ? bytes[i + 2] : 0;
-    out += B64_ALPHABET[a >> 2] + B64_ALPHABET[((a & 3) << 4) | (b >> 4)];
-    out += hasB ? B64_ALPHABET[((b & 15) << 2) | (c >> 6)] : "=";
-    out += hasC ? B64_ALPHABET[c & 63] : "=";
-  }
-  return out;
-}
+const encoded = new Map(); // the scripts are constants: each is encoded once
 
 F.powershellArgs = function powershellArgs(script) {
-  const bytes = new Array(script.length * 2);
-  for (let i = 0; i < script.length; i++) {
-    const code = script.charCodeAt(i);
-    bytes[i * 2] = code & 255;
-    bytes[i * 2 + 1] = (code >> 8) & 255;
+  let text = encoded.get(script);
+  if (text == null) {
+    const bytes = new Array(script.length * 2);
+    for (let i = 0; i < script.length; i++) {
+      const code = script.charCodeAt(i);
+      bytes[i * 2] = code & 255;
+      bytes[i * 2 + 1] = (code >> 8) & 255;
+    }
+    text = Utf8.base64Bytes(bytes);
+    encoded.set(script, text);
   }
-  return ["-NoProfile", "-NonInteractive", "-EncodedCommand", base64Bytes(bytes)];
+  return ["-NoProfile", "-NonInteractive", "-EncodedCommand", text];
 };
+
 // --- Remote backend: bot files on the connected OpenCode server's machine ---
 // When a companion URL is configured (Settings > Bots), writes go over HTTP to the
 // bots-remote server on the VPS instead of local shell spawns, so the agent and
@@ -310,16 +332,15 @@ F.platform = async function platform(process) {
   return F.localPlatform(process);
 };
 
-// Returns [reason, stdout]: reason is undefined when the process succeeded.
-async function run(process, script, env) {
-  const spec = (await F.platform(process)) === "windows"
-    ? {
-        program: "powershell",
-        args: F.powershellArgs(script),
-        env,
-        timeout: 20,
-      }
-    : { program: "sh", args: ["-c", script], env, timeout: 20 };
+// Runs a script on this computer, also in remote mode, where F.platform is the server's. Returns [reason, stdout]:
+// reason is undefined when the process succeeded.
+async function run(process, script, env, input, timeout) {
+  const spec = (await F.localPlatform(process)) === "windows"
+    ? { program: "powershell", args: F.powershellArgs(script), env, timeout: timeout ?? 20 }
+    : { program: "sh", args: ["-c", script], env, timeout: timeout ?? 20 };
+  if (input != null) {
+    spec.stdin = input;
+  }
   const out = await process.RunAsync(spec);
   if (out.ok) {
     return [undefined, out.stdout];
@@ -331,25 +352,8 @@ async function run(process, script, env) {
   return [reason, ""];
 }
 
-async function runStdin(process, script, env, input) {
-  const spec = (await F.platform(process)) === "windows"
-    ? {
-        program: "powershell",
-        args: F.powershellArgs(script),
-        env,
-        stdin: input,
-        timeout: 30,
-      }
-    : { program: "sh", args: ["-c", script], env, stdin: input, timeout: 30 };
-  const out = await process.RunAsync(spec);
-  if (out.ok) {
-    return [undefined, out.stdout];
-  }
-  let reason = out.error;
-  if (reason == null || reason === "") {
-    reason = out.stderr.slice(0, 200);
-  }
-  return [reason, ""];
+function runStdin(process, script, env, input) {
+  return run(process, script, env, input, 30);
 }
 
 // The user's config folder. F.home also fills configRoot so the synchronous memoryDir sees the XDG override.
@@ -449,19 +453,17 @@ F.write = async function write(process, bot, main, options) {
     }
     env.CONFIG_DIR = configRoot;
   }
-  const [err] = await runStdin(process, isWindows ? WRITE : POSIX_WRITE, env, Model.writePack(bot));
-  if (err != null) {
-    return err;
-  }
+  let pack = Model.writePack(bot);
+  let tooLarge = false;
   if (bot.owned === true) {
     const text = Model.agentMarkdown(bot, F.memoryDir(process, bot.agentId), main, options);
-    if (Utf8.byteLength(text) > 512000) {
-      return "agent prompt is too large";
+    tooLarge = Utf8.byteLength(text) > 512000;
+    if (!tooLarge) {
+      pack += "\nAGENT\t" + Model.base64(text);
     }
-    const [agentErr] = await runStdin(process, isWindows ? WRITE_AGENT : POSIX_WRITE_AGENT, env, Model.base64(text));
-    return agentErr;
   }
-  return undefined;
+  const [err] = await runStdin(process, isWindows ? WRITE : POSIX_WRITE, env, pack);
+  return err ?? (tooLarge ? "agent prompt is too large" : undefined);
 };
 
 F.remove = async function remove(process, agentId) {
@@ -491,85 +493,99 @@ function validSkillId(id) {
   return typeof id === "string" && id.length >= 1 && id.length <= 64 && /^[a-z0-9][a-z0-9-]*$/.test(id);
 }
 
+// The host ends a process at its timeout, and with it a dialog the user is still looking at.
+const DIALOG_TIMEOUT = 1800;
+
 const WIN_PICK_FILES = "$ErrorActionPreference = 'Stop'; "
+  + TEXT_IO
   + "Add-Type -AssemblyName System.Windows.Forms; "
   + "$d = New-Object System.Windows.Forms.OpenFileDialog; "
   + "$d.Title = $env:PICK_TITLE; "
   + "$d.Filter = $env:PICK_FILTER; "
   + "$d.Multiselect = ($env:PICK_MULTI -eq '1'); "
   + "if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { "
-  + "[Console]::Out.Write(($d.FileNames | ConvertTo-Json -Compress)) }";
+  + "WriteOut (($d.FileNames | ConvertTo-Json -Compress)) }";
 
 const WIN_SAVE_FILE = "$ErrorActionPreference = 'Stop'; "
+  + TEXT_IO
   + "Add-Type -AssemblyName System.Windows.Forms; "
   + "$d = New-Object System.Windows.Forms.SaveFileDialog; "
   + "$d.Title = $env:PICK_TITLE; "
   + "$d.Filter = $env:PICK_FILTER; "
   + "$d.FileName = $env:PICK_DEFAULT; "
   + "if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { "
-  + "[Console]::Out.Write($d.FileName) }";
+  + "WriteOut ($d.FileName) }";
 
 const WIN_WRITE_KNOWLEDGE = "$ErrorActionPreference = 'Stop'; "
   + "$c = Join-Path $env:USERPROFILE '.config\\opencode'; "
   + "$bots = Join-Path $c 'bots'; "
   + CHECK
+  + TEXT_IO
+  + PUT
   + "$dir = Check $bots (Join-Path $bots $env:BOT_ID); "
   + "$k = Check $bots (Join-Path $dir 'knowledge'); "
   + "New-Item -ItemType Directory -Force -Path $k | Out-Null; "
-  + "$pack = [Console]::In.ReadToEnd(); "
+  + "$pack = ReadIn; "
   + "foreach ($line in ($pack -split \"`n\")) { "
   + "$f = $line -split \"`t\", 2; "
   + "if ($f.Count -eq 2 -and $f[0] -ne '') { "
   + "$dest = Check $k (Join-Path $k $f[0]); "
-  + "[IO.File]::WriteAllBytes($dest, [Convert]::FromBase64String($f[1])) } }";
+  + "Put $dest $f[1] } }";
 
 const POSIX_WRITE_KNOWLEDGE = POSIX_GUARD
+  + POSIX_PUT
   + "k=$bots/$id/knowledge; tab=$(printf '\\t'); "
   + "mkdir -p \"$k\"; "
   + "while IFS=\"$tab\" read -r name data || [ -n \"$name\" ]; do "
   + "case \"$name\" in ''|.*|*/*|*[!A-Za-z0-9_.-]*) echo 'invalid file' >&2; exit 1 ;; esac; "
-  + "printf '%s' \"$data\" | base64 -d > \"$k/$name\"; "
+  + "put \"$k/$name\" \"$data\"; "
   + "done";
 
 const WIN_REMOVE_KNOWLEDGE = "$ErrorActionPreference = 'Stop'; "
   + "$c = Join-Path $env:USERPROFILE '.config\\opencode'; "
   + "$bots = Join-Path $c 'bots'; "
   + CHECK
+  + TEXT_IO
+  + PUT
   + "$dir = Check $bots (Join-Path $bots $env:BOT_ID); "
   + "$k = Check $bots (Join-Path $dir 'knowledge'); "
   + "$target = Check $k (Join-Path $k $env:DOC_NAME); "
   + "Remove-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue; "
   + "$idx = Check $k (Join-Path $k 'index.md'); "
-  + "$b64 = [Console]::In.ReadToEnd(); "
-  + "if ($b64 -ne '') { [IO.File]::WriteAllBytes($idx, [Convert]::FromBase64String($b64)) }";
+  + "$b64 = ReadIn; "
+  + "if ($b64 -ne '') { Put $idx $b64 }";
 
 const POSIX_REMOVE_KNOWLEDGE = POSIX_GUARD
+  + POSIX_PUT
   + "k=$bots/$id/knowledge; "
   + "case \"$DOC_NAME\" in ''|.*|*/*|*[!A-Za-z0-9_.-]*) echo 'invalid file' >&2; exit 1 ;; esac; "
   + "rm -f \"$k/$DOC_NAME\"; "
   + "IFS= read -r b64 || [ -n \"$b64\" ]; "
-  + "if [ -n \"$b64\" ]; then mkdir -p \"$k\"; printf '%s' \"$b64\" | base64 -d > \"$k/index.md\"; fi";
+  + "if [ -n \"$b64\" ]; then mkdir -p \"$k\"; put \"$k/index.md\" \"$b64\"; fi";
 
 const WIN_READ_KNOWLEDGE = "$ErrorActionPreference = 'Stop'; "
   + "$c = Join-Path $env:USERPROFILE '.config\\opencode'; "
   + "$bots = Join-Path $c 'bots'; "
   + CHECK
+  + TEXT_IO
   + "$dir = Check $bots (Join-Path $bots $env:BOT_ID); "
   + "$k = Check $bots (Join-Path $dir 'knowledge'); "
   + "$out = @(); "
   + "if (Test-Path -LiteralPath $k) { "
   + "Get-ChildItem -LiteralPath $k -File | Where-Object { $_.Name -ne 'index.md' -and $_.Length -le 524288 } | Sort-Object Name | ForEach-Object { "
   + "$out += @{ name = $_.Name; size = [int]$_.Length; content = [IO.File]::ReadAllText($_.FullName, [Text.UTF8Encoding]::new($false)) } } }; "
-  + "[Console]::Out.Write(($out | ConvertTo-Json -Compress))";
+  + "WriteOut (($out | ConvertTo-Json -Compress))";
 
 const WIN_IMPORT_FILES = "$ErrorActionPreference = 'Stop'; "
   + "$c = Join-Path $env:USERPROFILE '.config\\opencode'; "
   + "$bots = Join-Path $c 'bots'; "
   + CHECK
+  + TEXT_IO
+  + PUT
   + "$dir = Check $bots (Join-Path $bots $env:BOT_ID); "
   + "$k = Check $bots (Join-Path $dir 'knowledge'); "
   + "New-Item -ItemType Directory -Force -Path $k | Out-Null; "
-  + "$items = [Console]::In.ReadToEnd() | ConvertFrom-Json; "
+  + "$items = ReadIn | ConvertFrom-Json; "
   + "$out = @(); "
   + "foreach ($it in @($items)) { "
   + "$src = [string]$it.src; $name = [string]$it.name; "
@@ -578,25 +594,28 @@ const WIN_IMPORT_FILES = "$ErrorActionPreference = 'Stop'; "
   + "if ($fi.Length -gt 524288) { throw ('file too large (max 512 KB): ' + $fi.Name) }; "
   + "$text = [IO.File]::ReadAllText($src, [Text.UTF8Encoding]::new($false)); "
   + "$dest = Check $k (Join-Path $k $name); "
-  + "[IO.File]::WriteAllText($dest, $text, [Text.UTF8Encoding]::new($false)); "
+  + "Put $dest ([Convert]::ToBase64String($utf8.GetBytes($text))); "
   + "$out += @{ name = $name; size = [int]$fi.Length; content = $text } }; "
-  + "[Console]::Out.Write(($out | ConvertTo-Json -Compress))";
+  + "WriteOut (($out | ConvertTo-Json -Compress))";
 
 const WIN_WRITE_SKILL = "$ErrorActionPreference = 'Stop'; "
   + "$c = Join-Path $env:USERPROFILE '.config\\opencode'; "
   + "$skills = Join-Path $c 'skills'; "
   + CHECK
+  + TEXT_IO
+  + PUT
   + "$dir = Check $skills (Join-Path $skills $env:SKILL_ID); "
   + "New-Item -ItemType Directory -Force -Path $dir | Out-Null; "
   + "$file = Check $dir (Join-Path $dir 'SKILL.md'); "
-  + "$b64 = [Console]::In.ReadToEnd(); "
-  + "[IO.File]::WriteAllBytes($file, [Convert]::FromBase64String($b64))";
+  + "$b64 = ReadIn; "
+  + "Put $file $b64";
 
 const POSIX_WRITE_SKILL = "set -eu; "
+  + POSIX_PUT
   + "case \"$SKILL_ID\" in ''|.*|*/*|*[!a-z0-9-]*) echo 'invalid skill id' >&2; exit 1 ;; esac; "
   + "dir=$CONFIG_DIR/skills/$SKILL_ID; mkdir -p \"$dir\"; "
   + "IFS= read -r b64 || [ -n \"$b64\" ]; "
-  + "printf '%s' \"$b64\" | base64 -d > \"$dir/SKILL.md\"";
+  + "put \"$dir/SKILL.md\" \"$b64\"";
 
 const WIN_REMOVE_SKILL = "$ErrorActionPreference = 'Stop'; "
   + "$c = Join-Path $env:USERPROFILE '.config\\opencode'; "
@@ -610,13 +629,15 @@ const POSIX_REMOVE_SKILL = "set -eu; "
   + "rm -rf \"$CONFIG_DIR/skills/$SKILL_ID\"";
 
 const WIN_WRITE_FILE = "$ErrorActionPreference = 'Stop'; "
-  + "$b64 = [Console]::In.ReadToEnd(); "
+  + TEXT_IO
+  + "$b64 = ReadIn; "
   + "[IO.File]::WriteAllBytes($env:TARGET_FILE, [Convert]::FromBase64String($b64))";
 
 const WIN_READ_FILE = "$ErrorActionPreference = 'Stop'; "
+  + TEXT_IO
   + "$fi = Get-Item -LiteralPath $env:TARGET_FILE; "
   + "if ($fi.Length -gt 2097152) { throw 'template file too large (max 2 MB)' }; "
-  + "[Console]::Out.Write([IO.File]::ReadAllText($env:TARGET_FILE, [Text.UTF8Encoding]::new($false)))";
+  + "WriteOut ([IO.File]::ReadAllText($env:TARGET_FILE, [Text.UTF8Encoding]::new($false)))";
 
 async function baseEnv(process, extra) {
   await F.home(process);
@@ -640,7 +661,7 @@ F.pickFiles = async function pickFiles(process, opts) {
   const title = (opts && opts.title) || "Select files";
   const filter = (opts && opts.filter) || "Documents (*.md;*.txt;*.json;*.yaml;*.yml;*.csv;*.toml)|*.md;*.txt;*.json;*.yaml;*.yml;*.csv;*.toml|All files (*.*)|*.*";
   const multi = opts && opts.multi === false ? "0" : "1";
-  const [err, text] = await run(process, WIN_PICK_FILES, { PICK_TITLE: title, PICK_FILTER: filter, PICK_MULTI: multi });
+  const [err, text] = await run(process, WIN_PICK_FILES, { PICK_TITLE: title, PICK_FILTER: filter, PICK_MULTI: multi }, undefined, DIALOG_TIMEOUT);
   if (err != null) {
     return [[], err];
   }
@@ -665,7 +686,7 @@ F.pickSaveFile = async function pickSaveFile(process, defaultName, title) {
     PICK_TITLE: title || "Export bot template",
     PICK_FILTER: "Rune Bot Template (*.bot.json)|*.bot.json|JSON (*.json)|*.json",
     PICK_DEFAULT: defaultName || "bot.bot.json",
-  });
+  }, undefined, DIALOG_TIMEOUT);
   if (err != null) {
     return ["", err];
   }

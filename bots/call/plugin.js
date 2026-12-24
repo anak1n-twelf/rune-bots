@@ -56,6 +56,12 @@ function sleep(seconds) {
 const HEALTH_TIMEOUT_MS = 15000;
 const HEALTH_STEP_MS = 150;
 const ERROR_LIMIT = 120;
+// The lines the server and this module exchange through its stdin and stdout (lib/feeds.mjs has the same two).
+const EVENT_PREFIX = "@rune-call ";
+const BOTS_PREFIX = "@rune-bots ";
+// What the server needs of a bot: how it looks on the page, and where its agent runs.
+const BOT_FIELDS = ["id", "name", "description", "avatarId", "material", "color", "model", "pinned", "directory", "sessionId", "permission"];
+const COUNTERS = ["ends", "closes", "callLogs", "liveAnswers", "settings"];
 const DEFAULT_OPTIONS = Object.freeze({ closeOnHangup: true, autoDial: true, captions: true, openChat: false });
 
 function create(ctx, deps) {
@@ -99,11 +105,23 @@ function create(ctx, deps) {
 	const http = service("Http");
 	const browser = service("Browser");
 	const toast = service("Toast");
+	const commands = service("Commands");
+	// The plugin's own bots, sent to the server so it never has to read the app's database for them.
+	let botStore = null;
+	try {
+		const store = service("Store");
+		botStore = store != null && typeof store.Value === "function" ? store.Value("bots", {}) : null;
+	} catch (e) {
+		botStore = null;
+	}
 	// Only to know where Rune is on the screen, so the call window opens over it.
 	const windowsService = service("Windows");
 
 	let child = null;
 	let port = null;
+	// The bots line the running server got last, so a change it does not use (a memory, a routine) sends nothing.
+	let sentBots = null;
+	let botsQueued = false;
 	// Incremented by stop() so an in-flight start() cannot assign a stale child/port after a reset.
 	let runId = 0;
 	// Last call options seen from the server (callsettings.json), so render code can read them synchronously.
@@ -261,9 +279,9 @@ function create(ctx, deps) {
 		}
 	}
 
-	async function healthy(value) {
+	async function healthOf(value) {
 		if (http == null || typeof http.FetchAsync !== "function") {
-			return false;
+			return null;
 		}
 		try {
 			const answer = await http.FetchAsync({
@@ -271,9 +289,59 @@ function create(ctx, deps) {
 				method: "GET",
 				timeout: 2,
 			});
-			return answer != null && answer.ok === true && answer.json != null && answer.json.ok === true;
+			return answer != null && answer.ok === true && answer.json != null && answer.json.ok === true ? answer.json : null;
 		} catch (e) {
-			return false;
+			return null;
+		}
+	}
+
+	// With `serve`, the server must also be the one this window started: it repeats the port it was given for OpenCode,
+	// and another window may have taken the same address a moment earlier.
+	async function healthy(value, serve) {
+		const health = await healthOf(value);
+		return health != null && (serve == null || health.serve == null || health.serve === serve);
+	}
+
+	function botsLine() {
+		if (botStore == null) {
+			return null;
+		}
+		try {
+			const out = {};
+			for (const [id, bot] of Object.entries(botStore.Get() ?? {})) {
+				if (typeof bot !== "object" || bot === null) {
+					continue;
+				}
+				out[id] = {};
+				for (const name of BOT_FIELDS) {
+					if (bot[name] != null) {
+						out[id][name] = bot[name];
+					}
+				}
+			}
+			return BOTS_PREFIX + JSON.stringify(out);
+		} catch (e) {
+			return null;
+		}
+	}
+
+	async function sendBots() {
+		if (child == null || botsQueued) {
+			return;
+		}
+		botsQueued = true;
+		await sleep(0.25);
+		botsQueued = false;
+		const line = botsLine();
+		if (child == null || line == null || line === sentBots) {
+			return;
+		}
+		try {
+			if (child.Write(line + "\n") !== false) {
+				sentBots = line;
+			}
+		} catch (e) {
+			trace("bots: write failed " + String(e));
 		}
 	}
 
@@ -295,25 +363,41 @@ function create(ctx, deps) {
 		}
 		// Prefer a stable origin (127.0.0.1:<fixedPort>) when available so Rune's "Always allow" mic permission
 		// persists across restarts; fall back to an ephemeral port if another window already holds it.
-		let page = 0;
 		if (fixedPort > 0 && !(await healthy(fixedPort))) {
-			page = fixedPort;
-		} else {
-			page = system.FreePort();
+			const result = await launch(folder, fixedPort, myRun);
+			if (result != null) {
+				return result;
+			}
+			if (disposed || runId !== myRun) {
+				return [null, fail("call.notReady")];
+			}
+			trace('start: ' + fixedPort + ' is taken, using a free port');
 		}
+		return (await launch(folder, system.FreePort(), myRun)) ?? [null, fail("call.notReady")];
+	}
+
+	// Starts the server on `page` and waits until it answers. Null when it ran and left again by itself, as it does
+	// when the address is taken.
+	async function launch(folder, page, myRun) {
 		const serve = system.FreePort();
 		if (typeof page !== "number" || typeof serve !== "number" || page === serve) {
 			return [null, fail("call.portMissing")];
 		}
+		const spec = {
+			program: "node",
+			args: [joinPath(folder, "server.mjs")],
+			env: callEnv(page, serve),
+			cwd: folder,
+		};
+		const line = botsLine();
+		if (line != null) {
+			spec.stdin = line + "\n";
+			spec.keepStdin = true;
+		}
 		let handle = null;
 		let spawnError = null;
 		try {
-			handle = processService.Spawn({
-				program: "node",
-				args: [joinPath(folder, "server.mjs")],
-				env: callEnv(page, serve),
-				cwd: folder,
-			});
+			handle = processService.Spawn(spec);
 		} catch (e) {
 			spawnError = e != null && e.message != null ? String(e.message) : String(e);
 		}
@@ -322,52 +406,15 @@ function create(ctx, deps) {
 			const text = spawnError ?? "";
 			return [null, errorReason(text)];
 		}
+		const watcher = watchServer(page, myRun);
 		// A handle exists even for a program that never started (node missing): Exited then carries the error.
-		let startError = null;
+		let exited = null;
 		try {
 			if (handle.Exited != null && typeof handle.Exited.Connect === "function") {
 				handle.Exited.Connect((exit) => {
-					if (exit != null && exit.error != null) {
-						startError = String(exit.error);
-					}
-				});
-			}
-		} catch (e) {
-			// Without the signal the health poll alone decides.
-		}
-		const deadline = Date.now() + healthTimeoutMs;
-		let up = false;
-		let stepMs = healthStepMs;
-		while (!disposed && runId === myRun && Date.now() < deadline) {
-			if (await healthy(page)) {
-				up = true;
-				break;
-			}
-			if (startError != null) {
-				trace('start: exited ' + startError);
-				break;
-			}
-			await sleep(stepMs / 1000);
-			stepMs = Math.min(stepMs * 1.5, 500);
-		}
-		trace('start: up=' + up);
-		if (!up || disposed || runId !== myRun) {
-			try {
-				if (typeof handle.Kill === "function") {
-					handle.Kill();
-				}
-			} catch (e) {
-				// Already gone.
-			}
-			return [null, startError != null ? errorReason(startError) : fail("call.notReady")];
-		}
-		child = handle;
-		port = page;
-		// The server can go away later (killed, crashed, the host reaped it): forget it, so the next call starts a
-		// new one instead of handing out a page whose every fetch fails.
-		try {
-			if (handle.Exited != null && typeof handle.Exited.Connect === "function") {
-				handle.Exited.Connect(() => {
+					exited = exit ?? {};
+					// The server can go away later (idle, killed, crashed): forget it, so the next call starts a new one
+					// instead of handing out a page whose every fetch fails.
 					if (child === handle) {
 						trace("server exited; next call restarts it");
 						runId++;
@@ -377,109 +424,222 @@ function create(ctx, deps) {
 				});
 			}
 		} catch (e) {
-			// The health check in ensurePort still catches a dead server.
+			// Without the signal the health poll alone decides.
 		}
-		watchHangups(page, myRun);
+		let listening = false;
+		try {
+			if (handle.Output != null && typeof handle.Output.Connect === "function") {
+				handle.Output.Connect((_stream, chunk) => watcher.read(chunk));
+				listening = true;
+			}
+		} catch (e) {
+			// Without the output the watcher asks /api/health.
+		}
+		const deadline = Date.now() + healthTimeoutMs;
+		let up = false;
+		let stepMs = healthStepMs;
+		while (!disposed && runId === myRun && exited == null && Date.now() < deadline) {
+			if (await healthy(page, serve)) {
+				up = true;
+				break;
+			}
+			await sleep(stepMs / 1000);
+			stepMs = Math.min(stepMs * 1.5, 500);
+		}
+		trace('start: up=' + up);
+		if (!up || exited != null || disposed || runId !== myRun) {
+			try {
+				if (typeof handle.Kill === "function") {
+					handle.Kill();
+				}
+			} catch (e) {
+				// Already gone.
+			}
+			if (exited != null && exited.error == null) {
+				return null;
+			}
+			return [null, exited != null ? errorReason(String(exited.error)) : fail("call.notReady")];
+		}
+		child = handle;
+		port = page;
+		sentBots = line;
+		sendBots();
+		watcher.begin(listening);
 		return [page, null];
 	}
 
-	// Closes the call tab when the user hangs up. Rune's browser ignores the page's own window.close(), and a
-	// third-party plugin may not close tabs, but the built-in Browser plugin's "close" command (mod+w) closes the
-	// focused tab: right after the hang-up press that is the call tab. The server counts hang-ups in /api/health.
-	async function watchHangups(value, myRun) {
-		const commands = service("Commands");
-		const canCloseTab = commands != null && typeof commands.Run === "function";
-		if (http == null || !canCloseTab) {
-			return;
+	// Follows what happens on the page: answers and finished calls go to the bot's chat, a hang-up closes the call tab,
+	// and a change of the call options is read again. The server prints a line with its counters on each change; a host
+	// that does not pass the output on makes this ask /api/health instead.
+	function watchServer(value, myRun) {
+		const wanted = onAnswer != null || onCallEnded != null || (commands != null && typeof commands.Run === "function");
+		const seen = { ends: 0, closes: 0, callLogs: 0, liveAnswers: 0, settings: 0 };
+		let latest = null;
+		let running = false;
+		let begun = false;
+		let heard = false;
+		const alive = () => !disposed && runId === myRun && port === value;
+
+		function read(chunk) {
+			for (const line of String(chunk).split("\n")) {
+				if (!line.startsWith(EVENT_PREFIX)) {
+					continue;
+				}
+				try {
+					latest = JSON.parse(line.slice(EVENT_PREFIX.length));
+					heard = true;
+				} catch (e) {
+					trace("event: unreadable line");
+				}
+			}
+			run();
 		}
-		// The call tab goes away on hang-up; a window of the system browser closes itself, and closing "the focused
-		// tab" then would close one of the user's (the built-in Browser plugin's "close" command closes the focused tab: right after the press, the call tab).
-		const closeSurface = (why) => {
-			if (surface !== "tab") {
+
+		async function run() {
+			if (running || !begun || latest == null) {
 				return;
 			}
-			trace(why + ": closing the call tab");
+			running = true;
 			try {
-				commands.Run("browser.close");
-			} catch (e) {
-				trace(why + ": close failed " + String(e));
+				while (latest != null && alive()) {
+					const next = latest;
+					latest = null;
+					if (!(await take(next))) {
+						// The server holds what was not read; ask again even if nothing else happens.
+						await sleep(1);
+						latest = latest ?? next;
+					}
+				}
+			} finally {
+				running = false;
 			}
-		};
-		let last = null;
-		let lastCloses = null;
-		let lastCallLogs = 0;
-		let lastLiveAnswers = 0;
-		let rounds = 0;
-		while (!disposed && runId === myRun && port === value) {
-			// Keep the cached options fresh (the panel's autoDial link reads them), every ~30 s.
-			if (rounds++ % 38 === 0) {
+		}
+
+		// Reads the items after the last one seen and hands each to `deliver`. False when they could not be read.
+		async function drain(name, path, count, deliver) {
+			if (deliver == null || !(count > seen[name])) {
+				return true;
+			}
+			const [json] = await request(value, "GET", `${path}?since=${seen[name]}`);
+			if (json == null || !Array.isArray(json.items)) {
+				return false;
+			}
+			seen[name] = typeof json.next === "number" ? json.next : count;
+			for (const item of json.items) {
+				try {
+					await deliver(item);
+				} catch (e) {
+					trace(name + ": delivery failed " + String(e));
+				}
+			}
+			return true;
+		}
+
+		async function take(next) {
+			const grew = (name) => {
+				const more = typeof next[name] === "number" && next[name] > seen[name];
+				if (more) {
+					seen[name] = next[name];
+				}
+				return more;
+			};
+			if (grew("settings")) {
 				await request(value, "GET", "/api/settings");
 			}
-			let ends = null;
-			let closes = null;
-			let callLogCount = null;
-			let liveAnswerCount = null;
-			try {
-				const answer = await http.FetchAsync({ url: `http://127.0.0.1:${value}/api/health`, method: "GET", timeout: 2 });
-				ends = answer != null && answer.json != null && typeof answer.json.ends === "number" ? answer.json.ends : null;
-				closes = answer != null && answer.json != null && typeof answer.json.closes === "number" ? answer.json.closes : null;
-				callLogCount = answer != null && answer.json != null && typeof answer.json.callLogs === "number" ? answer.json.callLogs : null;
-				liveAnswerCount = answer != null && answer.json != null && typeof answer.json.liveAnswers === "number" ? answer.json.liveAnswers : null;
-			} catch (e) {
-				ends = null;
-				closes = null;
-				callLogCount = null;
-				liveAnswerCount = null;
+			if (grew("closes")) {
+				closeCallTab(value, next.bot, "close");
 			}
-			if (onAnswer != null && liveAnswerCount != null && liveAnswerCount > lastLiveAnswers) {
-				const [ansJson] = await request(value, "GET", `/api/live-answers?since=${lastLiveAnswers}`);
-				if (ansJson != null && Array.isArray(ansJson.items)) {
-					lastLiveAnswers = typeof ansJson.next === "number" ? ansJson.next : liveAnswerCount;
-					for (const item of ansJson.items) {
-						try {
-							await onAnswer(item);
-						} catch (e) {
-							trace("onAnswer failed: " + String(e));
-						}
-					}
-				}
+			if (grew("ends")) {
+				hungUp(next.bot);
 			}
-			if (onCallEnded != null && callLogCount != null && callLogCount > lastCallLogs) {
-				const [logJson] = await request(value, "GET", `/api/call-log?since=${lastCallLogs}`);
-				if (logJson != null && Array.isArray(logJson.items)) {
-					lastCallLogs = typeof logJson.next === "number" ? logJson.next : callLogCount;
-					for (const entry of logJson.items) {
-						try {
-							await onCallEnded(entry);
-						} catch (e) {
-							trace("onCallEnded failed: " + String(e));
-						}
-					}
-				}
-			}
-			if (closes != null) {
-				if (lastCloses != null && closes > lastCloses) {
-					closeSurface("close");
-				}
-				lastCloses = closes;
-			}
-			if (ends != null) {
-				if (last != null && ends > last) {
-					// The option may have been changed from the page itself: read it fresh before closing.
-					await request(value, "GET", "/api/settings");
-					if (callOptions.closeOnHangup !== false) {
-						await sleep(0.8);
-						closeSurface("hangup");
-					} else {
-						trace("hangup: closeOnHangup is off, the tab stays");
-					}
-				}
-				last = ends;
+			const answers = await drain("liveAnswers", "/api/live-answers", next.liveAnswers, onAnswer);
+			const logs = await drain("callLogs", "/api/call-log", next.callLogs, onCallEnded);
+			return answers && logs;
+		}
+
+		// Not awaited: the transcript should not wait for the tab to close.
+		async function hungUp(botId) {
+			// The option may have been changed from the page itself: read it fresh before closing.
+			await request(value, "GET", "/api/settings");
+			if (callOptions.closeOnHangup === false) {
+				trace("hangup: closeOnHangup is off, the tab stays");
+				return;
 			}
 			await sleep(0.8);
+			closeCallTab(value, botId, "hangup");
 		}
+
+		async function begin(listening) {
+			if (!wanted) {
+				return;
+			}
+			begun = true;
+			await request(value, "GET", "/api/settings");
+			run();
+			// The server prints its counters as it starts listening: a host that passes the output on has them by now.
+			for (let wait = 0; listening && wait < 8 && !heard && alive(); wait++) {
+				await sleep(0.25);
+			}
+			while (!heard && alive()) {
+				const health = await healthOf(value);
+				if (health != null && COUNTERS.some((name) => typeof health[name] === "number" && health[name] > seen[name])) {
+					latest = health;
+					await run();
+				}
+				await sleep(0.8);
+			}
+		}
+
+		return { read, begin };
 	}
 
+	// The call's own tab: the one opened for `botId`, or the only page of this server. Null when there is none, and
+	// undefined when the host lists no pages at all.
+	function callTab(value, botId) {
+		const origin = `http://127.0.0.1:${value}/`;
+		let list = null;
+		try {
+			list = browser != null && typeof browser.Tabs === "function" ? browser.Tabs() : null;
+		} catch (e) {
+			list = null;
+		}
+		const count = list != null && typeof list.length === "number" ? list.length : 0;
+		const mine = [];
+		for (let index = 0; index < count; index++) {
+			try {
+				const url = String(list[index].Url() ?? "");
+				if (list[index].IsOpen() !== false && url.startsWith(origin)) {
+					mine.push([list[index], url]);
+				}
+			} catch (e) {
+				// A closing tab.
+			}
+		}
+		const own = mine.find(([, url]) => botId && url.split(/[?&#]/).includes("bot=" + encodeURIComponent(botId)));
+		if (own != null) {
+			return own[0];
+		}
+		return mine.length === 1 ? mine[0][0] : count === 0 ? undefined : null;
+	}
+
+	// Rune's browser ignores the page's own window.close(), and a window of the system browser closes itself.
+	function closeCallTab(value, botId, why) {
+		if (surface !== "tab") {
+			return;
+		}
+		const tab = callTab(value, botId);
+		trace(why + ": closing the call tab, found=" + (tab != null));
+		try {
+			if (tab != null) {
+				tab.Close();
+			} else if (tab === undefined && commands != null && typeof commands.Run === "function") {
+				// The host tells of no page: its own command closes the focused browser tab.
+				commands.Run("browser.close");
+			}
+		} catch (e) {
+			trace(why + ": close failed " + String(e));
+		}
+	}
 	function takeOptions(json) {
 		if (json != null && json.options != null && typeof json.options === "object") {
 			const next = { ...DEFAULT_OPTIONS };
@@ -902,7 +1062,7 @@ function create(ctx, deps) {
 		const inner = WINDOW_HEIGHT - FRAME_MARGIN * 2;
 		return { width: Math.round((inner * device.width) / device.height) + FRAME_MARGIN * 2, height: WINDOW_HEIGHT };
 	}
-	// Where the last call was opened: "browser" pages close themselves, Rune's own tab is closed by watchHangup().
+	// Where the last call was opened: "browser" pages close themselves, Rune's own tab is closed by closeCallTab().
 	let surface = "tab";
 
 	// The monitor that holds Rune's window and Rune's window itself, both in logical points. Displays() and
@@ -1068,6 +1228,14 @@ function create(ctx, deps) {
 		}
 	} catch (e) {
 		// Without Disposing the host still kills the child when the plugin half goes away.
+	}
+
+	try {
+		botStore?.Changed?.Connect(() => {
+			sendBots();
+		});
+	} catch (e) {
+		// Without the signal the server keeps the bots it got when it started.
 	}
 
 	return {

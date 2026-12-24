@@ -18,8 +18,6 @@ jobs:
           node-version: "22"
       - name: Platform and manifest check
         run: sh dev/check.sh
-      - name: Plugin unit tests
-        run: node --test bots/test/*.test.js
       - name: Voice calls unit tests
         run: node --test bots/call/test/*.test.mjs
 

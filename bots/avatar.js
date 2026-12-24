@@ -209,16 +209,14 @@ function svg(avatarId, material, color, pose, time, size) {
 
 A.svg = svg;
 
-// Percent-encodes every character outside the kept set, byte by byte (encodeURIComponent gives the UTF-8 bytes of
-// one character, upper-case, as the Luau %02X does per byte).
-const KEEP = /[A-Za-z0-9\-_.~!*'()\/:=,@ ]/;
+// Percent-encodes every run of characters outside the kept set (encodeURIComponent gives the UTF-8 bytes, upper-case,
+// as the Luau %02X does per byte). By runs: an SVG is tens of thousands of characters, almost all of them kept.
+const ENCODED = /[^A-Za-z0-9\-_.~!*'()\/:=,@ ]+/g;
 function encode(text) {
-  let out = "";
-  for (const character of text) {
-    out += KEEP.test(character) ? character : encodeURIComponent(character);
-  }
-  return "data:image/svg+xml;utf8," + out;
+  return "data:image/svg+xml;utf8," + text.replace(ENCODED, (run) => encodeURIComponent(run));
 }
+
+A.encode = encode;
 
 // One frame of an avatar as a data URL. Time is quantized to FPS so equal frames share an image; the host keeps its
 // own bounded image cache.
@@ -263,15 +261,23 @@ const BLEND_S = 0.4;
 const MAX_LIVE = 28;
 // A sprite not drawn for this long releases its ids (its surface went away or it changed key).
 const IDLE_S = 3;
+A.IDLE_S = IDLE_S;
 /** @type {Map<string, {key: string, shown: any, shownPose: string, flight: any, flightPose: string, used: number, advanced: number, refused: number, retryAt: number}>} */
 const streams = new Map();
-// Stream keys with a frame still decoding, mapped to an expiry (module clock seconds): the 12 Hz clock reads this
-// through Avatar.pending() and keeps repainting while a decode is genuinely in flight, but a key whose surface
-// went away expires instead of holding the fleet at 12 Hz forever.
-/** @type {Map<string, number>} */
-const pending = new Map();
-const PENDING_TTL = 1;
-let lastSweep = 0.0;
+// When an animated sprite was last on a surface the host drew. The animation clock (init.js) runs on this: with no
+// animated avatar on screen nothing asks for a frame.
+let drawnAt = 0;
+A.drawnAt = () => drawnAt;
+
+// A memoized sprite is on screen without being built again (sprite.js calls this on every render of its surface).
+A.touch = function touch(streamKey) {
+  const now = clock();
+  drawnAt = now;
+  const s = streams.get(streamKey);
+  if (s !== undefined) {
+    s.used = now;
+  }
+};
 
 function setImages(service) {
   images = service;
@@ -292,6 +298,11 @@ A.loadStill = function loadStill(src) {
   }
   const status = images.State(id).status;
   return [id, status === "loaded" || status === "failed"];
+};
+
+// Where an image stands, for a memo's version: a surface must build again when one lands or the host evicts it.
+A.imageStatus = function imageStatus(id) {
+  return images == null ? "failed" : images.State(id).status;
 };
 
 function release(id) {
@@ -321,41 +332,46 @@ function makeRoom(self, since) {
   if (pick !== null) {
     release(pick.flight);
     pick.flight = undefined;
-    pending.delete(pick.key);
     return true;
   }
   return false;
 }
 
-function sweep(now) {
-  if (now - lastSweep < 1) {
-    return;
-  }
-  lastSweep = now;
+// Releases the ids of the sprites no surface draws any more. Only the animation clock calls it, after its surfaces
+// had a chance to draw: from inside a render it would free frames another surface is still showing.
+A.sweep = function sweep() {
+  const now = clock();
   for (const [key, s] of Array.from(streams)) {
     if (now - s.used > IDLE_S) {
       release(s.shown);
       release(s.flight);
       streams.delete(key);
-      pending.delete(key);
     }
   }
-}
+};
 
-function stream(avatarId, material, color, input, size, still) {
+// `owner` names the sprite (its surface and bot): two bots with the same look must not share one stream, or both show
+// whichever pose was asked for last.
+function streamKeyOf(owner, avatarId, material, color, size) {
+  return [owner ?? "", avatarId, material, color, String(size)].join("|");
+}
+A.streamKey = streamKeyOf;
+
+function stream(avatarId, material, color, input, size, owner) {
   if (images == null) {
     return undefined;
   }
   const now = clock();
   const step = Math.floor(input.time * FPS);
   const gaze = input.gaze;
-  const streamKey = [avatarId, material, color, String(size), gaze ? "g" : "-"].join("|");
+  const streamKey = streamKeyOf(owner, avatarId, material, color, size);
   let s = streams.get(streamKey);
   if (s === undefined) {
     s = { key: streamKey, shown: undefined, shownPose: "", flight: undefined, flightPose: "", used: now, advanced: 0, refused: 0, retryAt: 0 };
     streams.set(streamKey, s);
   }
   s.used = now;
+  drawnAt = now;
   // The frame in flight landed (it becomes the shown one) or was dropped by the host.
   if (s.flight !== undefined) {
     const status = images.State(s.flight).status;
@@ -365,10 +381,8 @@ function stream(avatarId, material, color, input, size, still) {
       s.shownPose = s.flightPose;
       s.flight = undefined;
       s.advanced = now;
-      pending.delete(streamKey);
     } else if (status === "failed") {
       s.flight = undefined;
-      pending.delete(streamKey);
     }
   }
   // A shown frame the host evicted draws as an empty box: forget it, so the caller falls back to the still pose.
@@ -422,26 +436,9 @@ function stream(avatarId, material, color, input, size, still) {
       }
     }
   }
-  if (s.flight !== undefined) {
-    pending.set(streamKey, now + PENDING_TTL);
-  }
-  sweep(now);
   return s.shown;
 }
 
 A.stream = stream;
-
-// True while any requested frame is still decoding, expiring each key PENDING_TTL seconds
-// after its last attempt. The animation clock treats this like activity so a decode in
-// flight gets its repaint, without a stale key holding an idle fleet at 12 Hz.
-A.pending = () => {
-  const now = clock();
-  for (const key of Array.from(pending.keys())) {
-    if (pending.get(key) <= now) {
-      pending.delete(key);
-    }
-  }
-  return pending.size > 0;
-};
 
 module.exports = A;

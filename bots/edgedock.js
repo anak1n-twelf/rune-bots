@@ -68,23 +68,20 @@ module.exports = function register(ctx, process, deps, getBots, selectedBot, fai
 	// The server pushes what a session is doing (text deltas, tool calls, turn end). The dock hears a short
 	// "dirty" hint for the bot concerned and reads then, instead of asking over and over. Deltas are coalesced
 	// to about ten a second; every other event goes straight through, so the end of a turn is never late.
-	let hint = null;
 	const STREAMING = { "session.text.delta": 1, "session.reasoning.delta": 1, "session.tool.input.delta": 1, "session.tool.progress": 1 };
-	try {
-		deps.server.OnEvent("session.").Connect((event) => {
-			if (!hint || !event || typeof event.type !== "string") return;
-			const data = event.data;
-			let sid = data && typeof data.sessionID === "string" ? data.sessionID : "";
-			if (!sid && data) {
-				for (const key of ["info", "message", "part", "session"]) {
-					const value = data[key];
-					if (value && typeof value.sessionID === "string") { sid = value.sessionID; break; }
-					if ((key === "info" || key === "session") && value && typeof value.id === "string" && value.id.startsWith("ses_")) { sid = value.id; break; }
-				}
+	function onSessionEvent(event, hint) {
+		if (!event || typeof event.type !== "string") return;
+		const data = event.data;
+		let sid = data && typeof data.sessionID === "string" ? data.sessionID : "";
+		if (!sid && data) {
+			for (const key of ["info", "message", "part", "session"]) {
+				const value = data[key];
+				if (value && typeof value.sessionID === "string") { sid = value.sessionID; break; }
+				if ((key === "info" || key === "session") && value && typeof value.id === "string" && value.id.startsWith("ses_")) { sid = value.id; break; }
 			}
-			if (sid) hint(sid, STREAMING[event.type] === 1);
-		});
-	} catch {}
+		}
+		if (sid) hint(sid, STREAMING[event.type] === 1);
+	}
 
 	function open(automatic) {
 		if (child) {
@@ -95,10 +92,14 @@ module.exports = function register(ctx, process, deps, getBots, selectedBot, fai
 		if (!dir) throw new Error("PluginDataDir");
 		const proc = process.Spawn({ program: dir + "\\EdgeDock.Bots.v2.exe", cwd: dir, keepStdin: true });
 		const startedAt = Date.now();
+		// Followed only while this dock runs: every event of every session would run the plugin otherwise.
+		const following = [];
 		proc.Exited.Connect((exit) => {
+			for (const connection of following.splice(0)) {
+				try { connection.Disconnect(); } catch {}
+			}
 			if (child !== proc) return;
 			child = null;
-			hint = null;
 			layout = null;
 			changed.Fire();
 			if (exit.code === 2) {
@@ -117,7 +118,7 @@ module.exports = function register(ctx, process, deps, getBots, selectedBot, fai
 		changed.Fire();
 		const sessions = new Map();
 		const lastHint = new Map();
-		hint = (sessionId, streaming) => {
+		const hint = (sessionId, streaming) => {
 			for (const [bot, session] of sessions) {
 				if (session !== sessionId) continue;
 				const now = Date.now();
@@ -127,11 +128,15 @@ module.exports = function register(ctx, process, deps, getBots, selectedBot, fai
 				return;
 			}
 		};
+		try { following.push(deps.server.OnEvent("session.").Connect((event) => onSessionEvent(event, hint))); } catch {}
 		let roster = "", lastTheme = "", lastState = "";
 		let previous = "";
 		// The dock shows each bot's current model, and the catalog gives the names of the favorites it reads from Rune.
-		let lastModels = "", catalogDirty = true, heavyHistory = false;
-		try { deps.models.Changed.Connect(() => { catalogDirty = true; }); } catch {}
+		let lastModels = "", catalogDirty = true;
+		// Chats with pasted screenshots: megabytes per read, so they are read by fewer rows from then on. Kept per chat
+		// and never raised again, or the history would swing between the two lengths once the images scroll out.
+		const heavyChats = new Set();
+		try { following.push(deps.models.Changed.Connect(() => { catalogDirty = true; })); } catch {}
 		function currentModels(botList) {
 			const now = {};
 			let service = null;
@@ -225,11 +230,9 @@ module.exports = function register(ctx, process, deps, getBots, selectedBot, fai
 				const error = await Chat.switchModel(deps, session, ref[0], ref[1], ref[2]);
 				reply({ kind: error ? "modelFailed" : "modelSet", id, seq, model: request.model });
 			} else if (kind === "read") {
-				// A history with pasted screenshots is megabytes per read: ask for fewer rows while it has any.
-				const [rows, error] = await Chat.recent(deps, session, heavyHistory ? 12 : 40);
+				const [rows, error] = await Chat.recent(deps, session, heavyChats.has(session) ? 12 : 40);
 				if (error) throw new Error("History");
 				const messages = [];
-				let heavy = false;
 				for (const row of rows) {
 					const role = Model.roleOf(row);
 					if (role !== "user" && role !== "assistant") continue;
@@ -238,14 +241,13 @@ module.exports = function register(ctx, process, deps, getBots, selectedBot, fai
 					if (role === "user" && row && row.files) {
 						const names = [];
 						for (const file of Model.toList(row.files)) {
-							if (file && typeof file.data === "string" && file.data.length > 200000) heavy = true;
+							if (file && typeof file.data === "string" && file.data.length > 200000) heavyChats.add(session);
 							if (file) names.push("📎 " + (typeof file.name === "string" && file.name !== "" ? file.name : "file"));
 						}
 						if (names.length > 0) body = (body ? body + "\n" : "") + names.join("\n");
 					}
 					if (body) messages.push({ role, text: body.length > 24000 ? body.slice(0, 24000) + "…" : body });
 				}
-				heavyHistory = heavy;
 				const snapshot = JSON.stringify([id, messages]);
 				if (request.force || snapshot !== previous) {
 					previous = snapshot;

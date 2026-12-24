@@ -19,6 +19,8 @@ function makeCtx(parts) {
 		Http: parts.http,
 		Browser: parts.browser,
 		Toast: parts.toast,
+		Store: parts.store,
+		Commands: parts.commands,
 	};
 	const disposing = {
 		connected: [],
@@ -601,8 +603,155 @@ for (const closeOnHangup of [false, true]) {
 	assert.equal(processService.state.spawns.length, 3, "a server that stopped answering is replaced");
 }
 
+
+// The app's bots travel to the server over stdin (no database copy), server events arrive on stdout without polling,
+// and a hang-up closes this bot's own tab, not whatever tab has the keyboard.
+{
+	const answers = [];
+	const ended = [];
+	const runs = [];
+	const writes = [];
+	const kills = [];
+	const specs = [];
+	const outputs = [];
+	const storeListeners = [];
+	let healthCalls = 0;
+	const state = { ends: 0, closes: 0, callLogs: 0, liveAnswers: 0, settings: 0, bot: "" };
+	const logs = [], liveItems = [];
+	const settings = { options: { closeOnHangup: true, autoDial: true, captions: true, openChat: false }, bots: {} };
+	const http = {
+		async FetchAsync(req) {
+			const reply = (json, ok = true, status = 200) => ({ ok, status, headers: {}, text: "", json });
+			if (req.url.endsWith("/api/health")) { healthCalls += 1; return reply({ ok: true, ...state }); }
+			if (req.url.endsWith("/api/settings")) return reply(settings);
+			if (req.url.includes("/api/live-answers?since=")) {
+				const since = Number(req.url.split("since=")[1]) || 0;
+				return reply({ items: liveItems.filter((item) => item.id > since), next: state.liveAnswers });
+			}
+			if (req.url.includes("/api/call-log?since=")) {
+				const since = Number(req.url.split("since=")[1]) || 0;
+				return reply({ items: logs.filter((item) => item.id > since), next: state.callLogs });
+			}
+			return reply({}, false, 404);
+		},
+	};
+	let botData = {
+		b1: { id: "b1", name: "Nyx", description: "d", avatarId: "cat", color: "#fff", model: "m", directory: "/bots/b1", sessionId: "s1", permission: "ask", instructions: "secret", memories: [{ text: "private" }] },
+		b2: { id: "b2", name: "Other", avatarId: "dog", color: "#000", model: "m", directory: "/bots/b2", sessionId: "s2", permission: "full" },
+	};
+	const store = {
+		Value() {
+			return { Get: () => botData, Changed: { Connect: (fn) => { storeListeners.push(fn); return { Disconnect: () => {} }; } } };
+		},
+	};
+	let spawnCount = 0;
+	const processService = {
+		Spawn(spec) {
+			spawnCount += 1;
+			specs.push(spec);
+			return {
+				Id: spawnCount,
+				Running: () => true,
+				Write: (text) => { writes.push(text); return true; },
+				Kill: () => kills.push(spawnCount),
+				WaitAsync: async () => ({ code: 0, timedOut: false, killed: true }),
+				Exited: { Connect: () => {} },
+				Output: { Connect: (fn) => { outputs.push(fn); return { Disconnect: () => {} }; } },
+			};
+		},
+	};
+	const tabMine = makeTab("http://127.0.0.1:5011/?bot=b1");
+	const tabOther = makeTab("http://127.0.0.1:5011/?bot=b2");
+	const browser = makeBrowser([], {});
+	browser.state.tabs.push(tabOther, tabMine);
+	const ctx = makeCtx({ system: makeSystem([5011, 5012]), process: processService, http, browser, store, commands: { Run: (name) => runs.push(name) } });
+	const call = plugin.create(ctx, {
+		t: (key) => key,
+		onAnswer: (item) => answers.push(item),
+		onCallEnded: (entry) => ended.push(entry),
+	});
+
+	const [url, why] = await call.ensure(bots.b1);
+	assert.equal(why, null);
+	assert.equal(url, "http://127.0.0.1:5011/?bot=b1");
+	assert.equal(specs.length, 1);
+	assert.equal(specs[0].keepStdin, true, "stdin stays open for later bot changes");
+	assert.ok(specs[0].stdin.startsWith("@rune-bots ") && specs[0].stdin.endsWith("\n"), "the bots arrive as one stdin line");
+	const sent = JSON.parse(specs[0].stdin.slice("@rune-bots ".length));
+	assert.equal(sent.b1.name, "Nyx");
+	assert.equal(sent.b1.directory, "/bots/b1");
+	assert.equal(sent.b1.sessionId, "s1");
+	assert.ok(!specs[0].stdin.includes("secret") && !specs[0].stdin.includes("private"), "instructions and memories stay out of the line");
+	await new Promise((resolve) => setTimeout(resolve, 30));
+	assert.ok(outputs.length === 1 && storeListeners.length === 1, "stdout and the bot store are wired");
+	assert.equal(healthCalls, 1, "one health check while starting");
+
+	// The server prints what changed; the plugin fetches only the new items.
+	liveItems.push({ id: 1, botId: "b1", text: "long answer" });
+	logs.push({ id: 1, botId: "b1", botName: "Nyx", provider: "fish", durationSec: 5, transcript: [{ who: "you", text: "hola" }], endedAt: 1 });
+	Object.assign(state, { liveAnswers: 1, callLogs: 1 });
+	outputs[0](null, "@rune-call " + JSON.stringify(state) + "\n");
+	await new Promise((resolve) => setTimeout(resolve, 80));
+	assert.deepEqual(answers.map((a) => a.id), [1], "a finished answer reaches onAnswer");
+	assert.equal(ended.length, 1, "a finished call log reaches onCallEnded");
+	assert.equal(ended[0].botId, "b1");
+	assert.equal(healthCalls, 1, "no health polling when stdout events arrive");
+
+	// A hang-up closes the tab of that bot, not another tab that happens to be focused.
+	Object.assign(state, { ends: 1, bot: "b1" });
+	outputs[0](null, "@rune-call " + JSON.stringify(state) + "\n");
+	await new Promise((resolve) => setTimeout(resolve, 1150));
+	assert.equal(tabMine.state.closes, 1, "this bot's call tab is closed by Close()");
+	assert.equal(tabOther.state.closes, 0, "the other bot's tab stays open");
+	assert.deepEqual(runs, [], "the focused-tab browser.close command is not needed when Tabs() knows the page");
+	assert.equal(healthCalls, 1, "still no polling");
+
+	// A store change the server does not use sends nothing; a visible one goes over stdin.
+	botData = { ...botData, b1: { ...botData.b1, instructions: "changed", memories: [] } };
+	for (const fn of storeListeners) fn();
+	await new Promise((resolve) => setTimeout(resolve, 350));
+	assert.equal(writes.length, 0, "memory or instruction edits are not sent");
+	botData = { ...botData, b1: { ...botData.b1, name: "Nyx 2" } };
+	for (const fn of storeListeners) fn();
+	await new Promise((resolve) => setTimeout(resolve, 400));
+	assert.equal(writes.length, 1, "a visible edit is sent once");
+	const updated = JSON.parse(writes[0].trim().slice("@rune-bots ".length));
+	assert.equal(updated.b1.name, "Nyx 2");
+	assert.ok(!writes[0].includes("changed"), "instructions still stay out");
+	call.stop();
+	assert.deepEqual(kills, [1]);
+}
+
+
+// With the serve port echoed in /api/health, a server started by another window on the same page port is not adopted.
+{
+	const specs = [];
+	const processService = {
+		Spawn(spec) {
+			specs.push(spec);
+			return {
+				Id: specs.length, Running: () => true, Write: () => false, Kill: () => { specs.killed = (specs.killed ?? 0) + 1; },
+				WaitAsync: async () => ({ code: 0 }), Exited: { Connect: () => {} },
+				Output: { Connect: () => ({ Disconnect: () => {} }) },
+			};
+		},
+	};
+	const http = {
+		async FetchAsync() {
+			return { ok: true, status: 200, headers: {}, text: "", json: { ok: true, serve: 9999 } };
+		},
+	};
+	const ctx = makeCtx({ system: makeSystem([5111, 5112, 5113, 5114]), process: processService, http, browser: makeBrowser([], {}) });
+	const call = plugin.create(ctx, { t: (key) => key, healthTimeoutMs: 40, healthStepMs: 5 });
+	const [url, why] = await call.ensure(bots.b1);
+	assert.equal(url, null);
+	assert.equal(why, "call.notReady", "a foreign server on our port is not trusted");
+	assert.equal(specs.length, 1, "it does not silently fall back to the foreign server");
+	assert.equal(specs.killed, 1, "our own failed child is stopped");
+}
+
 console.log(
 	"OK call/plugin: ports-only env plus the bridge token from getBridgeToken, no getCallEnv secrets, ensure/attach " +
 		"page for the tab, ?bot= URL, background page, side-pane and system-browser fallbacks, five failure reasons, " +
-		"retry respawns once, stop kills, no prefs secrets",
+		"retry respawns once, stop kills, no prefs secrets, bots over stdin, stdout events without polling, own-tab close",
 );

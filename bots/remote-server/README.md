@@ -49,8 +49,9 @@ avatars and panel stay in Rune as usual.
   prompt sessions, so whoever holds it can drive the bots' agents and their
   tools on the VPS. It travels in cleartext: keep it on loopback + SSH tunnel,
   a tailnet, or your own TLS termination.
-- Rune stores the URL and token in the plugin prefs and shows the token in
-  plain text in Settings > Bots.
+- Rune stores the URL in the plugin prefs and keeps the token in the system
+  keyring through Rune's Secrets service; the field is masked in Settings > Bots.
+  When the system has no keyring, the token stays in the plugin prefs.
 - `POST /oc` only forwards an allowlist of the OpenCode calls the plugin makes;
   anything else is 403. Paths the URL parser would rewrite (`.`/`..` segments,
   backslashes, percent-escapes) are refused with 400 before the allowlist runs.

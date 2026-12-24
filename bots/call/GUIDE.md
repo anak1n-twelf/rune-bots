@@ -77,7 +77,7 @@ Ask something that needs the project, e.g. "ask OpenCode what the README of this
 | "I could not do that right now" | The page could not reach the local server, or OpenCode is not available | Check http://127.0.0.1:8787/api/health (`think: true`) and the server console; set `OPENCODE_CLI` if the CLI is elsewhere |
 | The bot answers but without project context | The selected bot has no project folder or agent attached | Pick the Rune bot that owns the project in the call page |
 
-The OpenCode CLI is required for this part (default on Windows `%LOCALAPPDATA%\Programs\ai.opencode.desktop\resources\opencode-cli.exe`; on Linux/macOS `opencode` on PATH; set `OPENCODE_CLI` in `.env` only if it lives elsewhere). No npm install is involved.
+The OpenCode CLI is required for this part (default on Windows: the installed `OpenCode Rune\opencode-cli.exe` or `ai.opencode.desktop\opencode-cli.exe` under `%LOCALAPPDATA%\Programs`, then `opencode` on PATH; on Linux/macOS `opencode` on PATH; set `OPENCODE_CLI` in `.env` only if it lives elsewhere). No npm install is involved.
 
 That is the whole setup: Part 1 gives you the call, Part 2 lets the agent use the bot, and only the provider key is needed.
 

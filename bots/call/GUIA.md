@@ -77,7 +77,7 @@ Pregunta algo que necesite el proyecto, por ejemplo "pídele a OpenCode que diga
 | "No pude hacerlo ahora mismo" | La página no llegó al servidor local o OpenCode no está disponible | Mira http://127.0.0.1:8787/api/health (`think: true`) y la consola del servidor; define `OPENCODE_CLI` si el CLI está en otro sitio |
 | El bot responde pero sin contexto del proyecto | El bot elegido no tiene carpeta de proyecto o agente asociado | Elige en la página el bot de Rune dueño del proyecto |
 
-El CLI de OpenCode es necesario en esta parte (por defecto en Windows `%LOCALAPPDATA%\Programs\ai.opencode.desktop\resources\opencode-cli.exe`; en Linux/macOS `opencode` desde el PATH; define `OPENCODE_CLI` en `.env` solo si está en otro sitio). No hace falta `npm install`.
+El CLI de OpenCode es necesario en esta parte (por defecto en Windows: `OpenCode Rune\opencode-cli.exe` o `ai.opencode.desktop\opencode-cli.exe` bajo `%LOCALAPPDATA%\Programs`, y si no `opencode` en el PATH; en Linux/macOS `opencode` desde el PATH; define `OPENCODE_CLI` en `.env` solo si está en otro sitio). No hace falta `npm install`.
 
 Eso es toda la configuración: la parte 1 da la llamada, la parte 2 deja que el agente use el bot, y solo se necesita la clave del proveedor.
 
