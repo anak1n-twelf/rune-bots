@@ -33,6 +33,6 @@ export function loadConfig(dir) {
   return {
     key: process.env.FISH_API_KEY, defaultAgent: process.env.FISH_AGENT_ID,
     port: Number(process.env.PORT || 8787), api: process.env.FISH_API_BASE || 'https://api.fish.audio',
-    bots: bots.length ? bots : [{ id: 'default', name: 'Agent', emoji: 'dY"z' }],
+    bots: bots.length ? bots : [{ id: 'default', name: 'Agent', emoji: '📞' }],
   };
 }

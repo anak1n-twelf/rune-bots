@@ -4,7 +4,7 @@
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { loadConfig } from './lib/config.mjs';
+import { loadConfig, envPath } from './lib/config.mjs';
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const cfg = loadConfig(dir);
 if (!cfg.key) { console.error('Falta FISH_API_KEY en .env'); process.exit(1); }
@@ -19,7 +19,7 @@ if (!cmd) { if (!list.length) console.log('No hay agentes en este workspace. Res
 const a = list.find((x) => name(x).toLowerCase() === String(want).toLowerCase());
 if (!a) { console.error('No encuentro ese agente. Usa: node agents.mjs'); process.exit(1); }
 if (cmd === 'use') {
-  const f = path.join(dir, '.env'); let t = existsSync(f) ? readFileSync(f, 'utf8') : '';
+  const f = envPath(dir); let t = existsSync(f) ? readFileSync(f, 'utf8') : '';
   t = /^FISH_AGENT_ID=.*$/m.test(t) ? t.replace(/^FISH_AGENT_ID=.*$/m, `FISH_AGENT_ID=${id(a)}`) : t + `\nFISH_AGENT_ID=${id(a)}\n`;
   writeFileSync(f, t); console.log(`FISH_AGENT_ID guardado para ${name(a)}`);
 } else if (cmd === 'publish') {
