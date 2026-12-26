@@ -1,4 +1,18 @@
 /* rune-call · diseño "teléfono" (Claude). Variables por bot: --bot (color del bot). */
+@font-face {
+  font-family: "OpenMono";
+  src: url("fonts/OpenMono-Regular.ttf") format("truetype");
+  font-weight: 400 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "OpenMono";
+  src: url("fonts/OpenMono-Bold.ttf") format("truetype");
+  font-weight: 600 700;
+  font-style: normal;
+  font-display: swap;
+}
 :root {
   color-scheme: dark;
   --ink: #f4f1ee;
@@ -9,7 +23,7 @@
   --ok: #22c55e;
   --bad: #ef4444;
   --radius: 22px;
-  --font: ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
+  --font: "OpenMono", ui-monospace, "Cascadia Mono", Consolas, monospace;
 }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
