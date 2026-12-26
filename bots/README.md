@@ -155,23 +155,80 @@ With `#main`, OpenCode Desktop checks for updates at startup and every 24 hours,
 On first start, confirm Bots when OpenCode Desktop asks for its capabilities. The package includes the GUI plugin and
 the voice-call runtime in `call/`; nothing is copied into `~/.config/opencode`. Open **Settings › Bots** to add your
 first bot, or adopt one of your existing agents, and pick a **main bot**: only it can read and change the others
-through the `bots_*` tools. Disable the plugin with `"-bots"` in `"plugins"` in `opencode.jsonc`, or switch it off
-in **Settings › Extensions › Plugins**.
+through the `bots_*` tools.
+
+The plugin keeps the files the user saves outside the package, in Rune's plugin data folder
+(`App:PluginDataDir()`): `%APPDATA%\rune-opencode\plugin-data\bots` on Windows or
+`${XDG_DATA_HOME:-$HOME/.local/share}/rune-opencode/plugin-data/bots` on Linux. That folder holds `.env` (call
+keys), `callsettings.json`, `projects.json` and `jobs.json`. Bot memory and agent files stay under
+`~/.config/opencode`.
+
+**Disable.** Add `"-rune-bots"` to `"plugins"` in `opencode.jsonc` (the package name is its id because it has no
+server part; `"-bots"` does not disable it), or switch it off in **Settings › Extensions › Plugins**.
 
 **Removal.** Run `opencode plugin remove github:anak1n-twelf/rune-bots#main`. Bot memory and agent files under
-`~/.config/opencode`, Rune's plugin stores, and the call keys and settings in Rune's plugin data folder
-(`plugin-data/bots`) are not part of the package; delete them yourself if you want them gone.
+`~/.config/opencode`, Rune's plugin stores, and the call data in Rune's plugin data folder (`plugin-data/bots`) are
+not part of the package; delete them yourself if you want them gone.
 
-**Coming from a zip or a manual copy?** Remove the extracted `bots` folder under
-`%APPDATA%\rune-opencode\plugins` (and any manual copy in `~/.config/opencode/plugins`) before installing the
-package. OpenCode rejects a second plugin with the same ID (`bots`) and the package fails to load.
+**Coming from a zip or a manual copy?** Remove the old `bots` folder before installing the package, but **copy its
+call data first**. Earlier versions kept `.env`, `callsettings.json`, `projects.json` and `jobs.json` inside
+`plugins/bots/call`. Copy the ones that exist into `plugin-data/bots` without overwriting files already there, then
+remove the old folder, then install the package. Never open, print or paste the contents of `.env`. A leftover manual
+copy is loaded instead of the package: OpenCode Desktop shows it as `Installed` in the enable prompt and runs
+`plugins/bots`, with no duplicate-ID error. If `plugins/bots` is a junction, symlink or reparse point, stop: it
+is a development checkout; update that checkout with git instead of deleting it. Only remove a normal folder, after
+the copy succeeded.
+
+Windows (PowerShell):
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$old = "$env:APPDATA\rune-opencode\plugins\bots"
+$src = Join-Path $old 'call'
+$dst = "$env:APPDATA\rune-opencode\plugin-data\bots"
+if (Test-Path -LiteralPath $old) {
+  if ((Get-Item -LiteralPath $old -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+    throw "$old is a junction or reparse point; update that checkout with git instead"
+  }
+  if (Test-Path -LiteralPath $src) {
+    New-Item -ItemType Directory -Force $dst | Out-Null
+    foreach ($f in '.env','callsettings.json','projects.json','jobs.json') {
+      $from = Join-Path $src $f
+      $to = Join-Path $dst $f
+      if ((Test-Path -LiteralPath $from -PathType Leaf) -and -not (Test-Path -LiteralPath $to)) { Copy-Item -LiteralPath $from -Destination $to }
+    }
+  }
+  Remove-Item -LiteralPath $old -Recurse -Force
+}
+```
+
+Linux (POSIX `sh`):
+
+```sh
+data="${XDG_DATA_HOME:-$HOME/.local/share}/rune-opencode"
+old="$data/plugins/bots"
+if [ -d "$old" ] && [ ! -L "$old" ]; then
+  ok=1
+  if [ -d "$old/call" ]; then
+    mkdir -p "$data/plugin-data/bots"
+    for f in .env callsettings.json projects.json jobs.json; do
+      if [ -f "$old/call/$f" ] && [ ! -e "$data/plugin-data/bots/$f" ]; then cp -p "$old/call/$f" "$data/plugin-data/bots/$f" || ok=0; fi
+    done
+  fi
+  if [ "$ok" = 1 ]; then rm -rf "$old"; else echo "copy failed; kept $old" >&2; fi
+elif [ -L "$old" ]; then
+  echo "$old is a symlink; update that checkout with git instead" >&2
+fi
+```
+
+Then install with the command above.
 
 **Manual install (zip).** Download `bots-*.zip` from the
 [latest release](https://github.com/anak1n-twelf/rune-bots/releases/latest) and extract it into
 `%APPDATA%\rune-opencode\plugins` so you get `plugins\bots\plugin.toml`; or start Rune with `--plugin-dir`
-pointing at the folder that contains `bots/`. Use one method, never both, and never at the same time as the package.
-Restart Rune and enable the plugin when it asks. Do not copy the plugin into the app's installation directory; the
-updater will replace it.
+pointing at the folder that contains `bots/`. Use one method and do not enable or keep a zip copy and the package at
+the same time. Restart Rune and enable the plugin when it asks. Do not copy the plugin into the app's installation
+directory; the updater will replace it.
 
 ## Install with an agent
 
@@ -183,14 +240,29 @@ Install the Bots plugin for OpenCode Rune on this Windows machine.
 
 Source: https://github.com/anak1n-twelf/rune-bots (branch main)
 
-1. Check for old manual copies: %APPDATA%\rune-opencode\plugins\bots. If it is a junction or reparse point, stop
-   and tell me: it is a development checkout. If it is a normal folder, stop and ask me before removing it; the package
-   fails with a duplicate plugin ID while it exists.
-2. Run: opencode plugin add github:anak1n-twelf/rune-bots#main
+1. Check for an old manual copy: %APPDATA%\rune-opencode\plugins\bots. If it is a junction or reparse point, stop
+   and tell me: it is a development checkout; do not touch it.
+2. If it is a normal folder, first copy any of .env, callsettings.json, projects.json and jobs.json that exist in
+   %APPDATA%\rune-opencode\plugins\bots\call into %APPDATA%\rune-opencode\plugin-data\bots without overwriting
+   files already there, creating that folder if needed. Do not open, print, echo or show the contents of those files.
+   Use this PowerShell block:
+     $src = "$env:APPDATA\rune-opencode\plugins\bots\call"
+     $dst = "$env:APPDATA\rune-opencode\plugin-data\bots"
+     if (Test-Path -LiteralPath $src) {
+       New-Item -ItemType Directory -Force $dst | Out-Null
+       foreach ($f in '.env','callsettings.json','projects.json','jobs.json') {
+         $from = Join-Path $src $f
+         $to = Join-Path $dst $f
+         if ((Test-Path -LiteralPath $from -PathType Leaf) -and -not (Test-Path -LiteralPath $to)) { Copy-Item -LiteralPath $from -Destination $to }
+       }
+     }
+   If the copy fails, stop and show me the error without deleting anything. Only after it succeeds, remove
+   %APPDATA%\rune-opencode\plugins\bots.
+3. Run: opencode plugin add github:anak1n-twelf/rune-bots#main
    If opencode is not on PATH, use the opencode CLI shipped with OpenCode Rune.
-3. Do not edit other plugins or other entries in opencode.json. Do not touch %USERPROFILE%\.config\opencode; bot
+4. Do not edit other plugins or other entries in opencode.json. Do not touch %USERPROFILE%\.config\opencode; bot
    memory and agent files live there. Do not start, restart or reconfigure Rune.
-4. Report the installed version and tell me to confirm Bots when OpenCode Desktop asks for its capabilities, and to
+5. Report the installed version and tell me to confirm Bots when OpenCode Desktop asks for its capabilities, and to
    reload it in Settings > Extensions > Plugins if needed.
 
 If anything fails, stop and show me the error.
@@ -208,10 +280,12 @@ Bot memory and agent files live under `%USERPROFILE%\.config\opencode` on Window
 (default `$HOME/.config/opencode`) on Linux. Call keys, call settings and call transcripts live outside the package
 too (Rune's plugin data folder and the bot's `calls` folder), so updates keep them.
 
-**Manual update (zip).** From a checkout, `dev/update.ps1` downloads the latest release asset, backs up the installed
-`plugins\bots` folder to `%APPDATA%\rune-opencode\plugin-backups`, replaces it and prints the reload step; it
-refuses to replace a junction. Or replace the `bots` folder with the new `bots-*.zip` and reload in **Settings ›
-Extensions › Plugins › Bots › Reload**, or restart Rune.
+**Manual update (zip).** From a checkout, `dev/update.ps1` copies any call data still in `plugins\bots\call` to
+`plugin-data\bots` first (without overwriting existing files), downloads the latest release asset, backs up the
+installed `plugins\bots` folder to `%APPDATA%\rune-opencode\plugin-backups`, replaces it and prints the reload
+step; it refuses to replace a junction. Or, before replacing the `bots` folder with the new `bots-*.zip`, copy those
+four call data files with the command above; then reload in **Settings › Extensions › Plugins › Bots › Reload**, or
+restart Rune.
 
 Git users: `git pull` in the repo and reload. The Extensions list shows the installed version, so you can compare it
 with the latest release.

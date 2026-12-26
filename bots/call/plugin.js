@@ -1,5 +1,35 @@
 "use strict";
 
+const PLUGIN_VERSION = "0.13.4";
+
+// Node probe used by findDir when the runtime exposes no module path. It picks the call folder that belongs to the
+// running plugin version: a cached package whose package.json version matches (highest generation wins), otherwise a
+// manual copy whose plugin.toml version matches; a leftover manual copy never beats a matching package. When nothing
+// matches it falls back to the old order (newest cache copy, else first manual copy).
+function locateScript(candidates, version) {
+	return [
+		"const fs=require('fs'),os=require('os'),p=require('path');",
+		"const c=JSON.parse(process.argv[1]),want=process.argv[2]||'';",
+		"const has=(f)=>fs.existsSync(f);",
+		"const call=x=>p.join(x,'server.mjs');",
+		"const manual=c.filter(x=>has(call(x)));",
+		"try{const d=process.env.XDG_DATA_HOME||p.join(os.homedir(),'.local','share');",
+		"const x=p.join(d,'rune-opencode','plugins','bots','call');if(!manual.includes(x)&&has(call(x)))manual.push(x)}catch(e){}",
+		"const hits=[];",
+		"try{const cache=process.env.XDG_CACHE_HOME||p.join(os.homedir(),'.cache');",
+		"const npm=p.join(cache,'opencode','npm');",
+		"for(const key of fs.readdirSync(npm)){const kd=p.join(npm,key);let gens=[];try{gens=fs.readdirSync(kd)}catch(e){continue}",
+		"for(const gen of gens){const pkg=p.join(kd,gen,'node_modules','rune-bots'),cand=p.join(pkg,'bots','call');",
+		"try{if(!has(call(cand)))continue;let v='';try{v=JSON.parse(fs.readFileSync(p.join(pkg,'package.json'),'utf8')).version||''}catch(e){}",
+		"hits.push({cand,v,n:Number(gen)||0})}catch(e){}}}}catch(e){}",
+		"const cacheMatch=hits.filter(h=>h.v===want).sort((a,b)=>b.n-a.n)[0];",
+		"const manualMatch=manual.find(x=>{try{const t=fs.readFileSync(p.join(x,'..','plugin.toml'),'utf8');",
+		"const m=/^version\\s*=\\s*\"([^\"]+)\"/m.exec(t);return m&&m[1]===want}catch(e){return false}});",
+		"const newest=hits.slice().sort((a,b)=>b.n-a.n)[0];",
+		"process.stdout.write(cacheMatch?cacheMatch.cand:manualMatch||(newest?newest.cand:manual[0]||''))",
+	].join("");
+}
+
 // Internal, optional: the phone UI that lives in call/ as a Rune feature of the bots plugin. init.js loads this module
 // inside a try/catch, so deleting call/ (or an older host without one of these services) leaves every other
 // registration untouched.
@@ -143,13 +173,11 @@ function create(ctx, deps) {
 	}
 
 	// The runtime gives a plugin neither __dirname nor module.filename (measured on the official app), so outside Node
-	// the call folder is looked up. A manual install lives under <data>/rune-opencode/plugins/<id>: two host paths point
-	// at that <data> folder, App:LogsDir() on Windows and App:PluginDataDir() on every platform. On Linux logs live
-	// under ~/.local/state and the plugins under ~/.local/share, so LogsDir alone misses the folder, while the plugin
-	// data folder always resolves to <data>/rune-opencode/plugin-data/<id>. A package install (opencode plugin add) lives
-	// in OpenCode's npm cache instead: <cache>/opencode/npm/<key>/<generation>/node_modules/rune-bots, where <cache> is
-	// XDG_CACHE_HOME or ~/.cache. A short node one-liner picks the first candidate that really holds server.mjs, else
-	// the newest cache copy.
+	// the call folder is looked up by locateScript(PLUGIN_VERSION): a cached package whose package.json version matches
+	// the running plugin wins over a leftover manual copy, and manual copies match by their plugin.toml version. Host
+	// paths give the manual install candidates (<data>/rune-opencode/plugins/<id> from LogsDir/PluginDataDir and the
+	// Linux XDG data folder). Cache copies live in OpenCode's npm cache:
+	// <cache>/opencode/npm/<key>/<generation>/node_modules/rune-bots, where <cache> is XDG_CACHE_HOME or ~/.cache.
 	async function findDir() {
 		if (dirOverride != null) {
 			const value = dirOverride();
@@ -181,20 +209,11 @@ function create(ctx, deps) {
 			return root + sep + ["plugins", "bots", "call"].join(sep);
 		});
 		try {
-			const script =
-				"const fs=require('fs'),os=require('os'),p=require('path');" +
-				"const c=JSON.parse(process.argv[1]);" +
-				"try{const d=process.env.XDG_DATA_HOME||p.join(os.homedir(),'.local','share');" +
-				"c.push(p.join(d,'rune-opencode','plugins','bots','call'))}catch(e){}" +
-				"let dir=c.find(x=>fs.existsSync(p.join(x,'server.mjs')))||'';" +
-				"if(!dir){try{const cache=process.env.XDG_CACHE_HOME||p.join(os.homedir(),'.cache');" +
-				"const npm=p.join(cache,'opencode','npm');let best='',bestAt=-1;" +
-				"for(const key of fs.readdirSync(npm)){const kd=p.join(npm,key);let gens=[];try{gens=fs.readdirSync(kd)}catch(e){continue}" +
-				"for(const gen of gens){const pkg=p.join(kd,gen,'node_modules','rune-bots');const cand=p.join(pkg,'bots','call');" +
-				"try{if(fs.existsSync(p.join(cand,'server.mjs'))){const at=fs.statSync(pkg).mtimeMs;if(at>bestAt){bestAt=at;best=cand}}}catch(e){}}}" +
-				"dir=best}catch(e){}}" +
-				"process.stdout.write(dir)";
-			const out = await processService.RunAsync({ program: "node", args: ["-e", script, JSON.stringify(candidates)] });
+			const script = locateScript(candidates, PLUGIN_VERSION);
+			const out = await processService.RunAsync({
+				program: "node",
+				args: ["-e", script, JSON.stringify(candidates), PLUGIN_VERSION],
+			});
 			const text = out != null && out.ok === true && typeof out.stdout === "string" ? out.stdout.trim() : "";
 			if (text !== "") {
 				dir = text;
@@ -1286,4 +1305,4 @@ function create(ctx, deps) {
 	};
 }
 
-module.exports = { create };
+module.exports = { create, locateScript, PLUGIN_VERSION };

@@ -8,6 +8,8 @@
   %USERPROFILE%\.config\opencode, outside the plugin folder, so they are never touched.
 
   It refuses to replace a junction (the development setup); update that checkout with git instead.
+  Call data kept by an older zip install (call\.env, callsettings.json, projects.json, jobs.json) is copied first to
+  plugin-data\bots, without overwriting files already there, so replacing the plugin folder never loses it.
 
 .PARAMETER PluginsDir
   The Rune plugins folder. Default: %APPDATA%\rune-opencode\plugins
@@ -88,6 +90,30 @@ $staged = Join-Path $tmp "bots"
 if (-not (Test-Path (Join-Path $staged "plugin.toml"))) { throw "The release does not contain bots/plugin.toml." }
 if (-not (Test-Path (Join-Path $staged "init.js"))) { throw "The release does not contain bots/init.js." }
 
+# Earlier zip installs kept call keys and settings in the plugin's call folder. Preserve them outside the folder
+# before it is replaced (never overwrite a file already in the data folder). A failed copy stops the update here,
+# while the old folder is still intact.
+$dataDir = Join-Path (Split-Path $PluginsDir -Parent) "plugin-data\bots"
+$callDir = Join-Path $target "call"
+if (Test-Path -LiteralPath $callDir) {
+  foreach ($name in '.env', 'callsettings.json', 'projects.json', 'jobs.json') {
+    $from = Join-Path $callDir $name
+    $to = Join-Path $dataDir $name
+    if ((Test-Path -LiteralPath $from -PathType Leaf) -and -not (Test-Path -LiteralPath $to)) {
+      New-Item -ItemType Directory -Force $dataDir | Out-Null
+      $temp = "$to.$PID.migrate.tmp"
+      try {
+        Copy-Item -LiteralPath $from -Destination $temp
+        Move-Item -LiteralPath $temp -Destination $to
+      } catch {
+        Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue
+        throw
+      }
+      Write-Host "Preserved $name in $dataDir"
+    }
+  }
+}
+
 $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
 $backups = Join-Path (Split-Path $PluginsDir -Parent) "plugin-backups"
 if (Test-Path $target) {
@@ -111,3 +137,4 @@ Write-Host ""
 Write-Host "Installed $($release.tag_name) at $target"
 Write-Host "Reload it in Rune: Settings > Extensions > Plugins > Bots > Reload, or restart Rune."
 Write-Host "Bots and memory in $env:USERPROFILE\.config\opencode were not touched."
+Write-Host "Call data already in $dataDir was kept; nothing in the old call folder was migrated if a destination existed."

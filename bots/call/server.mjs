@@ -5,13 +5,14 @@ process.on('uncaughtException', (e) => { __lg('uncaught ' + (e && e.stack || e))
 process.on('unhandledRejection', (e) => __lg('rejection ' + (e && e.stack || e)));
 // rune-call web: loopback companion + call UI. Zero dependencies (Node 20+).
 import http from 'node:http';
-import { readFileSync, existsSync, statSync, writeFileSync, appendFileSync, unlinkSync, mkdirSync, copyFileSync } from 'node:fs';
+import { readFileSync, existsSync, statSync, writeFileSync, appendFileSync, unlinkSync, mkdirSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { homedir, tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { openAppWindow } from './lib/appwindow.mjs';
 import { loadConfig, envPath } from './lib/config.mjs';
+import { migrateCallData } from './lib/migrate.mjs';
 import { loadSettings, saveSettings, keyStatus, parseKeys, writeKeys } from './lib/settings.mjs';
 import { fishClient } from './lib/fish.mjs';
 import { createBridge, cliRunner } from './lib/bridge.mjs';
@@ -39,17 +40,19 @@ const dir = path.dirname(fileURLToPath(import.meta.url));
 // the plugin's data folder (RUNE_CALL_DATA_DIR), outside a package folder that is replaced on every update. Standalone
 // runs without the variable keep the old layout next to server.mjs.
 const dataDir = process.env.RUNE_CALL_DATA_DIR || dir;
-if (dataDir !== dir) try { mkdirSync(dataDir, { recursive: true }); } catch {}
-// Earlier versions kept .env and settings inside the call folder. On first run with a data folder, copy the files that
-// are not there yet from the old call folder and from the old manual install (<data>/rune-opencode/plugins/bots/call).
 if (dataDir !== dir) {
-  const legacy = [dir, path.join(path.dirname(path.dirname(dataDir)), 'plugins', 'bots', 'call')];
-  for (const name of ['.env', 'callsettings.json', 'projects.json', 'jobs.json']) {
-    const dest = path.join(dataDir, name);
-    if (existsSync(dest)) continue;
-    const old = legacy.map((d) => path.join(d, name)).find((file) => existsSync(file));
-    if (old && old !== dest) try { copyFileSync(old, dest); } catch {}
+  try {
+    mkdirSync(dataDir, { recursive: true });
+  } catch (e) {
+    console.error('call data folder: ' + ((e && e.code) || 'error'));
   }
+  // Earlier versions kept .env and settings inside the call folder. On first run with a data folder, copy the files
+  // that are not there yet from the old call folder and from the old manual install (<data>/rune-opencode/plugins/bots/call).
+  migrateCallData({
+    dataDir,
+    legacyDirs: [dir, path.join(path.dirname(path.dirname(dataDir)), 'plugins', 'bots', 'call')],
+    log: (line) => { __lg(line); console.error(line); },
+  });
 }
 const pub = path.join(dir, 'public');
 // The app picks this port for the server it starts. Read before .env joins: only a server the app started has it, and

@@ -47,6 +47,9 @@ if (typeof target !== "string" || !target) fail("package.json exports[\"./gui-ex
 if (!fs.existsSync(path.resolve(root, target))) fail("package.json exports[\"./gui-experimental\"] target is missing: " + target);
 if (path.basename(target) !== "plugin.toml") fail("package.json ./gui-experimental does not point to plugin.toml");
 if (path.resolve(root, target) !== path.resolve(pluginDir, "plugin.toml")) fail("package.json ./gui-experimental does not point at this plugin's plugin.toml");
+const callPlugin = fs.readFileSync(path.join(pluginDir, "call", "plugin.js"), "utf8");
+const pv = (/const PLUGIN_VERSION = "([^"]+)";/.exec(callPlugin) || [])[1];
+if (pv !== ver) fail("call/plugin.js PLUGIN_VERSION " + pv + " differs from plugin.toml " + ver);
 if (!Array.isArray(pkg.files) || pkg.files.length === 0) fail("package.json has no files list");
 for (const entry of pkg.files) {
   if (typeof entry !== "string" || entry === "") fail("package.json files has an empty entry");

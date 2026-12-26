@@ -5,6 +5,10 @@
 // tab embeds (`ensure` / `attach`), and one localized reason per failure.
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 
 const require = createRequire(import.meta.url);
 const plugin = require("../plugin.js");
@@ -762,15 +766,55 @@ for (const closeOnHangup of [false, true]) {
 		process: processService,
 		http: makeHttp(order, true),
 		browser: makeBrowser(order, {}),
-		app: { PluginDataDir: () => "D:\data\plugin-data\bots" },
+		app: { PluginDataDir: () => "D:/data/plugin-data/bots" },
 	});
 	const call = plugin.create(ctx, { t: (key) => key });
 	const [, why] = await call.ensure(bots.b1);
 	assert.equal(why, null);
 	const spec = processService.state.spawns[0];
-	assert.equal(spec.env.RUNE_CALL_DATA_DIR, "D:\data\plugin-data\bots");
+	assert.equal(spec.env.RUNE_CALL_DATA_DIR, "D:/data/plugin-data/bots");
 	assert.deepEqual(Object.keys(spec.env).sort(), ["OPENCODE_SERVE_PORT", "PORT", "RUNE_CALL_DATA_DIR"], "still no keys in the env");
 	call.stop();
+}
+
+// findDir's Node probe picks the call folder for the running version, not by mtime and not a leftover manual copy.
+{
+	const root = mkdtempSync(path.join(tmpdir(), "rune-call-locate-"));
+	try {
+		const manualCall = path.join(root, "data", "rune-opencode", "plugins", "bots", "call");
+		const cache = path.join(root, "cache");
+		const npm = path.join(cache, "opencode", "npm");
+		const makeDir = (dir) => { mkdirSync(dir, { recursive: true }); writeFileSync(path.join(dir, "server.mjs"), ""); };
+		const makeCache = (key, gen, version, at) => {
+			const pkg = path.join(npm, key, String(gen), "node_modules", "rune-bots");
+			makeDir(path.join(pkg, "bots", "call"));
+			writeFileSync(path.join(pkg, "package.json"), JSON.stringify({ name: "rune-bots", version }));
+			utimesSync(pkg, new Date(at), new Date(at));
+			return path.join(pkg, "bots", "call");
+		};
+		const run = (candidates, version, envDirs) => execFileSync(process.execPath, ["-e", plugin.locateScript(candidates, version), JSON.stringify(candidates), version], {
+			env: { ...process.env, HOME: root, USERPROFILE: root, XDG_DATA_HOME: envDirs.data || path.join(root, "no-data"), XDG_CACHE_HOME: envDirs.cache || path.join(root, "no-cache") },
+			encoding: "utf8",
+		});
+
+		// A leftover zip/old manual copy next to a package, plus a newer failed update generation: the running version wins.
+		makeDir(manualCall);
+		writeFileSync(path.join(root, "data", "rune-opencode", "plugins", "bots", "plugin.toml"), 'id = "bots"\nversion = "0.12.0"\n');
+		const oldCache = makeCache("git-rune-bots-test", 100, plugin.PLUGIN_VERSION, 1000);
+		makeCache("git-rune-bots-test", 200, "99.0.0", 2000);
+		assert.equal(run([manualCall], plugin.PLUGIN_VERSION, { data: path.join(root, "data"), cache }), oldCache, "package matching the running version beats a newer generation and the manual copy");
+		// An update that keeps the same version picks the highest generation (the installed one), not mtime.
+		const gen300 = makeCache("git-rune-bots-test", 300, plugin.PLUGIN_VERSION, 500);
+		assert.equal(run([manualCall], plugin.PLUGIN_VERSION, { data: path.join(root, "data"), cache }), gen300, "highest generation among same-version copies");
+
+		// Manual install only: its plugin.toml version must match the running plugin.
+		const manualOnly = path.join(root, "manual-data", "rune-opencode", "plugins", "bots", "call");
+		makeDir(manualOnly);
+		writeFileSync(path.join(root, "manual-data", "rune-opencode", "plugins", "bots", "plugin.toml"), 'id = "bots"\nversion = "' + plugin.PLUGIN_VERSION + '"\n');
+		assert.equal(run([manualOnly], plugin.PLUGIN_VERSION, { data: path.join(root, "manual-data") }), manualOnly, "manual copy matches by plugin.toml version");
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
 }
 
 console.log(
