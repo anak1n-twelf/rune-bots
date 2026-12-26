@@ -187,6 +187,7 @@ Source: https://github.com/anak1n-twelf/rune-bots (branch main)
    %APPDATA%\rune-opencode\plugins\bots\call into %APPDATA%\rune-opencode\plugin-data\bots without overwriting
    files already there, creating that folder if needed. Do not open, print, echo or show the contents of those files.
    Use this PowerShell block:
+     $ErrorActionPreference = 'Stop'
      $src = "$env:APPDATA\rune-opencode\plugins\bots\call"
      $dst = "$env:APPDATA\rune-opencode\plugin-data\bots"
      if (Test-Path -LiteralPath $src) {
@@ -224,7 +225,10 @@ so updates keep it.
 
 **Manual update (zip).** From a checkout, `dev/update.ps1` downloads the latest release, copies any call data still
 in `plugins\bots\call` to `plugin-data\bots` first (without overwriting existing files), backs up the installed
-`plugins\bots` folder, replaces it and prints the reload step; it refuses to replace a junction. Or, before
+`plugins\bots` folder, replaces it and prints the reload step; it refuses to replace a junction. When Bots is
+configured as an opencode package in the global `opencode.jsonc`/`opencode.json`, it refuses to create or update a
+zip copy (even with `-Force`); if both a zip folder and the package are present it says the zip copy is the one running
+and how to move to the package. `-Check` only reports versions. Or, before
 replacing the `bots` folder with the new `bots-*.zip`, copy those four call data files with the command above; then
 reload in **Settings › Extensions › Plugins › Bots › Reload**. Details:
 [Updating](bots/README.md#updating).

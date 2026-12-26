@@ -11,6 +11,11 @@
   Call data kept by an older zip install (call\.env, callsettings.json, projects.json, jobs.json) is copied first to
   plugin-data\bots, without overwriting files already there, so replacing the plugin folder never loses it.
 
+  For zip installs only. When Bots is configured as an opencode package in the global opencode.jsonc/opencode.json,
+  this script refuses before any network query or download (even with -Force), because a zip copy next to the package
+  would silently take over from it. If both a zip folder and the package are present, it reports that the zip copy is
+  the one running and how to move to the package. -Check still reports installed and latest versions.
+
 .PARAMETER PluginsDir
   The Rune plugins folder. Default: %APPDATA%\rune-opencode\plugins
 
@@ -18,10 +23,11 @@
   GitHub repository. Default: anak1n-twelf/rune-bots
 
 .PARAMETER Check
-  Only print the installed and latest versions.
+  Only print the installed and latest versions. Also reports a configured package or a zip copy beside one.
 
 .PARAMETER Force
-  Replace even when the installed version looks current, or when the target is a junction.
+  Replace even when the installed version looks current, or when the target is a junction. Never overrides the
+  configured-package guard.
 
 .EXAMPLE
   pwsh dev/update.ps1 -Check
@@ -38,7 +44,93 @@ param(
 
 $ErrorActionPreference = "Stop"
 $target = Join-Path $PluginsDir "bots"
+$dataDir = Join-Path (Split-Path $PluginsDir -Parent) "plugin-data\bots"
 $headers = @{ "User-Agent" = "rune-bots-updater"; "Accept" = "application/vnd.github+json" }
+
+# Bots can also be installed as an opencode package (opencode plugin add). That copy lives in OpenCode's cache and is
+# listed in the global opencode.json(c); creating a zip copy beside it makes the zip folder take over silently.
+# Only an active config entry counts: comments are ignored, and the npm cache is never consulted because
+# 'opencode plugin remove' leaves the cached package on disk.
+function Remove-JsonComments {
+  param([string]$Text)
+  $sb = New-Object System.Text.StringBuilder
+  $inString = $false
+  $escape = $false
+  $i = 0
+  while ($i -lt $Text.Length) {
+    $c = $Text[$i]
+    if ($inString) {
+      [void]$sb.Append($c)
+      if ($escape) { $escape = $false }
+      elseif ($c -eq '\') { $escape = $true }
+      elseif ($c -eq '"') { $inString = $false }
+      $i++
+      continue
+    }
+    if ($c -eq '"') { $inString = $true; [void]$sb.Append($c); $i++; continue }
+    if ($c -eq '/' -and $i + 1 -lt $Text.Length) {
+      $next = $Text[$i + 1]
+      if ($next -eq '/') {
+        $i += 2
+        while ($i -lt $Text.Length -and $Text[$i] -ne [char]10 -and $Text[$i] -ne [char]13) { $i++ }
+        continue
+      }
+      if ($next -eq '*') {
+        $i += 2
+        while ($i + 1 -lt $Text.Length -and -not ($Text[$i] -eq '*' -and $Text[$i + 1] -eq '/')) { $i++ }
+        $i += 2
+        continue
+      }
+    }
+    [void]$sb.Append($c)
+    $i++
+  }
+  return $sb.ToString()
+}
+
+function Test-BotsPackageEntry {
+  param([string]$Entry)
+  $value = $Entry.Trim()
+  if ($value -match '^github:(?:[^#?]*/)?rune-bots(?:[#?].*)?$') { return $true }
+  if ($value -match '^git\+[^#?]*/rune-bots(?:\.git)?(?:[#?].*)?$') { return $true }
+  if ($value -match '^rune-bots(?:@[^/]+)?$') { return $true }
+  return $false
+}
+
+function Get-BotsPackageConfig {
+  $configDir = if ($env:XDG_CONFIG_HOME) { Join-Path $env:XDG_CONFIG_HOME "opencode" } else { Join-Path $env:USERPROFILE ".config\opencode" }
+  $hits = @()
+  foreach ($name in @("opencode.jsonc", "opencode.json")) {
+    $file = Join-Path $configDir $name
+    if (-not (Test-Path -LiteralPath $file)) { continue }
+    $text = Get-Content -LiteralPath $file -Raw -ErrorAction SilentlyContinue
+    if (-not $text) { continue }
+    $clean = Remove-JsonComments $text
+    foreach ($array in [regex]::Matches($clean, '(?s)"plugins?"\s*:\s*\[(.*?)\]')) {
+      foreach ($entry in [regex]::Matches($array.Groups[1].Value, '"((?:\\.|[^"\\])*)"')) {
+        $raw = $entry.Groups[1].Value
+        try { $value = [regex]::Unescape($raw) } catch { $value = $raw }
+        if (Test-BotsPackageEntry $value) { $hits += "$file -> $value" }
+      }
+    }
+  }
+  return $hits
+}
+
+$configuredPackages = @(Get-BotsPackageConfig)
+$zipPresent = Test-Path -LiteralPath $target
+if ($configuredPackages.Count -gt 0) {
+  $listing = $configuredPackages -join "; "
+  if ($zipPresent) {
+    $msg = "Both a zip copy at $target and a package install ($listing) are present. The zip copy is the one running and takes precedence over the package. To move to the package: copy any call data from $target\call to $dataDir (see README), remove $target, restart Rune, and update the package with 'opencode plugin update' (or remove it with 'opencode plugin remove github:anak1n-twelf/rune-bots#main'). This script will not update the zip copy while the package is configured."
+    if (-not $Check) { throw $msg }
+    Write-Host $msg
+  } else {
+    $msg = "Bots is installed as an opencode package ($listing) and there is no zip copy at $target. This script only installs or updates zip copies under $PluginsDir; creating a zip copy next to the package would silently take over from it. Update the package with 'opencode plugin update' (or remove it with 'opencode plugin remove github:anak1n-twelf/rune-bots#main'). Nothing was changed."
+    if (-not $Check) { throw $msg }
+    Write-Host $msg
+  }
+}
 
 function Get-InstalledVersion {
   $manifest = Join-Path $target "plugin.toml"
@@ -93,7 +185,6 @@ if (-not (Test-Path (Join-Path $staged "init.js"))) { throw "The release does no
 # Earlier zip installs kept call keys and settings in the plugin's call folder. Preserve them outside the folder
 # before it is replaced (never overwrite a file already in the data folder). A failed copy stops the update here,
 # while the old folder is still intact.
-$dataDir = Join-Path (Split-Path $PluginsDir -Parent) "plugin-data\bots"
 $callDir = Join-Path $target "call"
 if (Test-Path -LiteralPath $callDir) {
   foreach ($name in '.env', 'callsettings.json', 'projects.json', 'jobs.json') {
@@ -137,4 +228,4 @@ Write-Host ""
 Write-Host "Installed $($release.tag_name) at $target"
 Write-Host "Reload it in Rune: Settings > Extensions > Plugins > Bots > Reload, or restart Rune."
 Write-Host "Bots and memory in $env:USERPROFILE\.config\opencode were not touched."
-Write-Host "Call data already in $dataDir was kept; nothing in the old call folder was migrated if a destination existed."
+if (Test-Path -LiteralPath $dataDir) { Write-Host "Call data lives in $dataDir." }

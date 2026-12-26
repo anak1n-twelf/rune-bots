@@ -1,6 +1,14 @@
 # Voice calls with a bot — implementation notes
 
 > Location: `bots/call/IMPLEMENTATION.md` (internal, never published with rune-bots). Last updated 2026-12-05.
+>
+> **Data location update:** Under Rune the call server reads and writes `.env`, `callsettings.json`, `projects.json`
+> and `jobs.json` in the plugin data folder (`RUNE_CALL_DATA_DIR`, passed from `App:PluginDataDir()`):
+> `%APPDATA%\rune-opencode\plugin-data\bots` on Windows and
+> `${XDG_DATA_HOME:-$HOME/.local/share}/rune-opencode/plugin-data/bots` on Linux. Save keys in
+> **Settings › Bots › Voice Calls** (recommended) or edit that data folder's `.env` by hand. `bots/call/.env` is only
+> read when `server.mjs` runs standalone without `RUNE_CALL_DATA_DIR`; once the data folder's `.env` exists,
+> `call/.env` is ignored, and a package install (`opencode plugin add`) replaces `call/` on every update.
 
 How the call feature is built today, from the code, for whoever continues it. Read the other three documents
 first and treat this file as the map of the machinery, not a repeat of them:
@@ -48,7 +56,7 @@ first and treat this file as the map of the machinery, not a repeat of them:
   - per bot, a "Call settings" expander: provider, language, voice, model, instructions. Stored in
     `call/callsettings.json` (`/api/settings`), shared with the phone page. Every control key carries the bot id:
     shared keys made Rune mix up two open bots' dropdowns.
-  - "Voice providers": masked key fields that write `call/.env` (`/api/keys`, values never returned) and are applied
+  - "Voice providers": masked key fields that write the data folder's `.env` under Rune (`call/.env` standalone; `/api/keys`, values never returned) and are applied
     in-process. The agent id rows are dropdowns of the account's agents by name (`/api/agents?provider=fish|elevenlabs`,
     Fish `GET /v1/agent/agents`, ElevenLabs `GET /v1/convai/agents`), with a refresh button and "Enter id manually".
     A node may be placed only once in Rune: the Clear button is a factory because the agent rows show it twice.
@@ -91,7 +99,7 @@ Rune (official host, JavaScript plugin runtime)
   init.js   AddMenuItem("session.panel")     "+" menu of a session  (call-phone icon, ctx keybind)
   init.js   AddCommand("call", mod+alt+c)    command palette
   init.js   addTool("bots_call")             the bot starts the call itself (§8)
-  init.js   (no token passed)                the server uses BRIDGE_TOOL_TOKEN from call/.env (§5.2)
+  init.js   (no token passed)                the server uses BRIDGE_TOOL_TOKEN from the data folder's .env (call/.env standalone) (§5.2)
         |
         v
 call/plugin.js  create(ctx, {t, log, bridgeToken, callDir})
@@ -149,7 +157,7 @@ provider tokens/SDP/call ids.
   `call.browserMissing`, `call.dirNotFound`, `call.nodeMissing`, `call.portMissing`, `call.spawnFailed`,
   `call.notReady` in `locales/en.json` and `locales/es.json`.
 - `call/callprefs.js` — deliberately inert: `read()` returns `{}`, `write(prefs)` hands the object back,
-  `publicView()` returns `{}`. No secret is ever stored in host prefs; keys live in `call/.env` (§5).
+  `publicView()` returns `{}`. No secret is ever stored in host prefs; keys live in the data folder's `.env` under Rune (`call/.env` standalone) (§5).
 
 ## 4. Every file under `call/`
 
@@ -164,7 +172,7 @@ provider tokens/SDP/call ids.
 | `callprefs.js` | Inert prefs shim (see §3). |
 | `bots.json` | Legacy Fish agent map `[{id,name,emoji,agentId?,customLlm?}]`: `default` (native Fish agent) and `nyx-oc` (custom LLM). A missing `agentId` falls back to `FISH_AGENT_ID`. Rune bots do **not** come from here. |
 | `voices.json` | Curated voice catalog: `{id (Fish voice id), lang, name, gender, desc}`. The only voice ids the page may request; `server.mjs` answers 400 for anything else. |
-| `.env.example` | Template for the keys below (`FISH_*`, `BRIDGE_TOOL_TOKEN`, optional `BRIDGE_PORT`, `OPENCODE_CLI`). |
+| `.env.example` | Template for the keys below (`FISH_*`, `BRIDGE_TOOL_TOKEN`, optional `BRIDGE_PORT`, `OPENCODE_CLI`); copy it as `.env` in the plugin data folder (standalone: `call/.env`). |
 | `.gitignore` | `.env`, `jobs.json`, `node_modules/`. |
 | `fish-tools.json` | Reference payloads for the two Fish webhook tools (`run_opencode_task`, `opencode_status`) used by the legacy bridge mode; placeholders only. |
 | `voice/.opencode/agents/{voice,deep}.md` | OpenCode agents used by `lib/ocserve.mjs` for the tool-less "generate" path (`deep` for long answers, `voice` as the default agent name). `opencode serve` is started with `cwd = call/voice`. |
@@ -218,7 +226,7 @@ the tunnel points at the other process.
 
 ### 4.3 `lib/`
 
-- **`config.mjs` — `loadConfig(dir)`.** Reads `call/.env` line by line and sets `process.env[KEY]` **only when it is not
+- **`config.mjs` — `loadConfig(dataDir)`.** Reads the data folder's `.env` (standalone: `call/.env`) line by line and sets `process.env[KEY]` **only when it is not
   already set**, so the in-app child env wins over the file; then `bots.json`. Returns
   `{key, defaultAgent, port: PORT || 8787, api: FISH_API_BASE || https://api.fish.audio, bots}`. The line regex is
   `^[A-Z_]+` — a name with a digit would be ignored.
@@ -289,7 +297,7 @@ the tunnel points at the other process.
 
 ### 5.1 Keys (names only, values never in this file)
 
-`call/.env` (git-ignored; `config.mjs` loads it, child env wins):
+The plugin data folder's `.env` under Rune (`RUNE_CALL_DATA_DIR`; standalone without it: `call/.env`, git-ignored; `config.mjs` loads it, child env wins):
 
 | Key | Used for |
 |---|---|
@@ -313,7 +321,7 @@ the tunnel points at the other process.
 - Page server: a free port from `System:FreePort()`, passed as `PORT`; the plugin health-polls `/api/health`.
 - Second free port: `OPENCODE_SERVE_PORT` for the private `opencode serve`.
 - `BRIDGE_PORT` (8788): the only port that is ever tunnelled.
-- Token: **one source of truth, `call/.env` `BRIDGE_TOOL_TOKEN`**. The Fish webhook tool (`agents.mjs think`) and the
+- Token: **one source of truth, the data folder's `.env` `BRIDGE_TOOL_TOKEN` (standalone: `call/.env`)**. The Fish webhook tool (`agents.mjs think`) and the
   ElevenLabs agent tool (`elevenlabs-agent.mjs`) are registered with that value, so a per-window token would make
   them answer 401. `init.js` therefore does **not** pass `getBridgeToken` to `Call.create` (the helper still exists,
   unused, for a future handshake). `plugin.js` accepts `getBridgeToken` or `bridgeToken` if one is ever passed, and
@@ -529,7 +537,7 @@ Other levers:
 1. **Inline page not used.** `plugin.js attach()` (background tab, `ui.browserSurface` in the panel) exists but
    `panel.js callSection()` only shows two buttons, so the call leaves the panel and opens in the side pane or the
    system browser. The inline surface was measured as not working on the official host and is not wired up.
-2. **Bridge token comes only from `call/.env`.** There is no per-window rotation; that is deliberate while the provider
+2. **Bridge token comes only from the data folder's `.env` (standalone: `call/.env`).** There is no per-window rotation; that is deliberate while the provider
    webhooks are registered with the `.env` value (§5.2). The earlier bug where `init.js` passed `getBridgeToken` and
    `plugin.js` read `bridgeToken` is fixed, but the token is intentionally not passed.
 3. **`BRIDGE_PORT 8788` conflicts with another running copy.** Another standalone server (started by hand) still holds 8787/8788; the plugin's child then logs `bridge port 8788 unavailable (EADDRINUSE)` and
@@ -546,7 +554,7 @@ Other levers:
 7. **ElevenLabs agent schema is best effort.** `lib/elevenlabs.mjs agentBody()` says so itself; the premade voice
    mapping is "picked by gender/language" and the first real reply from `agents/create` may need schema fixes. The
    `elevenlabs-agent.mjs` update step must be re-run on every tunnel change.
-8. **Provider keys are plain text in `call/.env`.** No host Secrets, no OS keychain, no per-window rotation; the file is
+8. **Provider keys are plain text in the data folder's `.env` (standalone: `call/.env`).** No host Secrets, no OS keychain, no per-window rotation; the file is
    git-ignored and never sent to the page, but it is readable by any process of the user.
 9. **Fish is required to boot.** `server.mjs` exits without `FISH_API_KEY` even if only ElevenLabs/OpenAI are wanted,
    and `/api/session` (which the page always needs for bot data) is Fish-shaped.
@@ -574,7 +582,7 @@ Other levers:
 2. **(Done) per-call session** — see §7.
 3. **One token, end to end.** If per-window tokens are wanted, generate one (node:crypto in the child or a
    `/api/bridge-token` handshake) and re-register the Fish/ElevenLabs tools with it automatically; until then keep
-   `.env` as the only source.
+   the data folder's `.env` (standalone: `call/.env`) as the only source.
 4. **Own the bridge port.** Ask the host for a free port, write it to the ElevenLabs agent automatically, or detect
    `EADDRINUSE` and surface it in the Call tab (not just the child's console) with a "close the other copy" hint;
    ideally refuse to start a second copy instead of half-working.
@@ -584,8 +592,8 @@ Other levers:
    the tab), and mirror `data-state` into the panel row so the app shows "in a call" where it shows the bot.
 7. **Chat integration.** The call summary already lands in `answers`; surface the same item in the bot's real Rune chat
    (write through the plugin's chat layer) so the call leaves a durable trace where the user reads everything else.
-8. **Secrets out of `.env`.** Move provider keys to the host credential/Secrets service when it exists, keep `.env`
-   only for development, and never log lengths/prefixes of anything secret.
+8. **Secrets out of `.env`.** Move provider keys to the host credential/Secrets service when it exists, keep the
+   data folder's `.env` (standalone: `call/.env`) only for development, and never log lengths/prefixes of anything secret.
 9. **Verify the two unproven providers.** One real OpenAI call and one real ElevenLabs call, then fix
    `lib/openai.mjs buildSession` / `lib/elevenlabs.mjs agentBody` and the voice mappings against what the APIs accept;
    record the measured first-message latency and tool round-trip in `CONTRACT.md` §5.

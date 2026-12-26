@@ -1,7 +1,7 @@
 // Plain node:assert checks for call/plugin.js and call/callprefs.js. Run with `node call/test/plugin.test.mjs`.
 //
 // The feature no longer carries provider keys: the child's environment is the two ports plus the window's bridge token,
-// and the keys live in call/.env, which the server loads itself. What these checks pin down is that split, the page the
+// and the keys live in the data folder's .env (standalone: call/.env), which the server loads itself. What these checks pin down is that split, the page the
 // tab embeds (`ensure` / `attach`), and one localized reason per failure.
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -188,7 +188,7 @@ function tArgs(key, args) {
 	assert.match(spec.cwd, /[\\/]call$/);
 	assert.equal(spec.env.PORT, "4501");
 	assert.equal(spec.env.OPENCODE_SERVE_PORT, "4578");
-	assert.deepEqual(Object.keys(spec.env).sort(), ["OPENCODE_SERVE_PORT", "PORT"], "only the ports: keys come from call/.env");
+	assert.deepEqual(Object.keys(spec.env).sort(), ["OPENCODE_SERVE_PORT", "PORT"], "only the ports: keys come from the data folder's .env (standalone: call/.env)");
 	assert.doesNotMatch(JSON.stringify(spec.env), /FISH_|ELEVENLABS_|OPENAI_|API_KEY|AGENT_ID|secret|password/i, "no provider key in the spawn env");
 	assert.equal(http.state.requests[0].url, "http://127.0.0.1:4501/api/health");
 

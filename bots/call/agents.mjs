@@ -1,6 +1,11 @@
 // node agents.mjs            -> lists your agents (name + id)
-// node agents.mjs use Nyx    -> writes FISH_AGENT_ID for that agent into .env
+// node agents.mjs use Nyx    -> writes FISH_AGENT_ID for that agent into the data folder's .env
 // node agents.mjs publish Nyx -> publishes the draft (needed before real sessions)
+// Under Rune the data folder is %APPDATA%\rune-opencode\plugin-data\bots (Windows) or
+// ${XDG_DATA_HOME:-$HOME/.local/share}/rune-opencode/plugin-data/bots (Linux). Point this command at it with:
+//   Windows PowerShell: $env:RUNE_CALL_DATA_DIR = "$env:APPDATA\rune-opencode\plugin-data\bots"; node bots/call/agents.mjs use Nyx
+//   Linux: RUNE_CALL_DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/rune-opencode/plugin-data/bots" node bots/call/agents.mjs use Nyx
+// Without RUNE_CALL_DATA_DIR it reads bots/call/.env (standalone server without a data folder).
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -8,7 +13,7 @@ import { loadConfig } from './lib/config.mjs';
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = process.env.RUNE_CALL_DATA_DIR || dir;
 const cfg = loadConfig(dataDir, dir);
-if (!cfg.key) { console.error('Falta FISH_API_KEY en .env'); process.exit(1); }
+if (!cfg.key) { console.error('Falta FISH_API_KEY en el .env de la carpeta de datos (define RUNE_CALL_DATA_DIR para usar la de Rune)'); process.exit(1); }
 const H = { authorization: `Bearer ${cfg.key}` };
 const r = await fetch(cfg.api + '/v1/agent/agents', { headers: H });
 if (!r.ok) { console.error('Fish respondió', r.status, r.status === 401 ? '(key incorrecta o caducada)' : ''); process.exit(1); }
@@ -38,7 +43,7 @@ if (cmd === 'use') {
   console.log('creado', newName, j.agent_id);
 } else if (cmd === 'llm') { // llm <name> <https://public-host>: points the agent at our /v1/chat/completions, tests it and publishes
   const base = process.argv[4]; const token = process.env.BRIDGE_TOOL_TOKEN;
-  if (!/^https:\/\//.test(base || '') || !token) { console.error('Uso: node agents.mjs llm <nombre> https://host-del-tunel   (y BRIDGE_TOOL_TOKEN en .env)'); process.exit(1); }
+  if (!/^https:\/\//.test(base || '') || !token) { console.error('Uso: node agents.mjs llm <nombre> https://host-del-tunel   (y BRIDGE_TOOL_TOKEN en el .env de la carpeta de datos; RUNE_CALL_DATA_DIR para la de Rune)'); process.exit(1); }
   const jh = { ...H, 'content-type': 'application/json' };
   const pa = await fetch(`${cfg.api}/v1/agent/agents/${id(a)}/config`, { method: 'PATCH', headers: jh, body: JSON.stringify({ llm: { custom: { base_url: base.replace(/\/+$/, '') + '/v1', model: 'opencode/default', api_key: token } } }) });
   console.log('patch:', pa.status, pa.ok ? 'OK' : JSON.stringify(await pa.json().catch(() => ({}))).slice(0, 400)); if (!pa.ok) process.exit(1);
@@ -48,7 +53,7 @@ if (cmd === 'use') {
   const pu = await fetch(`${cfg.api}/v1/agent/agents/${id(a)}/publish`, { method: 'POST', headers: H }); console.log('publish:', pu.status);
 } else if (cmd === 'think') { // think <name> <https://host>: registers the think_with_opencode webhook tool, attaches it, adds the prompt rule, publishes
   const base = process.argv[4]; const token = process.env.BRIDGE_TOOL_TOKEN;
-  if (!/^https:\/\//.test(base || '') || !token) { console.error('Uso: node agents.mjs think <nombre> https://host-del-tunel   (y BRIDGE_TOOL_TOKEN en .env)'); process.exit(1); }
+  if (!/^https:\/\//.test(base || '') || !token) { console.error('Uso: node agents.mjs think <nombre> https://host-del-tunel   (y BRIDGE_TOOL_TOKEN en el .env de la carpeta de datos; RUNE_CALL_DATA_DIR para la de Rune)'); process.exit(1); }
   const jh = { ...H, 'content-type': 'application/json' }; const aid = id(a);
   const tool = {
     tool_type: 'webhook', name: 'think_with_opencode',

@@ -387,7 +387,7 @@
   "call.instructions.reset": "Reset",
   "call.keys.title": "Voice providers",
   "call.keys.titleCount": "Voice providers ({{set}}/{{total}} set)",
-  "call.keys.note": "Keys are saved in the call folder's .env file on this computer and are never shown again: only whether each one is set.",
+  "call.keys.note": "Keys are saved in the .env file in the plugin data folder on this computer and are never shown again: only whether each one is set.",
   "call.keys.set": "Set",
   "call.keys.notSet": "Not set",
   "call.keys.placeholder": "Paste a new value",

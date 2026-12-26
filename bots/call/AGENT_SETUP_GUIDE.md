@@ -11,7 +11,7 @@ Help me configure Rune-Bots Voice Calls (bots/call/) in this repo by following b
 Context: OS <Windows|Linux|macOS>; provider I want <Fish Audio|OpenAI|Grok|xAI|ElevenLabs>; calling from <inside Rune|standalone browser>.
 Rules:
 - Read the guide first, then ask me only for what is missing (API keys, agent IDs).
-- Never print, echo, log or commit secrets: keys go in bots/call/.env or Rune Settings › Bots › Voice Calls, nowhere else.
+- Never print, echo, log or commit secrets: keys go in Rune Settings › Bots › Voice Calls (recommended), or by hand in `.env` inside the plugin data folder (`%APPDATA%\rune-opencode\plugin-data\bots` on Windows; `${XDG_DATA_HOME:-$HOME/.local/share}/rune-opencode/plugin-data/bots` on Linux), nowhere else. `bots/call/.env` is only for a standalone server run without `RUNE_CALL_DATA_DIR`.
 - Everything runs on loopback: do not expose port 8787 publicly and do not open any other port.
 - Check port 8787 before starting anything; never leave a second server.mjs running.
 - Give me one exact command or URL per step, and stop and explain if a step fails.
@@ -59,15 +59,21 @@ Before configuring, an OpenCode agent should verify:
 2. **No external `npm install` needed:** `bots/call/` uses zero npm packages on the server (only `node:*` builtins). The browser UI loads `livekit-client@2.26.2` and `@elevenlabs/client@0.16.0` from its own `public/vendor/` copies (pinned versions with integrity hashes in `public/vendor/README.md`); no CDN is used.
 3. **OpenCode CLI** (needed for `think_with_opencode`):
    - Default on Windows: the bundled `opencode-cli.exe`, probed in this order: `%LOCALAPPDATA%\Programs\OpenCode Rune\opencode-cli.exe`, `%LOCALAPPDATA%\Programs\ai.opencode.desktop\opencode-cli.exe`, `%LOCALAPPDATA%\Programs\ai.opencode.desktop\resources\opencode-cli.exe`; if none exists, `opencode` on PATH
-   - Default on Linux/macOS: `opencode` on PATH. Set `OPENCODE_CLI=/path/to/opencode` in `.env` only if it is not on PATH.
+   - Default on Linux/macOS: `opencode` on PATH. Set `OPENCODE_CLI=/path/to/opencode` in the plugin data folder's `.env` (standalone: `bots/call/.env`) only if it is not on PATH.
 4. **Nothing else.** No tunnel binary and no extra port.
 
 ---
 
-## 4. Configure `.env` (Agent Step 2)
+## 4. Configure keys and `.env` (Agent Step 2)
 
-1. Copy `bots/call/.env.example` to `bots/call/.env` (never commit `.env`; it is gitignored).
-2. Ask the user which provider(s) they want to use and fill **only** the relevant keys (or let them enter keys in Rune's **Settings › Bots › Voice Calls**):
+Under Rune the recommended way is **Settings › Bots › Voice Calls**, which writes `.env` in the plugin data folder and applies keys in-process. By hand, edit `.env` in the plugin data folder (never commit it; use `bots/call/.env.example` as the template):
+
+- Windows: `%APPDATA%\rune-opencode\plugin-data\bots\.env`
+- Linux: `${XDG_DATA_HOME:-$HOME/.local/share}/rune-opencode/plugin-data/bots/.env`
+
+Once that data folder's `.env` exists, `bots/call/.env` is ignored; in a package install `bots/call/` is replaced on every update. Use `bots/call/.env` only when `server.mjs` is run standalone without `RUNE_CALL_DATA_DIR` (see the standalone notes in `README.md`).
+
+1. Ask the user which provider(s) they want to use and fill **only** the relevant keys, in Settings or in the data folder's `.env`:
 
 ### Option A: OpenAI Realtime / GPT-Live (Recommended for simplest setup)
 ```env
@@ -97,7 +103,7 @@ Then, in the **ElevenLabs dashboard** for that agent:
 ### Option D: Fish Audio
 1. In [fish.audio](https://fish.audio) › **Voice Agents**, create/open an agent and click **Publish** (unpublished agents fail with HTTP `409`).
 2. Copy the **Agent ID** (from the URL or the **Deploy** tab) and create an **API Key** under **API Keys**.
-3. Set in `bots/call/.env`:
+3. Set in the plugin data folder's `.env` (standalone: `bots/call/.env`):
    ```env
    FISH_API_KEY=...
    FISH_AGENT_ID=...
@@ -114,6 +120,23 @@ Then, in the **ElevenLabs dashboard** for that agent:
 | `OPENCODE_CLI` | bundled exe on Windows; `opencode` on PATH on Linux/macOS | OpenCode CLI binary |
 | `OPENCODE_SERVE_PORT` | `4578` | Private `opencode serve` that answers `think_with_opencode` |
 | `FISH_API_BASE` / `OPENAI_API_BASE` / `ELEVENLABS_API_BASE` / `XAI_API_BASE` | provider defaults | Point a provider at a proxy or a test server |
+
+### Running `agents.mjs` and `elevenlabs-agent.mjs` by hand
+
+These helper scripts read the plugin data folder only when `RUNE_CALL_DATA_DIR` is set for that command; without it they read `bots/call/.env` (standalone):
+
+Windows PowerShell:
+```powershell
+$env:RUNE_CALL_DATA_DIR = "$env:APPDATA\rune-opencode\plugin-data\bots"
+node bots/call/agents.mjs use Nyx
+node bots/call/elevenlabs-agent.mjs update <agent_id> https://your-tunnel.example
+```
+
+Linux:
+```sh
+RUNE_CALL_DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/rune-opencode/plugin-data/bots" node bots/call/agents.mjs use Nyx
+RUNE_CALL_DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/rune-opencode/plugin-data/bots" node bots/call/elevenlabs-agent.mjs update <agent_id> https://your-tunnel.example
+```
 
 ---
 
@@ -143,7 +166,7 @@ Then, in the **ElevenLabs dashboard** for that agent:
 | --- | --- | --- |
 | Call UI & API | `127.0.0.1:8787` (`PORT`) | Loopback only; never expose publicly. The only port a normal setup uses |
 | Private `opencode serve` | `127.0.0.1:4578` (`OPENCODE_SERVE_PORT`) | Serves `think_with_opencode`; random password printed at boot |
-| Per-bot settings | `bots/call/callsettings.json` | Gitignored; managed from the call UI / Rune |
+| Per-bot settings | plugin data folder `plugin-data/bots/callsettings.json` | Managed from the call UI / Rune; standalone without `RUNE_CALL_DATA_DIR`: `bots/call/callsettings.json` |
 
 ---
 
@@ -151,7 +174,7 @@ Then, in the **ElevenLabs dashboard** for that agent:
 
 | Symptom / Code | Cause | Fix |
 | --- | --- | --- |
-| `/api/check` reports `status: 401` | Bad or missing Fish API key | Re-check `.env` or Settings › Voice Calls |
+| `/api/check` reports `status: 401` | Bad or missing Fish API key | Re-check the plugin data folder's `.env` or Settings › Voice Calls |
 | `402` | Provider account out of credits | Add credits (Fish ASR/TTS pauses 10 min after `402`) |
 | `409` on Fish call | Fish agent is not published | Open Fish › Voice Agents › click **Publish** |
 | `429` | Concurrent line limit / rate limit | Wait and retry |
@@ -159,7 +182,7 @@ Then, in the **ElevenLabs dashboard** for that agent:
 | `403` for any request | `Host` is not `127.0.0.1` or `localhost` | Use `http://127.0.0.1:8787/`, not a LAN IP |
 | `EADDRINUSE` on `8787` | Standalone `server.mjs` still running | Stop the standalone Node process before calling from Rune |
 | Mic not working in Rune pane | Embedded browser blocked `getUserMedia` | Use the system browser fallback (Chrome/Edge) |
-| `opencode` CLI not found | Custom install location | Set `OPENCODE_CLI` in `bots/call/.env` |
+| `opencode` CLI not found | Custom install location | Set `OPENCODE_CLI` in the plugin data folder's `.env` (standalone: `bots/call/.env`) |
 | Bot never uses `think_with_opencode` (ElevenLabs) | Tool missing in the dashboard or added as a server/webhook tool | Re-add it as a **Client Tool** with `question` required and `context` optional, wait for response = true |
 | Bot never uses `think_with_opencode` (Fish Agent) | Tool missing, not published, or added as a webhook | Add it as a **Client Tool** (`question` required, `context` optional), then **Publish** the agent |
 | Tool runs but the answer is "I could not do that right now" | Local server unreachable from the page, or no OpenCode CLI | Check `/api/health` (`think`), `OPENCODE_CLI`, and the server console |

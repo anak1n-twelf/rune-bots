@@ -153,6 +153,7 @@ Origen: https://github.com/anak1n-twelf/rune-bots (rama main)
    en %APPDATA%\rune-opencode\plugins\bots\call a %APPDATA%\rune-opencode\plugin-data\bots sin sobrescribir
    archivos que ya estén ahí, creando esa carpeta si hace falta. No abras, imprimas, muestres ni pegues el contenido de
    esos archivos. Usa este bloque de PowerShell:
+     $ErrorActionPreference = 'Stop'
      $src = "$env:APPDATA\rune-opencode\plugins\bots\call"
      $dst = "$env:APPDATA\rune-opencode\plugin-data\bots"
      if (Test-Path -LiteralPath $src) {
@@ -191,8 +192,11 @@ actualizaciones los conservan.
 **Actualización manual (zip).** Desde un checkout, `dev/update.ps1` copia primero cualquier dato de llamadas que
 siga en `plugins\bots\call` a `plugin-data\bots` (sin sobrescribir archivos existentes), descarga la última
 release, guarda una copia de `plugins\bots` en `%APPDATA%\rune-opencode\plugin-backups`, la reemplaza e indica el
-paso de recarga; se niega a reemplazar un junction. O, antes de sustituir la carpeta `bots` por la del nuevo
-`bots-*.zip`, copia esos cuatro archivos de datos de llamadas con el comando de arriba; luego recarga en **Settings ›
+paso de recarga; se niega a reemplazar un junction. Si Bots está configurado como paquete opencode en el
+`opencode.jsonc`/`opencode.json` global, se niega a crear o actualizar una copia zip (ni con `-Force`); si existen
+la carpeta zip y el paquete, dice que la copia zip es la que se ejecuta y cómo pasar al paquete. `-Check` solo
+informa de las versiones. O, antes de sustituir la carpeta `bots` por la del nuevo `bots-*.zip`, copia esos cuatro
+archivos de datos de llamadas con el comando de arriba; luego recarga en **Settings ›
 Extensions › Plugins › Bots › Reload**, o reinicia Rune.
 
 Usuarios de git: `git pull` en el repo y recarga. La lista de Extensions muestra la versión instalada, así que puedes

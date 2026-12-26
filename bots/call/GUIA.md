@@ -17,8 +17,10 @@ Esta página cubre solo el proveedor **Fish Audio**. `bots/call/` también habla
 
 1. **Publica el agente.** En fish.audio › Voice Agents, abre tu agente y pulsa *Publish*. Las sesiones usan siempre la versión publicada; sin publicar da error 409.
 2. **Copia el Agent ID** (está en la URL del agente o en su pestaña Deploy).
-3. **Crea una API key** en fish.audio › API Keys. Es secreta: va solo en `.env`, nunca en chat ni en la página.
-4. En esta carpeta (`bots/call`) copia `.env.example` a `.env` y rellena:
+3. **Crea una API key** en fish.audio › API Keys. Es secreta: va solo en Rune **Ajustes › Bots › Voice Calls** (recomendado) o en el `.env` de la carpeta de datos del plugin, nunca en chat ni en la página.
+4. En Rune pega las claves en **Ajustes › Bots › Voice Calls**. A mano, copia `bots/call/.env.example` como `.env` en la carpeta de datos del plugin (`%APPDATA%\rune-opencode\plugin-data\bots` en Windows, `${XDG_DATA_HOME:-$HOME/.local/share}/rune-opencode/plugin-data/bots` en Linux) y rellena:
+
+   Solo para un servidor standalone lanzado sin `RUNE_CALL_DATA_DIR`: copia `bots/call/.env.example` a `bots/call/.env`.
    ```
    FISH_API_KEY=tu_key
    FISH_AGENT_ID=tu_agent_id
@@ -51,7 +53,7 @@ Fish no necesita llegar a tu máquina. El **navegador es el host de la herramien
 
 ### 2.2 Arrancar el servidor y llamar
 
-Usa el mismo servidor que en la parte 1 (`FISH_API_KEY` + `FISH_AGENT_ID` en `.env`, luego `node bots/call/server.mjs`, o lánzalo desde Rune) y llama desde la página. Elige tu agente de Fish como proveedor de voz; el bot que selecciones aporta el agente de OpenCode que piensa.
+Usa el mismo servidor que en la parte 1 (`FISH_API_KEY` + `FISH_AGENT_ID` en el `.env` de la carpeta de datos del plugin — `bots/call/.env` solo standalone — luego `node bots/call/server.mjs`, o lánzalo desde Rune) y llama desde la página. Elige tu agente de Fish como proveedor de voz; el bot que selecciones aporta el agente de OpenCode que piensa.
 
 ### 2.3 Qué pasa en una llamada
 
@@ -77,12 +79,12 @@ Pregunta algo que necesite el proyecto, por ejemplo "pídele a OpenCode que diga
 | "No pude hacerlo ahora mismo" | La página no llegó al servidor local o OpenCode no está disponible | Mira http://127.0.0.1:8787/api/health (`think: true`) y la consola del servidor; define `OPENCODE_CLI` si el CLI está en otro sitio |
 | El bot responde pero sin contexto del proyecto | El bot elegido no tiene carpeta de proyecto o agente asociado | Elige en la página el bot de Rune dueño del proyecto |
 
-El CLI de OpenCode es necesario en esta parte (por defecto en Windows: `OpenCode Rune\opencode-cli.exe` o `ai.opencode.desktop\opencode-cli.exe` bajo `%LOCALAPPDATA%\Programs`, y si no `opencode` en el PATH; en Linux/macOS `opencode` desde el PATH; define `OPENCODE_CLI` en `.env` solo si está en otro sitio). No hace falta `npm install`.
+El CLI de OpenCode es necesario en esta parte (por defecto en Windows: `OpenCode Rune\opencode-cli.exe` o `ai.opencode.desktop\opencode-cli.exe` bajo `%LOCALAPPDATA%\Programs`, y si no `opencode` en el PATH; en Linux/macOS `opencode` desde el PATH; define `OPENCODE_CLI` en el `.env` de la carpeta de datos del plugin — o `bots/call/.env` standalone — solo si está en otro sitio). No hace falta `npm install`.
 
 Eso es toda la configuración: la parte 1 da la llamada, la parte 2 deja que el agente use el bot, y solo se necesita la clave del proveedor.
 
 ## Seguridad
 
-- La key de Fish solo vive en `.env` (ya ignorado por git).
+- La key de Fish solo vive en el `.env` de la carpeta de datos del plugin (o `bots/call/.env` standalone; ya ignorado por git).
 - Las partes 1 y 2 no abren ningún puerto público: el servidor escucha en `127.0.0.1:8787` y la página habla con él en local.
 - En toda llamada la respuesta larga se queda en el chat, resumida a ~600 caracteres y sin código antes de decirse en voz alta.

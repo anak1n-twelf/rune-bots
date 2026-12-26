@@ -335,7 +335,8 @@ module.exports = plugin.defineWindow((ctx) => {
 	}
 
 	// The call server's bridge token, made once per window: it goes in front of the OpenCode tools the server exposes.
-	// Provider keys are not here any more: they live in call/.env, which the server loads itself when it starts.
+	// Provider keys are not here any more: they live in the plugin data folder's .env (App:PluginDataDir; standalone:
+	// call/.env), which the server loads itself when it starts.
 	let bridgeToken = "";
 
 	// The host's own random id. Measured builds answer with nothing usable (no string at all, or one shorter than the 16
@@ -3078,7 +3079,8 @@ module.exports = plugin.defineWindow((ctx) => {
 				focusSession: (id) => openTab(id) || openSession(id),
 				routedSessionId,
 				// No per-window bridge token on purpose: the ElevenLabs and Fish webhooks are registered with the one in
-				// call/.env, so the server must keep using that one (it loads .env itself).
+				// the plugin data folder's .env (standalone: call/.env), so the server must keep using that one (it loads
+				// .env itself).
 			});
 		} catch (e) {
 			call = null;

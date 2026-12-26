@@ -103,7 +103,8 @@ function create(ctx, deps) {
 	const routedSessionId = typeof options.routedSessionId === "function" ? options.routedSessionId : null;
 	// The bridge token the call server puts in front of the OpenCode tools it exposes, made once per window by init.js,
 	// which passes it as `getBridgeToken`. A plain `bridgeToken` (function or string) is still accepted for older
-	// callers. It is not a provider key: those are read from call/.env by the server itself.
+	// callers. It is not a provider key: those are read from the plugin data folder's .env (standalone: call/.env)
+	// by the server itself.
 	const bridgeToken =
 		typeof options.getBridgeToken === "function"
 			? options.getBridgeToken

@@ -387,7 +387,7 @@
   "call.instructions.reset": "Restablecer",
   "call.keys.title": "Proveedores de voz",
   "call.keys.titleCount": "Proveedores de voz ({{set}}/{{total}} configuradas)",
-  "call.keys.note": "Las claves se guardan en el archivo .env de la carpeta de llamadas de este equipo y nunca se vuelven a mostrar: solo si cada una está configurada.",
+  "call.keys.note": "Las claves se guardan en el archivo .env de la carpeta de datos del plugin en este equipo y nunca se vuelven a mostrar: solo si cada una está configurada.",
   "call.keys.set": "Configurada",
   "call.keys.notSet": "Sin configurar",
   "call.keys.placeholder": "Pega un valor nuevo",

@@ -1,7 +1,7 @@
 "use strict";
 
-// The call feature keeps nothing of its own in Rune's prefs any more. Provider keys and agent ids live in the call
-// folder's .env file, which call/lib/config.mjs loads when the server starts, and the provider, voice and language a
+// The call feature keeps nothing of its own in Rune's prefs any more. Provider keys and agent ids live in the plugin
+// data folder's .env under Rune (standalone: call folder's .env), which call/lib/config.mjs loads when the server starts, and the provider, voice and language a
 // call uses are chosen in the call page itself. So there is no key to store, read back or hand to the child, and the
 // panel has no form to write one.
 //

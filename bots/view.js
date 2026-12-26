@@ -1102,7 +1102,8 @@ function gallery() {
   return ui.col({ gap: 2 }, rows);
 }
 
-// Call settings (optional call/ feature). The call server owns them (call/callsettings.json and call/.env); this page
+// Call settings (optional call/ feature). The call server owns them (in the plugin data folder: callsettings.json and
+// .env; standalone without RUNE_CALL_DATA_DIR: call/callsettings.json and call/.env); this page
 // only reads and writes them through deps.call. Key values go out once on Save and are never read back: the server
 // answers "set / not set" only.
 const CALL_PROVIDERS = ["fish", "opencode-local", "opencode", "openai", "elevenlabs", "grok"];
