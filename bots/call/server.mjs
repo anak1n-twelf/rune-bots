@@ -5,7 +5,7 @@ process.on('uncaughtException', (e) => { __lg('uncaught ' + (e && e.stack || e))
 process.on('unhandledRejection', (e) => __lg('rejection ' + (e && e.stack || e)));
 // rune-call web: loopback companion + call UI. Zero dependencies (Node 20+).
 import http from 'node:http';
-import { readFileSync, existsSync, statSync, writeFileSync, appendFileSync, unlinkSync, mkdirSync } from 'node:fs';
+import { readFileSync, existsSync, statSync, writeFileSync, appendFileSync, unlinkSync, mkdirSync, copyFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { homedir, tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -35,16 +35,32 @@ import { realpathSync } from 'node:fs';
 // The plugin folder is a junction/symlink in Rune's data dir: compare real paths or the server believes it was imported.
 const isMain = (() => { try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return process.argv[1] === fileURLToPath(import.meta.url); } })();
 const dir = path.dirname(fileURLToPath(import.meta.url));
+// Runtime files come from the plugin folder; everything the user saves (.env, call settings, projects, jobs) lives in
+// the plugin's data folder (RUNE_CALL_DATA_DIR), outside a package folder that is replaced on every update. Standalone
+// runs without the variable keep the old layout next to server.mjs.
+const dataDir = process.env.RUNE_CALL_DATA_DIR || dir;
+if (dataDir !== dir) try { mkdirSync(dataDir, { recursive: true }); } catch {}
+// Earlier versions kept .env and settings inside the call folder. On first run with a data folder, copy the files that
+// are not there yet from the old call folder and from the old manual install (<data>/rune-opencode/plugins/bots/call).
+if (dataDir !== dir) {
+  const legacy = [dir, path.join(path.dirname(path.dirname(dataDir)), 'plugins', 'bots', 'call')];
+  for (const name of ['.env', 'callsettings.json', 'projects.json', 'jobs.json']) {
+    const dest = path.join(dataDir, name);
+    if (existsSync(dest)) continue;
+    const old = legacy.map((d) => path.join(d, name)).find((file) => existsSync(file));
+    if (old && old !== dest) try { copyFileSync(old, dest); } catch {}
+  }
+}
 const pub = path.join(dir, 'public');
 // The app picks this port for the server it starts. Read before .env joins: only a server the app started has it, and
 // /api/health repeats it, so a window can tell its own server from another window's on the same address.
 const servePort = Number(process.env.OPENCODE_SERVE_PORT) || 0;
-const cfg = loadConfig(dir);
+const cfg = loadConfig(dataDir, dir);
 __lg('boot port=' + (process.env.PORT || cfg.port) + ' token=' + (process.env.BRIDGE_TOOL_TOKEN || '').length);
 // No exit without a Fish key: the server must run so Rune's Settings can save the keys it is missing.
 if (!cfg.key) console.error('FISH_API_KEY is not set: Fish calls are off until a key is saved (Settings › Bots or .env)');
 let fish = fishClient(cfg);
-const settingsFile = process.env.RUNE_CALL_SETTINGS_FILE || path.join(dir, 'callsettings.json');
+const settingsFile = process.env.RUNE_CALL_SETTINGS_FILE || path.join(dataDir, 'callsettings.json');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.ttf': 'font/ttf', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' };
 const send = (res, code, obj) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
 const readJson = async (req, limit = 1e5) => { const b = await readBody(req, limit); try { return JSON.parse(b || '{}') ?? {}; } catch { return {}; } };
@@ -385,7 +401,7 @@ export const server = http.createServer(async (req, res) => {
       if (req.method === 'POST') {
         const keys = parseKeys(await readJson(req));
         if (!keys) return send(res, 400, { error: 'bad keys' });
-        writeKeys(envPath(dir), keys);
+        writeKeys(envPath(dataDir), keys);
         applyKeys();
         return send(res, 200, { ok: true, keys: keyStatus() });
       }
@@ -757,9 +773,9 @@ if (isMain) {
 
   // Optional / legacy OpenCode bridge on its own port (only needed if using cloudflared tunnel webhooks or custom LLM).
   if (process.env.BRIDGE_TOOL_TOKEN) {
-    const projFile = path.join(dir, 'projects.json');
+    const projFile = path.join(dataDir, 'projects.json');
     const projects = existsSync(projFile) ? JSON.parse(readFileSync(projFile, 'utf8')) : {};
-    const bridge = createBridge({ token: process.env.BRIDGE_TOOL_TOKEN, projects, run: cliRunner({ cli }), storeFile: path.join(dir, 'jobs.json') });
+    const bridge = createBridge({ token: process.env.BRIDGE_TOOL_TOKEN, projects, run: cliRunner({ cli }), storeFile: path.join(dataDir, 'jobs.json') });
     const port = Number(process.env.BRIDGE_PORT || 8788);
     http.createServer((req, res) => {
       const pathname = (req.url || '').split('?')[0]; // ignore any query string for the not-running checks below

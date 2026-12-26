@@ -8,9 +8,10 @@
 // the call folder is resolved from this module's location (`__dirname`, else `module.filename`), which the JS runtime
 // normally provides; without either one the feature reports "could not find the call folder" instead of guessing.
 //
-// The child's environment carries the two ports and the per-window bridge token, and nothing else: the provider keys
-// and agent ids live in call/.env, which call/lib/config.mjs loads itself when the server starts. No key ever travels
-// through this module.
+// The child's environment carries the two ports, the per-window bridge token and the plugin's data folder
+// (RUNE_CALL_DATA_DIR, from App:PluginDataDir), and nothing else: the provider keys and agent ids live in that data
+// folder's .env, which call/lib/config.mjs loads itself when the server starts. No key ever travels through this
+// module.
 
 function dirOf(filename) {
 	const text = String(filename);
@@ -142,11 +143,13 @@ function create(ctx, deps) {
 	}
 
 	// The runtime gives a plugin neither __dirname nor module.filename (measured on the official app), so outside Node
-	// the call folder is looked up: Rune loads plugins from <data>/rune-opencode/plugins/<id>. Two host paths point at
-	// that <data> folder: App:LogsDir() on Windows (logs sit under the data folder) and App:PluginDataDir() on every
-	// platform. On Linux logs live under ~/.local/state and the plugins under ~/.local/share, so LogsDir alone misses
-	// the folder; the plugin data folder always resolves to <data>/rune-opencode/plugin-data/<id>. A short node
-	// one-liner picks the candidate that really holds server.mjs.
+	// the call folder is looked up. A manual install lives under <data>/rune-opencode/plugins/<id>: two host paths point
+	// at that <data> folder, App:LogsDir() on Windows and App:PluginDataDir() on every platform. On Linux logs live
+	// under ~/.local/state and the plugins under ~/.local/share, so LogsDir alone misses the folder, while the plugin
+	// data folder always resolves to <data>/rune-opencode/plugin-data/<id>. A package install (opencode plugin add) lives
+	// in OpenCode's npm cache instead: <cache>/opencode/npm/<key>/<generation>/node_modules/rune-bots, where <cache> is
+	// XDG_CACHE_HOME or ~/.cache. A short node one-liner picks the first candidate that really holds server.mjs, else
+	// the newest cache copy.
 	async function findDir() {
 		if (dirOverride != null) {
 			const value = dirOverride();
@@ -183,7 +186,14 @@ function create(ctx, deps) {
 				"const c=JSON.parse(process.argv[1]);" +
 				"try{const d=process.env.XDG_DATA_HOME||p.join(os.homedir(),'.local','share');" +
 				"c.push(p.join(d,'rune-opencode','plugins','bots','call'))}catch(e){}" +
-				"process.stdout.write(c.find(x=>fs.existsSync(x+'/server.mjs'))||'')";
+				"let dir=c.find(x=>fs.existsSync(p.join(x,'server.mjs')))||'';" +
+				"if(!dir){try{const cache=process.env.XDG_CACHE_HOME||p.join(os.homedir(),'.cache');" +
+				"const npm=p.join(cache,'opencode','npm');let best='',bestAt=-1;" +
+				"for(const key of fs.readdirSync(npm)){const kd=p.join(npm,key);let gens=[];try{gens=fs.readdirSync(kd)}catch(e){continue}" +
+				"for(const gen of gens){const pkg=p.join(kd,gen,'node_modules','rune-bots');const cand=p.join(pkg,'bots','call');" +
+				"try{if(fs.existsSync(p.join(cand,'server.mjs'))){const at=fs.statSync(pkg).mtimeMs;if(at>bestAt){bestAt=at;best=cand}}}catch(e){}}}" +
+				"dir=best}catch(e){}}" +
+				"process.stdout.write(dir)";
 			const out = await processService.RunAsync({ program: "node", args: ["-e", script, JSON.stringify(candidates)] });
 			const text = out != null && out.ok === true && typeof out.stdout === "string" ? out.stdout.trim() : "";
 			if (text !== "") {
@@ -250,10 +260,26 @@ function create(ctx, deps) {
 		return reason === "call.spawnFailed" ? fail(reason, { error: cut(text, ERROR_LIMIT) }) : fail(reason);
 	}
 
-	// The child's environment: the two ports and, when the window has one, the bridge token. The provider keys are not
-	// here on purpose: call/.env holds them and the server loads that file.
+	// The plugin's persistent data folder (App:PluginDataDir), where the call server keeps .env, callsettings.json and
+	// the other files the user saves. Never inside the plugin folder, which changes on every update.
+	function pluginDataDir() {
+		const app = service("App");
+		try {
+			const value = app != null && typeof app.PluginDataDir === "function" ? app.PluginDataDir() : null;
+			return typeof value === "string" && value !== "" ? value : null;
+		} catch (e) {
+			return null;
+		}
+	}
+
+	// The child's environment: the two ports, the data folder and, when the window has one, the bridge token. The
+	// provider keys are not here on purpose: the data folder's .env holds them and the server loads that file.
 	function callEnv(page, serve) {
 		const out = { PORT: String(page), OPENCODE_SERVE_PORT: String(serve) };
+		const data = pluginDataDir();
+		if (data != null) {
+			out.RUNE_CALL_DATA_DIR = data;
+		}
 		let token = null;
 		try {
 			token = bridgeToken != null ? bridgeToken() : null;
@@ -702,7 +728,7 @@ function create(ctx, deps) {
 		return api("GET", "/api/keys");
 	}
 
-	// values: { NAME: "value" } to set, { NAME: null } to clear. The server writes call/.env and reloads in-process.
+	// values: { NAME: "value" } to set, { NAME: null } to clear. The server writes the data folder's .env and reloads in-process.
 	function saveKeys(values) {
 		return api("POST", "/api/keys", values);
 	}

@@ -28,7 +28,7 @@ import { mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync } from 'no
 const tmp = mkdtempSync(path.join(tmpdir(), 'rune-call-test-'));
 const envFile = path.join(tmp, '.env'), settingsFile = path.join(tmp, 'callsettings.json');
 writeFileSync(envFile, '# keep this comment\r\nFISH_AGENT_ID=ag\r\nOTHER=1\r\n');
-process.env.RUNE_CALL_ENV_FILE = envFile; process.env.RUNE_CALL_SETTINGS_FILE = settingsFile;
+process.env.RUNE_CALL_DATA_DIR = tmp; // .env and callsettings.json resolve inside the plugin data folder
 process.env.USERPROFILE = tmp; process.env.HOME = tmp; // call transcripts (calls/) and agent fallbacks stay in the test folder
 for (const k of ['OPENAI_API_KEY', 'ELEVENLABS_API_KEY', 'ELEVENLABS_AGENT_ID', 'XAI_API_KEY']) delete process.env[k];
 process.env.FISH_API_KEY = 'k'; process.env.FISH_AGENT_ID = 'ag'; process.env.FISH_API_BASE = `http://127.0.0.1:${fake.address().port}`;
@@ -73,6 +73,7 @@ assert.ok(!JSON.stringify(await (await fetch(base + '/api/bots')).json()).includ
 
 // Settings: defaults, POST needs the header, roundtrip, sanitizing, voice decides the language, null resets a bot.
 const evil = (p, method = 'GET', body) => new Promise((ok) => { const r = http.request({ host: '127.0.0.1', port, path: p, method, headers: { host: 'evil.com', 'x-rune-call': '1' } }, (x) => { x.resume(); ok(x.statusCode); }); r.end(body); });
+assert.equal(existsSync(new URL('../.env', import.meta.url)), false, 'nothing is written into the plugin folder');
 const s0 = await (await fetch(base + '/api/settings')).json();
 assert.deepEqual(s0.options, { closeOnHangup: true, autoDial: true, captions: true, openChat: false });
 assert.deepEqual(s0.bots, {});
@@ -91,6 +92,8 @@ assert.equal(s2.bots['bot-a'].instructions, 'Longer.'); assert.equal(s2.bots['bo
 assert.deepEqual(s2.bots['bot-b'], { provider: 'fish', model: '', voiceModel: '', voiceId: '', lang: '', instructions: '' });
 assert.equal(s2.options.closeOnHangup, false, 'persisted');
 assert.deepEqual(JSON.parse(readFileSync(settingsFile, 'utf8')).bots['bot-a'].instructions, 'Longer.');
+assert.equal(existsSync(settingsFile), true, 'settings are saved in the data folder');
+assert.equal(existsSync(new URL('../callsettings.json', import.meta.url)), false, 'never in the plugin folder');
 await post('/api/settings', { bots: { 'bot-b': null } });
 assert.equal((await (await fetch(base + '/api/settings')).json()).bots['bot-b'], undefined, 'null resets a bot');
 

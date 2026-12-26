@@ -21,6 +21,7 @@ function makeCtx(parts) {
 		Toast: parts.toast,
 		Store: parts.store,
 		Commands: parts.commands,
+		App: parts.app,
 	};
 	const disposing = {
 		connected: [],
@@ -748,6 +749,28 @@ for (const closeOnHangup of [false, true]) {
 	assert.equal(why, "call.notReady", "a foreign server on our port is not trusted");
 	assert.equal(specs.length, 1, "it does not silently fall back to the foreign server");
 	assert.equal(specs.killed, 1, "our own failed child is stopped");
+}
+
+// The plugin's persistent data folder (App:PluginDataDir) reaches the call server as RUNE_CALL_DATA_DIR, so the files
+// the user saves (.env, callsettings.json) never live inside the plugin folder that a package update replaces.
+{
+	const order = [];
+	const system = makeSystem([5211, 5212]);
+	const processService = makeProcess(false);
+	const ctx = makeCtx({
+		system,
+		process: processService,
+		http: makeHttp(order, true),
+		browser: makeBrowser(order, {}),
+		app: { PluginDataDir: () => "D:\data\plugin-data\bots" },
+	});
+	const call = plugin.create(ctx, { t: (key) => key });
+	const [, why] = await call.ensure(bots.b1);
+	assert.equal(why, null);
+	const spec = processService.state.spawns[0];
+	assert.equal(spec.env.RUNE_CALL_DATA_DIR, "D:\data\plugin-data\bots");
+	assert.deepEqual(Object.keys(spec.env).sort(), ["OPENCODE_SERVE_PORT", "PORT", "RUNE_CALL_DATA_DIR"], "still no keys in the env");
+	call.stop();
 }
 
 console.log(

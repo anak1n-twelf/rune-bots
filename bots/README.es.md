@@ -39,14 +39,44 @@ memoria y rutinas programadas.
 
 ## Instalación
 
-1. Copia `bots/` a tu carpeta de plugins de Rune, **o** arranca Rune con `--plugin-dir` apuntando a la carpeta que lo
-   contiene. Nunca las dos cosas.
-2. Reinicia Rune. Requisitos: **Windows o Linux**, **OpenCode Rune 1.22+**, layout **Side tabs** y
-   `"automations": true` para las rutinas. Arch es la distribución Linux de referencia probada; no se bloquean otras
-   distribuciones.
-3. Abre **Settings › Bots**, crea un bot o adopta un agente existente, y elige un bot principal.
+**Requisitos**
 
-![Panel de ajustes](docs/images/profile.png)
+- **Windows o Linux.** El plugin escribe sus archivos con PowerShell en Windows y con `sh` POSIX en Linux. Arch es la
+  distribución Linux de referencia probada; no se bloquean otras distribuciones.
+- **OpenCode Rune 1.22 o posterior.**
+- **Settings › Preferences › Interface layout › Side tabs.** Sin Side tabs no se dibuja la sección Bots.
+- Para rutinas: la opción experimental **Automations** de OpenCode activada (`"automations": true`). Sin ella, crear
+  o editar rutinas falla.
+- Para llamadas de voz: Node.js 20 o posterior en el PATH (22+ recomendado para el descubrimiento de bots con
+  `node:sqlite`).
+
+**Instalar**
+
+```sh
+opencode plugin add github:anak1n-twelf/rune-bots#main
+```
+
+Con `#main`, OpenCode Desktop busca actualizaciones al arrancar y cada 24 horas, las instala y recarga el plugin. En
+el primer arranque, confirma Bots cuando OpenCode Desktop pida sus permisos. El paquete incluye el plugin de interfaz
+y el runtime de llamadas de voz en `call/`; no copia nada en `~/.config/opencode`. Abre **Settings › Bots** para
+crear tu primer bot o adoptar un agente existente y elige un **bot principal**: solo él puede leer y cambiar a los
+demás con las tools `bots_*`. Desactiva el plugin con `"-bots"` en `"plugins"` de `opencode.jsonc`, o en
+**Settings › Extensions › Plugins**.
+
+**Desinstalar.** Ejecuta `opencode plugin remove github:anak1n-twelf/rune-bots#main`. La memoria y los agentes en
+`~/.config/opencode`, los stores de Rune y las claves y ajustes de llamadas en la carpeta de datos del plugin
+(`plugin-data/bots`) no forman parte del paquete; bórralos tú si quieres eliminarlos.
+
+**¿Vienes de un zip o de una copia manual?** Borra la carpeta `bots` extraída en `%APPDATA%\rune-opencode\plugins`
+(y cualquier copia manual en `~/.config/opencode/plugins`) antes de instalar el paquete. OpenCode rechaza un segundo
+plugin con el mismo ID (`bots`) y el paquete no carga.
+
+**Instalación manual (zip).** Descarga `bots-*.zip` de la
+[última release](https://github.com/anak1n-twelf/rune-bots/releases/latest) y extráelo en
+`%APPDATA%\rune-opencode\plugins` para que quede `plugins\bots\plugin.toml`; o arranca Rune con `--plugin-dir`
+apuntando a la carpeta que contiene `bots/`. Usa un solo método, nunca los dos, y nunca a la vez que el paquete.
+Reinicia Rune y habilita el plugin cuando lo pida. No copies el plugin en la carpeta de instalación de la app; el
+actualizador la reemplazará.
 
 ## Instalar con un agente
 
@@ -56,45 +86,41 @@ de copiar al bloque.
 ```text
 Instala el plugin Bots para OpenCode Rune en esta máquina Windows.
 
-Origen: https://github.com/anak1n-twelf/rune-bots (última release)
-Destino: %APPDATA%\rune-opencode\plugins\bots
+Origen: https://github.com/anak1n-twelf/rune-bots (rama main)
 
-1. Consulta la última release con la API de GitHub. Elige el asset bots-*.zip y descárgalo a una carpeta temporal.
-2. Comprueba que el zip contiene bots/plugin.toml y bots/init.js, y lee la versión de plugin.toml.
-3. Si el destino existe y es un junction o reparse point, para y avísame: es un checkout de desarrollo y debo
-   actualizarlo con git pull. No lo reemplaces.
-4. Si el destino existe como carpeta normal, cópialo antes a %APPDATA%\rune-opencode\plugin-backups\bots-<fecha>.
-5. Sustituye el destino por la carpeta bots/ del zip.
-6. No toques %USERPROFILE%\.config\opencode. Ahí viven la memoria y los agentes. No arranques, reinicies ni
-   reconfigures Rune.
-7. Dime la versión instalada y que recargue: Settings > Extensions > Plugins > Bots > Reload (o reiniciar Rune).
+1. Revisa copias manuales antiguas: %APPDATA%\rune-opencode\plugins\bots. Si es un junction o reparse point, para y
+   avísame: es un checkout de desarrollo. Si es una carpeta normal, para y pregúntame antes de borrarla; el paquete
+   falla con un ID de plugin duplicado mientras exista.
+2. Ejecuta: opencode plugin add github:anak1n-twelf/rune-bots#main
+   Si opencode no está en el PATH, usa el CLI de opencode que instala OpenCode Rune.
+3. No edites otros plugins ni otras entradas de opencode.json. No toques %USERPROFILE%\.config\opencode; ahí viven
+   la memoria y los agentes. No arranques, reinicies ni reconfigures Rune.
+4. Dime la versión instalada y que confirme Bots cuando OpenCode Desktop pida sus permisos, y que lo recargue en
+   Settings > Extensions > Plugins si hace falta.
 
-Si algo falla, para y muéstrame el error. No borres nada fuera del destino y la carpeta de backup.
+Si algo falla, para y muéstrame el error.
 ```
 
-El agente necesita PowerShell y red; no necesita admin. No toca tus bots, chats ni memoria.
+El agente necesita acceso a red y el CLI de OpenCode; no necesita admin. No toca tus bots, chats ni memoria.
 
 ## Actualización
 
-Rune actualiza **la app**, no los plugins: el host lee la carpeta al arrancar, así que una versión nueva de Bots se
-instala reemplazando esa carpeta. La memoria y los agentes viven en `%USERPROFILE%\.config\opencode` en Windows o en
-`$XDG_CONFIG_HOME/opencode` (por defecto `$HOME/.config/opencode`) en Linux, fuera del plugin, y sobreviven a la
-actualización.
+Con `#main`, OpenCode busca actualizaciones al arrancar y cada 24 horas, instala un commit más nuevo y recarga el
+plugin; si la versión nueva no carga, la anterior sigue funcionando y sigue instalada. Sin `#main`, ejecuta
+`opencode plugin update`.
 
-1. Mira la última [release](https://github.com/anak1n-twelf/rune-bots/releases).
-2. Sustituye la carpeta `bots` por la del nuevo `bots-<version>.zip`.
-3. Recarga: **Settings › Extensions › Plugins › Bots › Reload**, o reinicia Rune.
+La memoria y los agentes viven en `%USERPROFILE%\.config\opencode` en Windows o en `$XDG_CONFIG_HOME/opencode`
+(por defecto `$HOME/.config/opencode`) en Linux. Las claves, los ajustes y las transcripciones de llamadas también
+viven fuera del paquete (en la carpeta de datos del plugin de Rune y en la carpeta `calls` del bot), así que las
+actualizaciones los conservan.
 
-O usa el actualizador desde un checkout:
+**Actualización manual (zip).** Desde un checkout, `dev/update.ps1` descarga la última release, guarda una copia de
+`plugins\bots` en `%APPDATA%\rune-opencode\plugin-backups`, la reemplaza e indica el paso de recarga; se niega a
+reemplazar un junction. O sustituye la carpeta `bots` por la del nuevo `bots-*.zip` y recarga en **Settings ›
+Extensions › Plugins › Bots › Reload**, o reinicia Rune.
 
-```powershell
-powershell -ExecutionPolicy Bypass -File dev/update.ps1 -Check
-powershell -ExecutionPolicy Bypass -File dev/update.ps1
-```
-
-Descarga la última release, guarda una copia en `%APPDATA%\rune-opencode\plugin-backups`, reemplaza `plugins\bots` e
-indica el paso de recarga. Se niega a reemplazar un junction: ese checkout se actualiza con git. La lista de Extensions
-muestra la versión instalada.
+Usuarios de git: `git pull` en el repo y recarga. La lista de Extensions muestra la versión instalada, así que puedes
+compararla con la última release.
 
 ## Cómo funciona la memoria
 

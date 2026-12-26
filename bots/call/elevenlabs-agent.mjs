@@ -6,7 +6,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from './lib/config.mjs';
 import { elevenClient, agentBody } from './lib/elevenlabs.mjs';
-loadConfig(path.dirname(fileURLToPath(import.meta.url)));
+const dir = path.dirname(fileURLToPath(import.meta.url));
+loadConfig(process.env.RUNE_CALL_DATA_DIR || dir, dir);
 const [cmd, ...rest] = process.argv.slice(2);
 const key = process.env.ELEVENLABS_API_KEY, token = process.env.BRIDGE_TOOL_TOKEN;
 if (!key || !token || !['create', 'update'].includes(cmd)) { console.error('usage: create <tunnel-url> [llm] | update <agent_id> <tunnel-url> [llm]; needs ELEVENLABS_API_KEY and BRIDGE_TOOL_TOKEN in .env'); process.exit(1); }

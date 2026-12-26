@@ -24,6 +24,36 @@ require() {
 	grep -F "$2" "$1" >/dev/null || fail "$1 is missing: $2"
 }
 
+# 0. Root package.json for `opencode plugin add`: name, version match, export target and files list.
+node - "$repo_dir" "$plugin_dir" <<'NODE'
+const fs = require("fs"), path = require("path");
+const root = process.argv[2], pluginDir = process.argv[3];
+const fail = (m) => { console.error("dev/check.sh: " + m); process.exit(1); };
+let pkg;
+try { pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")); } catch (e) { fail("package.json: " + e.message); }
+if (pkg.name !== "rune-bots") fail("package.json name must be rune-bots (got " + JSON.stringify(pkg.name) + ")");
+if (pkg.type === "module") fail("package.json must not set type module: the GUI files are CommonJS");
+if (typeof pkg.description !== "string" || pkg.description.trim() === "") fail("package.json has no description");
+if (pkg.license !== "MIT") fail("package.json license must be MIT");
+if (!pkg.repository || typeof pkg.repository.url !== "string" || !pkg.repository.url.includes("anak1n-twelf/rune-bots")) fail("package.json repository must point at anak1n-twelf/rune-bots");
+const toml = fs.readFileSync(path.join(pluginDir, "plugin.toml"), "utf8");
+const ver = (/^version = "([^"]+)"/m.exec(toml) || [])[1];
+if (!ver) fail("plugin.toml has no version");
+if (pkg.version !== ver) fail("package.json version " + pkg.version + " differs from plugin.toml " + ver);
+const exp = pkg.exports || {};
+if (Object.prototype.hasOwnProperty.call(exp, ".")) fail("package.json exports[\".\"] is only for a server part, and Bots has none");
+const target = exp["./gui-experimental"];
+if (typeof target !== "string" || !target) fail("package.json exports[\"./gui-experimental\"] is missing");
+if (!fs.existsSync(path.resolve(root, target))) fail("package.json exports[\"./gui-experimental\"] target is missing: " + target);
+if (path.basename(target) !== "plugin.toml") fail("package.json ./gui-experimental does not point to plugin.toml");
+if (path.resolve(root, target) !== path.resolve(pluginDir, "plugin.toml")) fail("package.json ./gui-experimental does not point at this plugin's plugin.toml");
+if (!Array.isArray(pkg.files) || pkg.files.length === 0) fail("package.json has no files list");
+for (const entry of pkg.files) {
+  if (typeof entry !== "string" || entry === "") fail("package.json files has an empty entry");
+  if (!entry.includes("*") && !fs.existsSync(path.join(root, entry))) fail("package.json files entry is missing: " + entry);
+}
+NODE
+
 # 1. Behavioural tests (the runner always uses the repository's own bots/ tree).
 node "$script_dir/test-platform.js"
 
