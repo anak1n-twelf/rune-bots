@@ -10,7 +10,7 @@ page (app.js, spectrum.js)
 our server (server.mjs)
    |  ProviderServer (node)             mints the session, applies persona, adapts the think tool
    v
-provider cloud  --webhook/function call-->  think tool (lib/think.mjs)  -->  real Rune bot (OpenCode)
+provider cloud  --webhook/function call-->  think tool (lib/think.mjs)  -->  real Bots bot (OpenCode)
 ```
 
 ## 1. Shared types

@@ -1,12 +1,13 @@
-# rune-call web (standalone, ready to integrate into rune-bots)
+# Voice calls (part of Bots)
 
-Voice calls with a real Rune bot, from the browser or from inside Rune. Run it standalone:
+Voice calls with a real Bots bot, from the browser or from inside OpenCode Desktop. Run it standalone:
 
 1. Copy `bots/call/.env.example` to `bots/call/.env` and fill the keys of the providers you want (see the table below).
 2. `node bots/call/server.mjs` — then open http://127.0.0.1:8787/ in Chrome or Edge, press 📞 and allow the microphone.
 3. Tests (no keys needed): `node --test bots/call/test/*.test.mjs`.
 
-Keys can also be saved at runtime from Rune › Settings › Bots › Voice Calls; the server writes `bots/call/.env` and applies them in-process. No key is ever sent to the page.
+Keys are normally saved at runtime from OpenCode Desktop › Settings › Bots › Calls; the plugin stores them in its data
+folder, outside the plugin folder, so they survive updates, and applies them in-process. No key is ever sent to the page.
 
 ## Voice providers
 
@@ -28,12 +29,15 @@ The page asks `/api/providers` which providers are configured and hides the rest
 ## Files
 
 - `server.mjs`: loopback page + API (key never reaches the page; `Host` + `x-rune-call: 1` checks).
-- `lib/`: `fish`, `openai`, `elevenlabs` and `grok` adapters, `think` (the bot's brain), `ocserve` (private `opencode serve`), `runebots`, `persona`, `settings` and `config`.
-- `public/`: `app.mjs` plus one client per provider (`callclient.mjs` for Fish over LiveKit, `openai-provider.mjs`, `elevenlabs-provider.mjs`, `grok-provider.mjs`), the avatar renderer, the spectrum and the narrow phone UI.
+- `lib/`: `fish`, `openai`, `elevenlabs`, `grok`, `fish-realtime` and the other adapters, `think` (the bot's brain), `ocserve` (private `opencode serve`), `runebots`, `persona`, `settings` and `config`.
+- `public/`: `app.mjs` plus one client per provider, the avatar renderer, the spectrum, the phone UI and the vendored voice libraries in `public/vendor/`.
 - `bots.json`: one entry per bot `{id,name,emoji,agentId?}`; a missing `agentId` falls back to `FISH_AGENT_ID`.
 - `agents.mjs` (Fish CLI: `use`, `publish`, `clone`) and `elevenlabs-agent.mjs` (create or update the ElevenLabs agent).
 
-Ports: `8787` page + API (loopback only, never expose) and `4578` for the private `opencode serve`.
+Ports: standalone uses `8787` by default (`PORT`) for the page + API (loopback only, never expose) and `4578` for the
+private `opencode serve`. When launched from OpenCode Desktop, the plugin uses port `48787` for the page + API and a
+free loopback port for its private `opencode serve`. Keys and settings live in the plugin's data folder outside the
+plugin folder.
 
 ## Docs
 
@@ -41,6 +45,6 @@ Ports: `8787` page + API (loopback only, never expose) and `4578` for the privat
 - [Fish Audio step by step (English)](GUIDE.md) · [Guía paso a paso de Fish Audio (Español)](GUIA.md)
 - [Implementation notes](IMPLEMENTATION.md) · [Phone UI design](DESIGN.md)
 
-Integration into rune-bots (later): `plugin.js` spawns `server.mjs` (Process.Spawn) on a free port, passing only the ports —
-provider keys stay in `bots/call/.env` and the server loads them itself. Bot records replace `bots.json`, and the page opens
-in Rune's browser pane with the system browser as fallback.
+Integration in the plugin: `plugin.js` spawns `server.mjs` (Process.Spawn) with the page and serve ports, passing only
+the ports, the window bridge token and the plugin data folder — provider keys never pass through the plugin. Bot
+records replace `bots.json`, and the page opens in the call window, the bot's panel or the system browser.

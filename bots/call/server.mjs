@@ -11,7 +11,7 @@ import { homedir, tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { openAppWindow } from './lib/appwindow.mjs';
-import { loadConfig, envPath } from './lib/config.mjs';
+import { loadConfig, envPath, dataDir } from './lib/config.mjs';
 import { loadSettings, saveSettings, keyStatus, parseKeys, writeKeys } from './lib/settings.mjs';
 import { fishClient } from './lib/fish.mjs';
 import { createBridge, cliRunner } from './lib/bridge.mjs';
@@ -40,11 +40,12 @@ const pub = path.join(dir, 'public');
 // /api/health repeats it, so a window can tell its own server from another window's on the same address.
 const servePort = Number(process.env.OPENCODE_SERVE_PORT) || 0;
 const cfg = loadConfig(dir);
+const data = dataDir(dir);
 __lg('boot port=' + (process.env.PORT || cfg.port) + ' token=' + (process.env.BRIDGE_TOOL_TOKEN || '').length);
 // No exit without a Fish key: the server must run so Rune's Settings can save the keys it is missing.
 if (!cfg.key) console.error('FISH_API_KEY is not set: Fish calls are off until a key is saved (Settings › Bots or .env)');
 let fish = fishClient(cfg);
-const settingsFile = process.env.RUNE_CALL_SETTINGS_FILE || path.join(dir, 'callsettings.json');
+const settingsFile = process.env.RUNE_CALL_SETTINGS_FILE || path.join(data, 'callsettings.json');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.ttf': 'font/ttf', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' };
 const send = (res, code, obj) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
 const readJson = async (req, limit = 1e5) => { const b = await readBody(req, limit); try { return JSON.parse(b || '{}') ?? {}; } catch { return {}; } };
@@ -759,7 +760,7 @@ if (isMain) {
   if (process.env.BRIDGE_TOOL_TOKEN) {
     const projFile = path.join(dir, 'projects.json');
     const projects = existsSync(projFile) ? JSON.parse(readFileSync(projFile, 'utf8')) : {};
-    const bridge = createBridge({ token: process.env.BRIDGE_TOOL_TOKEN, projects, run: cliRunner({ cli }), storeFile: path.join(dir, 'jobs.json') });
+    const bridge = createBridge({ token: process.env.BRIDGE_TOOL_TOKEN, projects, run: cliRunner({ cli }), storeFile: path.join(data, 'jobs.json') });
     const port = Number(process.env.BRIDGE_PORT || 8788);
     http.createServer((req, res) => {
       const pathname = (req.url || '').split('?')[0]; // ignore any query string for the not-running checks below

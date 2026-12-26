@@ -23,9 +23,6 @@ const V = {};
 
 let deps = null;
 
-const HEAD = Object.freeze({ w: "full", h: 52, px: 12, gap: 10, align: "center" });
-const ROOT = Object.freeze({ grow: 1, h: "full", minH: 0 });
-
 // Icon-only tiles: the avatar is the whole target, so it runs larger than a normal sidebar icon. The numbers are the
 // avatar's own size; the tile adds a 2-point pad for the pointer's sake (the tile has no plate of its own).
 const SIZES = { small: 32, medium: 48, large: 60 };
@@ -37,6 +34,10 @@ let rootEditorSavedRoot = null;
 let remoteUrlEditor = null;
 let remoteTokenEditor = null;
 let remoteTokenSaved = "";
+// The hover cell each bot's pointer grid and the section band last reported, so entering the same cell does not
+// request another redraw.
+const hoverCellByBot = {};
+let bandCellKey = null;
 
 // Host clock for the animation time (the Luau used os.clock()).
 function clockNow() {
@@ -126,7 +127,7 @@ function avatarAndColor(bot) {
 // One bot: the animated avatar and nothing else (name in the tooltip). A grid of hover cells over it lets the eyes
 // follow the pointer, since Rune reports only enter and leave. The grid reaches past the tile (a negative pin, no layout
 // space) so the bot notices the pointer in the space around it, not only on its own pixels. Press opens its session.
-const CELLS_X = [-1, -0.5, 0, 0.5, 1];
+const CELLS_X = [-1, 0, 1];
 const CELLS_Y = [-1, 0, 1];
 
 function hoverCells(botId) {
@@ -134,15 +135,21 @@ function hoverCells(botId) {
   for (const gy of CELLS_Y) {
     const cells = [];
     for (const gx of CELLS_X) {
+      const cell = String(gx) + ":" + String(gy);
       cells.push(ui.box({
-        key: String(gx) + ":" + String(gy),
+        key: cell,
         grow: 1,
         h: "full",
         onHover: (event) => {
           if (event.entered) {
+            if (hoverCellByBot[botId] === cell && deps.hovered() === botId) {
+              return;
+            }
+            hoverCellByBot[botId] = cell;
             // Looking down tips the view below the body, where the stacked slices show their backs: keep it shallow.
             deps.setHover(botId, gx, gy > 0 ? 0.3 : gy * 0.8);
-          } else {
+          } else if (hoverCellByBot[botId] === cell) {
+            delete hoverCellByBot[botId];
             deps.clearHover(botId);
           }
         },
@@ -286,8 +293,13 @@ function bandCells() {
         h: "full",
         onHover: (event) => {
           if (event.entered) {
+            if (bandCellKey === key) {
+              return;
+            }
+            bandCellKey = key;
             deps.setBand(gx, gy > 0 ? 0.3 : gy * 0.7, key);
-          } else {
+          } else if (bandCellKey === key) {
+            bandCellKey = null;
             deps.setBand(null, null, key);
           }
         },
@@ -1113,7 +1125,7 @@ const CALL_AGENT_ROWS = { FISH_AGENT_ID: "fish", ELEVENLABS_AGENT_ID: "elevenlab
 const CALL_AGENT_KEYS = { FISH_API_KEY: "fish", ELEVENLABS_API_KEY: "elevenlabs" };
 // agents[provider]: null (not fetched) or { loading, ok, reason, list: [{ id, name }], current }. manual[name]: paste field.
 // trying[botId]: a "Try voice" sample is being fetched for that bot.
-const callUi = { loading: false, loaded: false, error: null, settings: null, keys: null, openBotId: null, instr: {}, instrSaved: {}, keyEditors: {}, busy: {}, agents: {}, manual: {}, trying: {}, playingBot: null, playTimer: null };
+const callUi = { loading: false, loaded: false, error: null, settings: null, keys: null, openBotId: null, instr: {}, instrSaved: {}, keyEditors: {}, busy: {}, agents: {}, manual: {}, trying: {}, playingBot: null, playTimer: null, loadAttempt: 0, agentAttempts: {} };
 // The stored provider is one value; Settings shows it as two choices. "opencode" is Fish's voice with the bot's own
 // OpenCode model talking. ElevenLabs and OpenAI only have their own model talking for now.
 const CALL_VOICE_PROVIDERS = ["fish", "elevenlabs", "openai", "grok"];
@@ -1125,7 +1137,7 @@ const callProviderOf = (voice, talker) => (voice === "fish" && talker === "openc
 // never starts a request.
 const CALL_AGENT_PROVIDERS = Array.from(new Set(Object.values(CALL_AGENT_ROWS)));
 function ensureCallAgents() {
-  if (deps.call == null || callUi.openBotId == null || callUi.settings == null) {
+  if (deps.call == null || callUi.settings == null) {
     return;
   }
   for (const provider of CALL_AGENT_PROVIDERS) {
@@ -1140,10 +1152,13 @@ function callToast(description) {
 }
 
 async function loadCall() {
-  if (deps.call == null || callUi.loading) {
+  if (deps.call == null) {
     return;
   }
+  const attempt = callUi.loadAttempt + 1;
+  callUi.loadAttempt = attempt;
   callUi.loading = true;
+  callUi.error = null;
   let settingsJson = null;
   let why = null;
   let keysJson = null;
@@ -1154,10 +1169,12 @@ async function loadCall() {
     }
   } catch (e) {
     why = e != null && e.message != null ? String(e.message) : String(e);
-  } finally {
-    callUi.loading = false;
-    callUi.loaded = true;
   }
+  if (attempt !== callUi.loadAttempt) {
+    return;
+  }
+  callUi.loading = false;
+  callUi.loaded = true;
   callUi.error = settingsJson == null ? why : null;
   if (settingsJson != null) {
     callUi.settings = settingsJson;
@@ -1188,6 +1205,8 @@ async function loadAgents(provider) {
   if (cur != null && cur.loading) {
     return;
   }
+  const attempt = (callUi.agentAttempts[provider] ?? 0) + 1;
+  callUi.agentAttempts[provider] = attempt;
   callUi.agents[provider] = { loading: true, ok: false, reason: null, list: [], current: cur != null ? cur.current : null };
   deps.changed.Fire();
   let json = null;
@@ -1198,6 +1217,9 @@ async function loadAgents(provider) {
     }
   } catch (e) {
     why = e != null && e.message != null ? String(e.message) : String(e);
+  }
+  if (callUi.agentAttempts[provider] !== attempt) {
+    return;
   }
   const state = { loading: false, ok: false, reason: null, list: [], current: null };
   if (json == null) {
@@ -1278,7 +1300,9 @@ async function saveKey(name, value) {
       agentState.current = value;
     }
     if (CALL_AGENT_KEYS[name] != null) {
-      callUi.agents[CALL_AGENT_KEYS[name]] = null; // a new key may list other agents: fetched again on the next render
+      const provider = CALL_AGENT_KEYS[name];
+      callUi.agents[provider] = null; // a new key may list other agents: fetched again from this handler
+      loadAgents(provider);
     }
     deps.toast.Show({ title: deps.t("call.keys.title"), description: deps.t(value == null ? "call.keys.cleared" : "call.keys.saved", { name }), variant: "success" });
     // Providers may have changed availability.
@@ -1577,7 +1601,20 @@ function callSections() {
     return [];
   }
   if (!callUi.loaded) {
-    return [ui.settingsList({ title: deps.t("call.keys.title") }, [ui.settingsRow({ id: "callLoading", title: deps.t("call.settings.loading") })])];
+    return [ui.settingsList({ title: deps.t("call.keys.title") }, [
+      ui.settingsRow(
+        { id: "callLoad", title: deps.t("call.settings.toggle") },
+        ui.button({
+          key: "call-load",
+          text: deps.t("call.settings.toggle"),
+          variant: "neutral",
+          loading: callUi.loading,
+          onPress: () => {
+            loadCall();
+          },
+        }),
+      ),
+    ])];
   }
   if (callUi.settings == null) {
     return [ui.settingsList({ title: deps.t("call.keys.title") }, [ui.settingsRow({ id: "callError", title: deps.t("call.settings.unavailable"), description: callUi.error ?? "" }, ui.button({
@@ -1586,6 +1623,7 @@ function callSections() {
       onPress: () => {
         callUi.loaded = false;
         callUi.agents = {};
+        callUi.agentAttempts = {};
         loadCall();
       },
     }))])];
@@ -1736,34 +1774,35 @@ function settingsBody(view) {
       }));
     }
     // Single-open accordion: only one bot's call settings can be open at a time so the page stays unambiguous.
-    const callReady = deps.call != null && callUi.settings != null;
-    if (callReady) {
+    // Opening Settings starts no call process: the settings are read only when the user presses a call button.
+    const callAvailable = deps.call != null;
+    if (callAvailable) {
       const open = callUi.openBotId === bot.id;
-      const storedCall = (callUi.settings.bots ?? {})[bot.id] ?? {};
+      const storedCall = callUi.settings != null ? (callUi.settings.bots ?? {})[bot.id] ?? {} : {};
       const storedProv = CALL_PROVIDERS.includes(storedCall.provider) ? storedCall.provider : "fish";
       const voiceProvLabel = deps.t("call.voiceProvider." + callVoiceOf(storedProv));
-      buttons.splice(
-        1,
-        0,
-        ui.text(voiceProvLabel, { key: "voiceProv", size: 11, color: "text-weak" }),
-        ui.button({
-          text: deps.t(open ? "call.settings.hide" : "call.settings.toggle"),
-          variant: open ? "primary" : "ghost",
-          icon: "phone-call",
-          onPress: () => {
-            const nextId = open ? null : bot.id;
-            if (callUi.playingBot != null && callUi.playingBot !== nextId) {
-              stopTryVoice();
-            }
-            callUi.openBotId = nextId;
-            deps.changed.Fire();
-            if (nextId != null) {
-              loadCall(); // pick up changes made in the call page since the last read
-              ensureCallAgents();
-            }
-          },
-        }),
-      );
+      const toggleButton = ui.button({
+        text: deps.t(open ? "call.settings.hide" : "call.settings.toggle"),
+        variant: open ? "primary" : "ghost",
+        icon: "phone-call",
+        onPress: () => {
+          const nextId = open ? null : bot.id;
+          if (callUi.playingBot != null && callUi.playingBot !== nextId) {
+            stopTryVoice();
+          }
+          callUi.openBotId = nextId;
+          deps.changed.Fire();
+          if (nextId != null) {
+            loadCall(); // pick up changes made in the call page since the last read
+            ensureCallAgents();
+          }
+        },
+      });
+      if (callUi.settings != null) {
+        buttons.splice(1, 0, ui.text(voiceProvLabel, { key: "voiceProv", size: 11, color: "text-weak" }), toggleButton);
+      } else {
+        buttons.splice(1, 0, toggleButton);
+      }
     }
     botRows.push(ui.settingsRow({
       id: bot.id,
@@ -1774,8 +1813,21 @@ function settingsBody(view) {
         agent: bot.agentId,
       }),
     }, ui.row({ gap: 6, align: "center" }, buttons)));
-    if (callReady && callUi.openBotId === bot.id) {
-      openCallSection = callBotSection(view, bot);
+    if (callAvailable && callUi.openBotId === bot.id) {
+      if (callUi.settings != null) {
+        openCallSection = callBotSection(view, bot);
+      } else {
+        openCallSection = ui.settingsList(
+          { title: deps.t("call.settings.botTitle", { name: bot.name }) },
+          [
+            ui.settingsRow({
+              id: "callBotLoading-" + bot.id,
+              title: deps.t(callUi.loading ? "call.settings.loading" : "call.settings.unavailable"),
+              description: callUi.error ?? undefined,
+            }),
+          ],
+        );
+      }
     }
   }
   if (botRows.length === 0) {
@@ -1954,15 +2006,8 @@ V.new = function (nextDeps) {
       return Panel.render(view, bot, props);
     },
     settings,
-    // The route is reported outside render (setup and App.RouteChanged): opening Settings › Bots starts the one call
-    // settings read, so a render never schedules one.
-    // Rune names a plugin's page "<plugin id>.<page id>" (bots.bots, seen on 2.6.7), not by the page id alone.
-    whenRoute: (route) => {
-      const page = route != null && route.kind === "settings" ? route.settingsPage : null;
-      if ((page === deps.ctx.id + ".bots" || page === "bots") && deps.call != null && !callUi.loaded && !callUi.loading) {
-        loadCall();
-      }
-    },
+    // Opening Settings › Bots must not start the call server: its settings load only from the call buttons.
+    whenRoute: () => {},
   };
 };
 

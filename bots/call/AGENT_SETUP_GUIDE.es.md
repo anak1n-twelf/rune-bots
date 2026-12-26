@@ -1,17 +1,17 @@
 # Guía de configuración de llamadas de voz (para agentes OpenCode y usuarios)
 
-> **Para qué sirve:** esta guía está escrita para que un **agente OpenCode** (o un usuario directamente) pueda configurar, probar y diagnosticar **Rune-Bots Voice Calls** (`bots/call/`) paso a paso.
+> **Para qué sirve:** esta guía está escrita para que un **agente OpenCode** (o un usuario directamente) pueda configurar, probar y diagnosticar **Bots Calls** (`bots/call/`) paso a paso.
 >
 > **Cero túneles:** los cuatro proveedores ejecutan la herramienta de OpenCode (`think_with_opencode`) **como Client Tool dentro del navegador**. No hacen falta túnel, ni URL pública, ni secreto de puente para que una llamada funcione. Solo claves de API.
 
 ## Pega esto en un agente OpenCode
 
 ```text
-Ayúdame a configurar Rune-Bots Voice Calls (bots/call/) en este repositorio siguiendo paso a paso bots/call/AGENT_SETUP_GUIDE.es.md.
-Contexto: SO <Windows|Linux|macOS>; proveedor que quiero <Fish Audio|OpenAI|Grok|xAI|ElevenLabs>; llamaré desde <dentro de Rune|navegador independiente>.
+Ayúdame a configurar Bots Calls (bots/call/) en este repositorio siguiendo paso a paso bots/call/AGENT_SETUP_GUIDE.es.md.
+Contexto: SO <Windows|Linux|macOS>; proveedor que quiero <Fish Audio|OpenAI|Grok|xAI|ElevenLabs>; llamaré desde <dentro de OpenCode Desktop|navegador independiente>.
 Reglas:
 - Lee primero la guía y luego pídeme solo lo que falte (claves de API, IDs de agente).
-- Nunca imprimas, repitas, registres ni subas secretos: las claves van en bots/call/.env o en Rune Ajustes › Bots › Voice Calls, y en ningún otro sitio.
+- Nunca imprimas, repitas, registres ni subas secretos: las claves van en bots/call/.env o en OpenCode Desktop Ajustes › Bots › Calls, y en ningún otro sitio.
 - Todo va por loopback: no expongas el puerto 8787 públicamente ni abras ningún otro puerto.
 - Comprueba el puerto 8787 antes de arrancar nada; no dejes nunca un segundo server.mjs en marcha.
 - Dame un comando o una URL exacta por paso, y si algo falla, para y explícamelo.
@@ -23,7 +23,7 @@ Reglas:
 
 ## 1. Resumen rápido
 
-Rune-Bots Voice Calls permite hablar en tiempo real con cualquiera de tus bots dentro de OpenCode Rune (con la herramienta `bots_call`, el icono verde de teléfono o la paleta de comandos) o de forma independiente en `http://127.0.0.1:8787/`.
+Bots Calls permite hablar en tiempo real con cualquiera de tus bots dentro de OpenCode Desktop (con la herramienta `bots_call`, el icono verde de teléfono o la paleta de comandos) o de forma independiente en `http://127.0.0.1:8787/`.
 
 **Proveedores de voz compatibles: ninguno necesita túnel:**
 | Proveedor | Variables de entorno necesarias | Ideal para |
@@ -58,7 +58,7 @@ Antes de configurar, un agente OpenCode debería verificar:
    ```
 2. **No hace falta `npm install`:** el servidor de `bots/call/` no usa ningún paquete de npm (solo módulos `node:*`). La interfaz del navegador carga `livekit-client@2.26.2` y `@elevenlabs/client@0.16.0` desde sus propias copias en `public/vendor/` (versiones fijadas con hashes de integridad en `public/vendor/README.md`); no usa ningún CDN.
 3. **CLI de OpenCode** (necesaria para `think_with_opencode`):
-   - Por defecto en Windows: la `opencode-cli.exe` integrada, probada en este orden: `%LOCALAPPDATA%\Programs\OpenCode Rune\opencode-cli.exe`, `%LOCALAPPDATA%\Programs\ai.opencode.desktop\opencode-cli.exe`, `%LOCALAPPDATA%\Programs\ai.opencode.desktop\resources\opencode-cli.exe`; si no existe ninguna, `opencode` en el PATH
+   - Por defecto en Windows: la `opencode-cli.exe` integrada, probada en este orden: `%LOCALAPPDATA%\Programs\OpenCode Desktop\opencode-cli.exe`, `%LOCALAPPDATA%\Programs\ai.opencode.desktop\opencode-cli.exe`, `%LOCALAPPDATA%\Programs\ai.opencode.desktop\resources\opencode-cli.exe`; si no existe ninguna, `opencode` en el PATH
    - Por defecto en Linux/macOS: `opencode` en el PATH. Define `OPENCODE_CLI=/ruta/a/opencode` en `.env` solo si no está en el PATH.
 4. **Nada más.** Ni binario de túnel ni ningún puerto adicional.
 
@@ -67,7 +67,7 @@ Antes de configurar, un agente OpenCode debería verificar:
 ## 4. Configurar `.env` (paso 2 del agente)
 
 1. Copia `bots/call/.env.example` a `bots/call/.env` (no subas `.env` nunca; está en `.gitignore`).
-2. Pregunta al usuario qué proveedor(es) quiere usar y rellena **solo** las claves relevantes (o deja que las introduzca en **Ajustes › Bots › Voice Calls** de Rune):
+2. Pregunta al usuario qué proveedor(es) quiere usar y rellena **solo** las claves relevantes (o deja que las introduzca en **Ajustes › Bots › Calls** de OpenCode Desktop):
 
 ### Opción A: OpenAI Realtime / GPT-Live (recomendada por ser la más simple)
 ```env
@@ -132,8 +132,8 @@ Después, en el **panel de ElevenLabs** de ese agente:
    - `/api/providers` responde un booleano por proveedor.
    - `/api/check` responde siempre con HTTP `200` y `{"status": <estado del proveedor>, "ok": <bool>}`. Un `status` `200` significa que la clave de Fish funciona; `401`, que es inválida.
    - Comprobaciones por proveedor: `/api/test/fish`, `/api/test/openai`, `/api/test/grok` y `/api/test/elevenlabs` (todas `GET`, todas HTTP `200` con `{ok, detail}`).
-4. Abre `http://127.0.0.1:8787/` en Chrome/Edge (o inicia una llamada dentro de OpenCode Rune desde **Ajustes › Bots**, el icono verde de teléfono o la paleta de comandos), permite el micrófono y prueba una llamada. Pregunta algo sobre el código y confirma que el bot responde con contexto real del proyecto: eso demuestra que la ruta local de `think_with_opencode` funciona.
-   - **Importante:** si probaste de forma independiente con `node bots/call/server.mjs`, detenlo antes de lanzar llamadas desde OpenCode Rune para que el puerto `8787` no choque (`EADDRINUSE`).
+4. Abre `http://127.0.0.1:8787/` en Chrome/Edge (o inicia una llamada dentro de OpenCode Desktop desde **Ajustes › Bots**, el icono verde de teléfono o la paleta de comandos), permite el micrófono y prueba una llamada. Pregunta algo sobre el código y confirma que el bot responde con contexto real del proyecto: eso demuestra que la ruta local de `think_with_opencode` funciona.
+   - **Importante:** si probaste de forma independiente con `node bots/call/server.mjs`, detenlo antes de lanzar llamadas desde OpenCode Desktop para que el puerto `8787` no choque (`EADDRINUSE`).
 
 ---
 
@@ -143,7 +143,7 @@ Después, en el **panel de ElevenLabs** de ese agente:
 | --- | --- | --- |
 | Interfaz de llamada y API | `127.0.0.1:8787` (`PORT`) | Solo loopback; no lo expongas nunca a Internet. Es el único puerto de una configuración normal |
 | `opencode serve` privado | `127.0.0.1:4578` (`OPENCODE_SERVE_PORT`) | Responde a `think_with_opencode`; contraseña aleatoria impresa al arrancar |
-| Ajustes por bot | `bots/call/callsettings.json` | Ignorado por git; se gestionan desde la interfaz de llamada o Rune |
+| Ajustes por bot | Plugin data folder (outside the plugin folder) | Ignorado por git; se gestionan desde la interfaz de llamada o OpenCode Desktop |
 
 ---
 
@@ -151,14 +151,14 @@ Después, en el **panel de ElevenLabs** de ese agente:
 
 | Síntoma / código | Causa | Solución |
 | --- | --- | --- |
-| `/api/check` devuelve `status: 401` | Clave de API de Fish mala o ausente | Revisa `.env` o Ajustes › Voice Calls |
+| `/api/check` devuelve `status: 401` | Clave de API de Fish mala o ausente | Revisa `.env` o Ajustes › Calls |
 | `402` | La cuenta del proveedor se quedó sin créditos | Añade créditos (Fish pausa ASR/TTS 10 min tras un `402`) |
 | `409` al llamar con Fish | El agente de Fish no está publicado | En Fish › Voice Agents pulsa **Publish** |
 | `429` | Límite de líneas simultáneas o de peticiones | Espera y reintenta |
 | `403 forbidden` en un `POST` | La petición va sin la cabecera `x-rune-call: 1` | Envía esa cabecera (la interfaz web ya lo hace; solo afecta a pruebas manuales) |
 | `403` en cualquier petición | El `Host` no es `127.0.0.1` ni `localhost` | Usa `http://127.0.0.1:8787/`, no una IP de la LAN |
-| `EADDRINUSE` en `8787` | Sigue corriendo un `server.mjs` independiente | Detén el proceso Node suelto antes de llamar desde Rune |
-| El micrófono no funciona en el panel de Rune | El navegador embebido bloqueó `getUserMedia` | Usa el navegador del sistema (Chrome/Edge) |
+| `EADDRINUSE` en `8787` | Sigue corriendo un `server.mjs` independiente | Detén el proceso Node suelto antes de llamar desde OpenCode Desktop |
+| El micrófono no funciona en el panel de OpenCode Desktop | El navegador embebido bloqueó `getUserMedia` | Usa el navegador del sistema (Chrome/Edge) |
 | No se encuentra la CLI de `opencode` | Instalación en una ruta distinta | Define `OPENCODE_CLI` en `bots/call/.env` |
 | El bot nunca usa `think_with_opencode` (ElevenLabs) | Falta la herramienta en el panel o se añadió como webhook | Vuelve a añadirla como **Client Tool** con `question` obligatorio y `context` opcional, wait for response = true |
 | El bot nunca usa `think_with_opencode` (Fish Agent) | Falta la herramienta, no está publicada o se añadió como webhook | Añádela como **Client Tool** (`question` obligatorio, `context` opcional) y vuelve a **Publish** el agente |

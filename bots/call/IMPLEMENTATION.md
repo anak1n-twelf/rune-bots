@@ -11,19 +11,19 @@ first and treat this file as the map of the machinery, not a repeat of them:
 - [`README.md`](README.md) — the short "run it standalone" page.
 - Provider-neutral interface draft: [`providers/CONTRACT.md`](providers/CONTRACT.md) (summarised in §6).
 
-## 0. Current behaviour (2026-12-06, verified in Rune with real clicks)
+## 0. Current behaviour (2026-12-06, verified in OpenCode Desktop with real clicks)
 
 - **Green phone in the bot header.** The panel header's right-hand control is a round green phone
   (`icons/call-green.svg`, `panel.js callButton`) instead of "Open chat". There is no Call tab any more.
 - **Pressing it sends nothing to the agent.** The button is a `ui.image` with an invisible `ui.markdown` link laid over
-  it. With Rune's setting **Settings › Browser › "Open links in OpenCode"** on, a link the user clicks in plugin UI is
-  opened by Rune itself in the session's browser pane. The URL is `…/?bot=<id>&autocall=1`; the page reads `autocall`,
+  it. With OpenCode Desktop's setting **Settings › Browser › "Open links in OpenCode"** on, a link the user clicks in plugin UI is
+  opened by OpenCode Desktop itself in the session's browser pane. The URL is `…/?bot=<id>&autocall=1`; the page reads `autocall`,
   removes it from the address bar and presses its own call button once the bot is loaded.
-  - Rune draws a globe before every markdown link: the link starts 36 px left of the 40 px button, which is
+  - OpenCode Desktop draws a globe before every markdown link: the link starts 36 px left of the 40 px button, which is
     `clip:true`, so the globe is clipped away.
   - The call server is started in the background on the first render (`callUrlFor` → `deps.call.ensure`); until the
     URL is known the button is drawn at half opacity without the link.
-  - A tab the user opened gets Rune's **"Always allow"** microphone option; an agent-opened tab only gets "Allow this
+  - A tab the user opened gets OpenCode Desktop's **"Always allow"** microphone option; an agent-opened tab only gets "Allow this
     time".
 - **Why not `Browser.OpenAsync` from the plugin.** Third-party plugins are refused browser tab access while the
   session's native browser RPC is attached (host `native_browser_scope.rs` / `rpc/suppression.rs`). The agent's own
@@ -32,26 +32,26 @@ first and treat this file as the map of the machinery, not a repeat of them:
   and opens the URL with its browser tool, navigating an existing rune-call tab instead of opening another. The menu
   item and `mod+alt+c` also go through the bot (`askCall` sends a `[Call request]` message, hidden from the user-turn
   count).
-- **Hanging up closes the call tab.** Rune ignores `window.close()`. The server counts hang-ups (`/api/end` →
-  `ends` in `/api/health`); `plugin.js watchHangups` polls health once a second and, when the count grows, runs Rune's
+- **Hanging up closes the call tab.** OpenCode Desktop ignores `window.close()`. The server counts hang-ups (`/api/end` →
+  `ends` in `/api/health`); `plugin.js watchHangups` follows the server's output events and only falls back to health polling when no events arrive and, when the count grows, runs OpenCode Desktop's
   own `browser.close` command (`Commands.Run`). That command closes the *focused* browser tab, which is the call tab
   because the user just pressed hang up there. Caveat: switching to another browser tab within that second would
   close that one instead. Trace line: `hangup: closing the call tab`.
 - **Responsive page.** `public/style.css` keeps one column down to 400 px of height (the two-column landscape layout
-  is only for heights ≤ 400 px), adds a compact tier at ≤ 520 px (720p laptops, where Rune's pane is ~450–520 px
+  is only for heights ≤ 400 px), adds a compact tier at ≤ 520 px (720p laptops, where OpenCode Desktop's pane is ~450–520 px
   high), and sizes the spectrum to leave room for the side buttons. Checked with no overlaps or clipping at
   380×430, 460×480, 560×620, 760×480, 640×900, 800×1000, 1280×620 and 700×360.
-- **"Call" pill.** The header control is a 104 px pill: the word "Call" plus the green circle, all one link. Rune
+- **"Call" pill.** The header control is a 104 px pill: the word "Call" plus the green circle, all one link. OpenCode Desktop
   sizes a `ui.markdown` to its parent (it ignores `w`/`h` and a `right` pin), so the link sits in its own box
   (`call-hit`, pinned 36 px left, 140 px wide) and the pill (`clip:true`, radius 20) clips the globe away.
-- **Settings › Bots** (`view.js`, verified in Rune):
+- **Settings › Bots** (`view.js`, verified in OpenCode Desktop):
   - per bot, a "Call settings" expander: provider, language, voice, model, instructions. Stored in
     `call/callsettings.json` (`/api/settings`), shared with the phone page. Every control key carries the bot id:
-    shared keys made Rune mix up two open bots' dropdowns.
+    shared keys made OpenCode Desktop mix up two open bots' dropdowns.
   - "Voice providers": masked key fields that write `call/.env` (`/api/keys`, values never returned) and are applied
     in-process. The agent id rows are dropdowns of the account's agents by name (`/api/agents?provider=fish|elevenlabs`,
     Fish `GET /v1/agent/agents`, ElevenLabs `GET /v1/convai/agents`), with a refresh button and "Enter id manually".
-    A node may be placed only once in Rune: the Clear button is a factory because the agent rows show it twice.
+    A node may be placed only once in OpenCode Desktop: the Clear button is a factory because the agent rows show it twice.
   - "Calls": close the tab on hang-up (on), dial on the green phone (on), captions at start (on), open the chat when a
     call starts (off).
 - **Providers.** "Fish Audio": Fish's agent talks with its own model. "OpenCode (through Fish)": Fish is only the ears
@@ -59,7 +59,7 @@ first and treat this file as the map of the machinery, not a repeat of them:
   the API wallet / one-time agent trial, not the fish.audio web plan's monthly credits; ElevenLabs agents draw on the
   plan's monthly credits.
 - **Known host quirk.** Reloading the plugin from Extensions can leave the panel's Profile name fields showing another
-  editor's text (e.g. "09:00") or empty; a Rune restart clears it. Don't press Save there after a reload.
+  editor's text (e.g. "09:00") or empty; a OpenCode Desktop restart clears it. Don't press Save there after a reload.
 - Sections below that describe the Call tab, `ui.browserSurface` or two buttons are the previous steps.
 
 ## 1. Purpose and status
@@ -76,7 +76,7 @@ Status:
   optional `require` so the public tree works without the folder).
 - **Optional at runtime.** `init.js` wraps `require("./call/plugin")` in try/catch; a missing folder, a broken module or
   a host without the services it needs leaves the rest of the plugin untouched.
-- **Working pieces (observed on the user's machine):** the call page opens in Rune's embedded browser pane and paints
+- **Working pieces (observed on the user's machine):** the call page opens in OpenCode Desktop's embedded browser pane and paints
   the bot; the Fish path is the one that has been used for real calls. ElevenLabs and OpenAI paths exist and are
   covered by fakes in tests, but a full real call has not been verified with a real key (§11).
 - **Reported failure:** the user says the call "did not work" with no further detail. The two concrete findings so far
@@ -86,7 +86,7 @@ Status:
 ## 2. Architecture (text diagram)
 
 ```
-Rune (official host, JavaScript plugin runtime)
+OpenCode Desktop (official host, JavaScript plugin runtime)
   panel.js  callSection()                    bots panel -> "Call" tab, two buttons
   init.js   AddMenuItem("session.panel")     "+" menu of a session  (call-phone icon, ctx keybind)
   init.js   AddCommand("call", mod+alt+c)    command palette
@@ -110,7 +110,7 @@ call/server.mjs  (node, zero dependencies)  +  call/lib/*.mjs
   opencode serve (127.0.0.1:4578)     : private OpenCode server started by lib/ocserve.mjs
         |                                            |
         v                                            v
-page in Rune's browser pane (public/)           voice provider cloud
+page in OpenCode Desktop's browser pane (public/)           voice provider cloud
   callclient.mjs        Fish / LiveKit  <-------  Fish Audio agent (LiveKit room, data channel)
   elevenlabs-provider   ElevenLabs SDK  <-------  ElevenLabs Agents (token from our server)
   openai-provider       WebRTC + DC    <-------  OpenAI Realtime (SDP answer from our server)
@@ -125,7 +125,7 @@ page in Rune's browser pane (public/)           voice provider cloud
                         lib/ocserve.mjs  -> POST /api/session ... /api/session/:id/prompt
 ```
 
-Two processes per Rune window (the page server and its private `opencode serve`), plus one shared port for tool
+Two processes per OpenCode Desktop window (the page server and its private `opencode serve`), plus one shared port for tool
 callbacks. The provider keys never leave `call/server.mjs` and its modules; the page only ever sees short-lived
 provider tokens/SDP/call ids.
 
@@ -157,12 +157,12 @@ provider tokens/SDP/call ids.
 
 | File | What it does |
 |---|---|
-| `plugin.js` | Rune side of the feature. Exports `create(ctx, deps)`. Internal helpers: `dirOf`, `moduleDir`, `findDir` (runtime often has neither `__dirname` nor `module.filename`, so it derives the candidate from `App:LogsDir()` → `<data>/rune-opencode/plugins/bots/call` and confirms it with a `node -e` one-liner), `callEnv` (only `PORT`, `OPENCODE_SERVE_PORT`, and `BRIDGE_TOOL_TOKEN` when the window has one), `trace` (§9), `healthy`, `start`, `stop`, `ensurePort`, `ensure`, `pageUrl` (`/?bot=<id>`), `findPage`/`attach`/`detach` (reuse or adopt an existing tab, `Browser:OpenAsync({background:true})`), `retry`, `openExternal`, `openCall` (default: `browser.Available()`, `OpenAsync({sessionId, pane:"side"})`, fallback to system browser), `available`. Returns `{ openCall, openExternal, ensure, attach, detach, retry, stop, available }`. One child per window, killed on `ctx.Disposing`. |
+| `plugin.js` | OpenCode Desktop side of the feature. Exports `create(ctx, deps)`. Internal helpers: `dirOf`, `moduleDir`, `findDir` (runtime often has neither `__dirname` nor `module.filename`, so it derives the candidate from `App:LogsDir()` → `<data>/rune-opencode/plugins/bots/call` and confirms it with a `node -e` one-liner), `callEnv` (only `PORT`, `OPENCODE_SERVE_PORT`, and `BRIDGE_TOOL_TOKEN` when the window has one), `trace` (§9), `healthy`, `start`, `stop`, `ensurePort`, `ensure`, `pageUrl` (`/?bot=<id>`), `findPage`/`attach`/`detach` (reuse or adopt an existing tab, `Browser:OpenAsync({background:true})`), `retry`, `openExternal`, `openCall` (default: `browser.Available()`, `OpenAsync({sessionId, pane:"side"})`, fallback to system browser), `available`. Returns `{ openCall, openExternal, ensure, attach, detach, retry, stop, available }`. One child per window, killed on `ctx.Disposing`. |
 | `server.mjs` | The whole loopback server (see §4.2). Also installs `uncaughtException`/`unhandledRejection` logging and the boot trace line. Exports `{ server }` for tests; `isMain` (realpath comparison, because the plugin folder is a junction) gates `listen` and the bridge. |
 | `agents.mjs` | Fish management CLI: `node agents.mjs` (list), `use <name>` (writes `FISH_AGENT_ID`), `publish <name>`, `clone <name> <new>` (adds a `customLlm` bot to `bots.json`), `llm <name> <https://tunnel>` (points the agent's custom LLM at `/v1/chat/completions`, runs Fish's own test, publishes only if it passes), `think <name> <https://tunnel>` (creates/updates the `think_with_opencode` webhook tool, attaches it, appends the `[[opencode-think]]` prompt rule, publishes). |
 | `elevenlabs-agent.mjs` | `create <tunnel-url> [llm]` / `update <agent_id> <tunnel-url> [llm]`: builds `agentBody()` from `lib/elevenlabs.mjs` and calls `elevenClient.createAgent`/`updateAgent`. Prints the agent id for `ELEVENLABS_AGENT_ID`. **This is the step that must be re-run whenever the tunnel URL changes.** |
 | `callprefs.js` | Inert prefs shim (see §3). |
-| `bots.json` | Legacy Fish agent map `[{id,name,emoji,agentId?,customLlm?}]`: `default` (native Fish agent) and `nyx-oc` (custom LLM). A missing `agentId` falls back to `FISH_AGENT_ID`. Rune bots do **not** come from here. |
+| `bots.json` | Legacy Fish agent map `[{id,name,emoji,agentId?,customLlm?}]`: `default` (native Fish agent) and `nyx-oc` (custom LLM). A missing `agentId` falls back to `FISH_AGENT_ID`. OpenCode Desktop bots do **not** come from here. |
 | `voices.json` | Curated voice catalog: `{id (Fish voice id), lang, name, gender, desc}`. The only voice ids the page may request; `server.mjs` answers 400 for anything else. |
 | `.env.example` | Template for the keys below (`FISH_*`, `BRIDGE_TOOL_TOKEN`, optional `BRIDGE_PORT`, `OPENCODE_CLI`). |
 | `.gitignore` | `.env`, `jobs.json`, `node_modules/`. |
@@ -193,7 +193,7 @@ Routes:
 | `GET /api/test/:provider` | Settings "Test" buttons for `fish`, `elevenlabs`, `openai`, `opencode`; upstream bodies redacted (`[key]`), 8 s timeout. |
 | `GET /api/bots` | `bots.json` without `agentId` (never leaks the agent id). |
 | `GET /api/models` | `{models, default}` from `opencode models`. |
-| `GET /api/runebots` | Real Rune bots (`lib/runebots.mjs`), whitelisted fields only. |
+| `GET /api/runebots` | Real OpenCode Desktop bots (`lib/runebots.mjs`), whitelisted fields only. |
 | `GET /api/voices` | `voices.json`, or the ElevenLabs/OpenAI name mapping with `?provider=`. |
 | `GET /api/providers` | Which providers are configured (`fish`/`opencode` always true; `openai`/`elevenlabs` reflect keys). |
 | `GET /api/voice-sample/:id` | Preview audio URL (Fish samples, or `preview_url` of the mapped ElevenLabs voice). |
@@ -304,7 +304,7 @@ the tunnel points at the other process.
 | `LLM_DEFAULT_MODEL` | Default reasoning model; else the first of `opencode models`. |
 | `OPENAI_API_KEY` | Enables the OpenAI Realtime provider and `/api/test/openai`. |
 | `ELEVENLABS_API_KEY`, `ELEVENLABS_AGENT_ID` | Enable the ElevenLabs provider (both needed). |
-| `RUNE_OPENCODE_DIR` | Test/oversight override for Rune's data dir (never set in the profile). |
+| `RUNE_OPENCODE_DIR` | Test/oversight override for OpenCode Desktop's data dir (never set in the profile). |
 
 `call/ENV-KEYS-PRESENT.txt` is a redacted inventory of which of these exist on the user's machine (values stripped).
 
@@ -339,7 +339,7 @@ server, which posts the SDP.
 
 ### 5.4 Runtime
 
-- Node **20+** for `server.mjs` (no dependencies, `fetch`/`FormData` built in). The Rune-bot database path needs
+- Node **20+** for `server.mjs` (no dependencies, `fetch`/`FormData` built in). The OpenCode Desktop-bot database path needs
   **Node 22+** (`node:sqlite`); `lib/runebots.mjs` loads it lazily, so older Node degrades to the `bot-*.md` fallback.
   The machine this was written on runs Node v26.
 - The page loads `livekit-client` and `@elevenlabs/client` from **esm.sh** at runtime: the embedded browser needs
@@ -450,7 +450,7 @@ addTool({
     const me = Object.values(getBots()).find((b) => b.sessionId === context.sessionId);
     if (me == null) throw new Error("This session does not belong to a bot.");
     task.spawn(async () => { try { await feature.openCall(me); } catch (e) { deps.log("bots_call: " + errorText(e)); } });
-    return "The call screen is opening in the user's Rune browser pane now. … tell the user to press the green button …";
+    return "The call screen is opening in the user's OpenCode Desktop browser pane now. … tell the user to press the green button …";
   },
 });
 ```
@@ -483,7 +483,7 @@ node test/sessions.test.mjs
 | `test/llm.test.mjs` | `createLlm`: SSE shape, auth, timeout fallback (`FALLBACK`), `buildPrompt`. |
 | `test/bridge.test.mjs` | `createBridge`/`speakable`: token length, allowlist, task refs, status 404, output cap. |
 | `test/persona.test.mjs` | `node:test` cases for `buildPersona`, `cleanInstructions`, `sharedPart`. |
-| `test/runebots.test.mjs` | Builds its own temp SQLite databases and an agents dir: whitelist, pinned order, fallback, caching, `runeBotRuntime`. Never reads Rune's real DB. |
+| `test/runebots.test.mjs` | Builds its own temp SQLite databases and an agents dir: whitelist, pinned order, fallback, caching, `runeBotRuntime`. Never reads OpenCode Desktop's real DB. |
 | `test/elevenlabs.test.mjs` | `lib/elevenlabs.mjs`: voice map, `agentBody` shape, token/create/update clients, key redaction (15 blocks). |
 | `test/openai.test.mjs` | `lib/openai.mjs`: voice map, tools, `buildSession`, `createCall` multipart + `Location`, `hangup` (9 blocks). |
 | `test/elevenlabs-provider.test.mjs` | `public/elevenlabs-provider.mjs` with a fake SDK and browser globals: session POST body/headers, `startSession` args, mic/agent tracks, transcript/mode/thinking mapping, disconnect reasons, mute/text/decide, stop → `/api/end` even on throw, no credentials in any request. |
@@ -493,7 +493,7 @@ The comment headers of `runebots.test.mjs` still say `web/test/…` from the sta
 from `call/test/`.
 
 Plugin-side verification (per `AGENTS.md`) is separate: `powershell -ExecutionPolicy Bypass -File dev/check.ps1 -Only
-bots -Root <unique per agent>`, then a visual check in an isolated Rune instance.
+bots -Root <unique per agent>`, then a visual check in an isolated OpenCode Desktop instance.
 
 ## 10. Debugging
 
@@ -522,7 +522,7 @@ Other levers:
 - `POST /api/end/:sid` is idempotent-ish (404 for a foreign id) and safe to call when a call is stuck.
 - The plugin's own messages (`call.*` locale keys) go to `Console:Warn("bots call: …")` and a toast when the feature
   opened itself.
-- Never point a debugging run at the real Rune database writes: `lib/runebots.mjs` only ever reads a copy.
+- Never point a debugging run at the real OpenCode Desktop database writes: `lib/runebots.mjs` only ever reads a copy.
 
 ## 11. Known limits and open issues
 
@@ -537,7 +537,7 @@ Other levers:
    it (`bridge:false`, `bridgeError: "EADDRINUSE on port 8788"`); the panel does not show it yet. Stop the other copy
    before calling through Fish or ElevenLabs.
 4. **Per-call session**: fixed (§7).
-5. **Mic permission inside Rune's embedded browser is unverified.** The page calls `getUserMedia` (LiveKit
+5. **Mic permission inside OpenCode Desktop's embedded browser is unverified.** The page calls `getUserMedia` (LiveKit
    `setMicrophoneEnabled`, or the provider's own capture); whether the embedded browser grants it silently, prompts, or
    refuses is untested. The system-browser fallback is the known-good path.
 6. **OpenAI path untested with a real key.** `public/openai-provider.mjs` and `lib/openai.mjs` are covered only by
@@ -582,7 +582,7 @@ Other levers:
    request (`/fish/tools/health` with the Bearer token).
 6. **Native hangup and state.** Let the panel/menu close the call (a `call.stop()` that also calls `/api/end` and closes
    the tab), and mirror `data-state` into the panel row so the app shows "in a call" where it shows the bot.
-7. **Chat integration.** The call summary already lands in `answers`; surface the same item in the bot's real Rune chat
+7. **Chat integration.** The call summary already lands in `answers`; surface the same item in the bot's real OpenCode Desktop chat
    (write through the plugin's chat layer) so the call leaves a durable trace where the user reads everything else.
 8. **Secrets out of `.env`.** Move provider keys to the host credential/Secrets service when it exists, keep `.env`
    only for development, and never log lengths/prefixes of anything secret.

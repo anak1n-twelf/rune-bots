@@ -38,7 +38,7 @@ The prompt strings in `base_prompts.js` are a snapshot of those files at that co
 Bots does not re-fetch them. Keep this MIT text with every copy. Confirm the copyright line against that commit's
 LICENSE before each release.
 
-"OpenCode" and "OpenCode Rune" are names of their respective projects. This notice is attribution. It is not an
+"OpenCode" and "OpenCode Desktop" are names of their respective projects. This notice is attribution. It is not an
 endorsement, and it does not grant any trademark right.
 
 ## Open Bot Avatar — MIT
@@ -68,7 +68,7 @@ The call page bundles `livekit-client` 2.26.2 (with `@livekit/protocol`, `@livek
 Apache-2.0) and `@elevenlabs/client` 0.16.0 (MIT) unchanged in `call/public/vendor/`. The full licence texts,
 provenance and SHA-256 hashes are in `call/public/vendor/LICENSES.txt` and `call/public/vendor/README.md`.
 
-## OpenCode Rune
+## OpenCode Desktop
 
-The plugin runs on the OpenCode Rune host; no host code is bundled here. Its JavaScript API is the
+The plugin runs on the OpenCode Desktop host; no host code is bundled here. Its JavaScript API is the
 current host contract surface.

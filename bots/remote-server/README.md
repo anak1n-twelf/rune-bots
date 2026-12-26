@@ -4,7 +4,7 @@
 > and it is meant for people who run their own OpenCode server on a VPS. Local
 > mode is the supported path for everyone else.
 
-Remote mode for the Bots plugin: the Rune UI stays on the desktop, but bot
+Remote mode for the Bots plugin: the Bots UI stays in OpenCode Desktop, but bot
 agent files, memory and workspaces are written on the machine that hosts the
 connected OpenCode server (your VPS), through this small companion.
 
@@ -15,12 +15,12 @@ OpenCode server reads (pass `BOTS_CONFIG_DIR` if your serve uses a different
 one).
 
 ```sh
-TOKEN=$(openssl rand -hex 32)   # save it for the Rune setting below
+TOKEN=$(openssl rand -hex 32)   # save it for the OpenCode Desktop setting below
 BOTS_REMOTE_TOKEN=$TOKEN BOTS_OPENCODE_URL=http://127.0.0.1:4096 BOTS_OPENCODE_PASSWORD=<serve-password-if-any> node bots-remote-server.mjs
 ```
 
 Loopback only by default (`127.0.0.1:8789`). Do not expose it directly:
-reach it through an SSH tunnel from the desktop that runs Rune:
+reach it through an SSH tunnel from the desktop that runs OpenCode Desktop:
 
 ```powershell
 ssh -L 8789:127.0.0.1:8789 user@your-vps
@@ -30,17 +30,17 @@ ssh -L 8789:127.0.0.1:8789 user@your-vps
 
 If the desktop and the VPS already share a tailnet, bind the companion to the
 VPS Tailscale IP instead (`BOTS_REMOTE_HOST=100.x.x.x`) and use
-`http://100.x.x.x:8789` as the URL in Rune. The token is still required. Never
+`http://100.x.x.x:8789` as the URL in Settings > Bots. The token is still required. Never
 publish this port with Tailscale Funnel, and if a host firewall is in the way,
 open the port on the `tailscale0` interface only.
 
-## Configure Rune
+## Configure OpenCode Desktop
 
 Settings > Bots > **Bots server (remote)**: URL `http://127.0.0.1:8789` and the
 same token, then save. Leave the URL empty to go back to local files.
 Creating a bot then writes its agent file, memory and workspace folder on the
 VPS, and its chat session is created by the connected server there; the sidebar,
-avatars and panel stay in Rune as usual.
+avatars and panel stay in OpenCode Desktop as usual.
 
 ## Security
 
@@ -49,8 +49,8 @@ avatars and panel stay in Rune as usual.
   prompt sessions, so whoever holds it can drive the bots' agents and their
   tools on the VPS. It travels in cleartext: keep it on loopback + SSH tunnel,
   a tailnet, or your own TLS termination.
-- Rune stores the URL in the plugin prefs and keeps the token in the system
-  keyring through Rune's Secrets service; the field is masked in Settings > Bots.
+- OpenCode Desktop stores the URL in the plugin prefs and keeps the token in
+  the system keyring through its Secrets service; the field is masked in Settings > Bots.
   When the system has no keyring, the token stays in the plugin prefs.
 - `POST /oc` only forwards an allowlist of the OpenCode calls the plugin makes;
   anything else is 403. Paths the URL parser would rewrite (`.`/`..` segments,
@@ -69,7 +69,7 @@ avatars and panel stay in Rune as usual.
   bot skills, workspace ensure/default root. Knowledge import reads the picked
   files on the desktop and uploads their contents; template export/import stay
   local dialogs on the desktop.
-- JavaScript tree only (the tree this host loads); the Luau tree stays local.
+- JavaScript tree only (the tree this host loads).
 - If the tunnel is down, writes fail as unreachable and nothing is cached:
   retry once the tunnel is back.
 

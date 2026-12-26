@@ -29,7 +29,7 @@ This page walks through the **Fish Audio** provider only. `bots/call/` also spea
    ```
    On macOS/Linux the same command works from a bash/zsh terminal. Open http://127.0.0.1:8787/ in Chrome or Edge, press 📞 and allow the microphone.
 
-   Or launch it from **Rune**: Settings › Bots, the green phone icon, or the command palette. Rune starts the server itself — stop any standalone `node bots/call/server.mjs` first so port 8787 is free (`EADDRINUSE`).
+   Or launch it from **OpenCode Desktop**: Settings › Bots, the green phone icon, or the command palette. OpenCode Desktop starts the server itself — stop any standalone `node bots/call/server.mjs` first so port 8787 is free (`EADDRINUSE`).
 6. If it fails, open http://127.0.0.1:8787/api/check: `status: 200` means the key works, `status: 401` means the key is bad. A `409` while calling means the agent is not published; `402` means no credits; `429` means all lines are busy.
 
 That is a complete call. Part 2 is what lets the same agent use your OpenCode bot.
@@ -51,7 +51,7 @@ Fish does not need to reach your machine. The **browser is the tool host**: Fish
 
 ### 2.2 Start the server and call
 
-Use the same server as Part 1 (`FISH_API_KEY` + `FISH_AGENT_ID` in `.env`, then `node bots/call/server.mjs`, or launch from Rune) and call from the page. Pick your Fish agent as the voice provider; the bot you select supplies the OpenCode agent that thinks.
+Use the same server as Part 1 (`FISH_API_KEY` + `FISH_AGENT_ID` in `.env`, then `node bots/call/server.mjs`, or launch from OpenCode Desktop) and call from the page. Pick your Fish agent as the voice provider; the bot you select supplies the OpenCode agent that thinks.
 
 ### 2.3 What happens on a call
 
@@ -59,7 +59,7 @@ Use the same server as Part 1 (`FISH_API_KEY` + `FISH_AGENT_ID` in `.env`, then 
 2. When the agent decides it needs code or project knowledge, it calls `think_with_opencode` with `question` (and optionally `context`).
 3. Fish delivers a `client_tool.call` event over LiveKit; `public/callclient.mjs` picks it up.
 4. The page posts to the local server: `POST /api/fish/think/:sid`.
-5. The server runs the selected Rune bot's **real OpenCode agent** — its tools, skills, project folder and approval cards — for that call's session.
+5. The server runs the selected OpenCode Desktop bot's **real OpenCode agent** — its tools, skills, project folder and approval cards — for that call's session.
 6. A short spoken summary comes back to the page and is sent to Fish as `client_tool.result`, so the agent says it out loud. The full answer appears in the call chat; it is trimmed to about 600 characters with no code so it reads well aloud.
 
 Add this to the agent's prompt if it does not reach for the tool on its own:
@@ -75,9 +75,9 @@ Ask something that needs the project, e.g. "ask OpenCode what the README of this
 | The agent never calls the tool, or says the call syntax out loud (`call:think_with_opencode{...}`) | Tool missing, added as a **webhook** (not a Client Tool), or the agent was not republished | Re-add it as a **Client Tool** (`question` required, `context` optional) and **Publish**. A webhook with an empty URL never answers over the voice channel |
 | The call goes through but the agent says it cannot access the hardware/files, or answers generically | Older builds read the tool arguments from the wrong field (`params`) or did not resolve the real bot on Linux (database path) | Update the plugin, reload via **Settings › Extensions › Plugins › bots › Reload**, and confirm `client_tool: call` / `client_tool: result` with `ok:true` in `rune-call-diag.log` |
 | "I could not do that right now" | The page could not reach the local server, or OpenCode is not available | Check http://127.0.0.1:8787/api/health (`think: true`) and the server console; set `OPENCODE_CLI` if the CLI is elsewhere |
-| The bot answers but without project context | The selected bot has no project folder or agent attached | Pick the Rune bot that owns the project in the call page |
+| The bot answers but without project context | The selected bot has no project folder or agent attached | Pick the OpenCode Desktop bot that owns the project in the call page |
 
-The OpenCode CLI is required for this part (default on Windows: the installed `OpenCode Rune\opencode-cli.exe` or `ai.opencode.desktop\opencode-cli.exe` under `%LOCALAPPDATA%\Programs`, then `opencode` on PATH; on Linux/macOS `opencode` on PATH; set `OPENCODE_CLI` in `.env` only if it lives elsewhere). No npm install is involved.
+The OpenCode CLI is required for this part (default on Windows: the installed `OpenCode Desktop\opencode-cli.exe` or `ai.opencode.desktop\opencode-cli.exe` under `%LOCALAPPDATA%\Programs`, then `opencode` on PATH; on Linux/macOS `opencode` on PATH; set `OPENCODE_CLI` in `.env` only if it lives elsewhere). No npm install is involved.
 
 That is the whole setup: Part 1 gives you the call, Part 2 lets the agent use the bot, and only the provider key is needed.
 
