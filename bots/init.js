@@ -131,6 +131,18 @@ module.exports = plugin.defineWindow((ctx) => {
 		}
 	});
 
+	// Background memory review pauses while this window is hidden/minimized (App.VisibilityChanged, 1.15+).
+	let windowVisible = true;
+	if (appService != null && appService.VisibilityChanged != null && typeof appService.VisibilityChanged.Connect === "function") {
+		try {
+			appService.VisibilityChanged.Connect((visible) => {
+				windowVisible = visible !== false;
+			});
+		} catch (e) {
+			// Host without visibility reports: keep reviewing (behaves as visible).
+		}
+	}
+
 	// What every surface is written and coloured with: the interface language, the theme and the model catalog. Their
 	// changes count here, so a memo's version carries one number for them.
 	let envVersion = 0;
@@ -614,6 +626,9 @@ module.exports = plugin.defineWindow((ctx) => {
 	const foldedBots = {};
 	// When a bot's session this window does not hold last showed new messages (reviewMemories reads those by HTTP).
 	const externalActivity = {};
+	const reviewRemote = {};
+	const REVIEW_REMOTE_S = 15;
+	const REVIEW_REMOTE_MAX_S = 300;
 
 	async function writeFiles(bot) {
 		const started = Math.floor(Date.now() / 1000);
@@ -1027,7 +1042,12 @@ module.exports = plugin.defineWindow((ctx) => {
 			}
 			return;
 		}
-		pointer = { id, x: x ?? 0, y: y ?? 0 };
+		const nextX = x ?? 0;
+		const nextY = y ?? 0;
+		if (pointer != null && pointer.id === id && pointer.x === nextX && pointer.y === nextY && hovered === id) {
+			return;
+		}
+		pointer = { id, x: nextX, y: nextY };
 		hovered = id;
 		anim.Fire();
 		startClock();
@@ -1046,7 +1066,13 @@ module.exports = plugin.defineWindow((ctx) => {
 			}
 			return;
 		}
-		band = { key: key ?? "", x, y: y ?? 0 };
+		const nextX = x;
+		const nextY = y ?? 0;
+		const nextKey = key ?? "";
+		if (band != null && band.key === nextKey && band.x === nextX && band.y === nextY) {
+			return;
+		}
+		band = { key: nextKey, x: nextX, y: nextY };
 		anim.Fire();
 		startClock();
 	}
@@ -1259,11 +1285,12 @@ module.exports = plugin.defineWindow((ctx) => {
 			bot.directory = directory;
 			const [sessionId, err] = await Chat.createSession(deps, id, directory);
 			if (err != null || sessionId == null) {
+				// Same policy as a folder failure: register the bot without a session so its written files are not orphaned.
 				fail(err ?? t("toast.noSession"));
-				return null;
+			} else {
+				await Chat.renameSession(deps, sessionId, spec.name);
+				bot.sessionId = sessionId;
 			}
-			await Chat.renameSession(deps, sessionId, spec.name);
-			bot.sessionId = sessionId;
 		}
 		markBotOwner(bot, bot.sessionId);
 		const nextBots = { ...getBots() };
@@ -1498,9 +1525,7 @@ module.exports = plugin.defineWindow((ctx) => {
 		externalSeen[bot.id] = seen;
 		return true;
 	}
-	let reviewTick = 0;
 	async function reviewMemories() {
-		reviewTick += 1;
 		for (const bot of Object.values(getBots())) {
 			if (bot.sessionId != null) {
 				const session = sessions.Get(bot.sessionId);
@@ -1510,8 +1535,24 @@ module.exports = plugin.defineWindow((ctx) => {
 					if (due) {
 						reviewed[bot.id] = session.messagesVersion;
 					}
+					delete reviewRemote[bot.id];
 				} else {
-					due = reviewTick % 5 === 0 && (await externalMoved(bot));
+					// Back off while a chat this window does not hold shows no new messages; reset as soon as it moves.
+					const now = Date.now();
+					// The loop's first tick runs 3 s after startup: schedule the first probe 15 s from startup.
+					const entry = reviewRemote[bot.id] ?? { delay: REVIEW_REMOTE_S, nextAt: now + (REVIEW_REMOTE_S - 3) * 1000 };
+					reviewRemote[bot.id] = entry;
+					if (now >= entry.nextAt) {
+						const moved = await externalMoved(bot);
+						due = moved;
+						if (moved) {
+							entry.delay = REVIEW_REMOTE_S;
+						} else if (externalSeen[bot.id] !== undefined) {
+							entry.delay = Math.min(REVIEW_REMOTE_MAX_S, entry.delay * 2);
+						}
+						entry.nextAt = Date.now() + entry.delay * 1000;
+						reviewRemote[bot.id] = entry;
+					}
 				}
 				if (due) {
 					// 100, not 20: a long turn (many tool steps) can push the user message that started it out of a
@@ -1946,6 +1987,8 @@ module.exports = plugin.defineWindow((ctx) => {
 		delete foldedBots[bot.id];
 		delete externalActivity[bot.id];
 		delete externalSeen[bot.id];
+		delete reviewed[bot.id];
+		delete reviewRemote[bot.id];
 		delete pendingRename[bot.id];
 		delete pendingReasons[bot.id];
 		setBots(nextBots);
@@ -1979,6 +2022,9 @@ module.exports = plugin.defineWindow((ctx) => {
 	task.spawn(async () => {
 		while (!disposed) {
 			await task.wait(3);
+			if (!windowVisible) {
+				continue;
+			}
 			try {
 				await reviewMemories();
 			} catch (e) {
@@ -2015,6 +2061,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
 	// Writes the agent files whose rewrite was held back, once it no longer costs a warm cache.
 	async function flushPrompts() {
+		let invalidate = false;
 		for (const id of Object.keys(promptPending)) {
 			const bot = getBots()[id];
 			if (bot == null) {
@@ -2039,12 +2086,17 @@ module.exports = plugin.defineWindow((ctx) => {
 			const due = PromptSync.due(promptPending, { botId: id, now, idleS, busy, compacted: foldedBots[id] === true });
 			if (due || !contextSettings().deferPrompt) {
 				// writeFiles clears the pending entry once the write lands; a failed write keeps it for the next check.
+				// AgentFile.write skips unchanged memory and prompt files, so an unmodified prompt is not rewritten.
 				const err = await writeBot(id);
-				server.Invalidate("/api/agent");
+				invalidate = true;
 				if (err != null) {
 					fail(err);
 				}
 			}
+		}
+		if (invalidate) {
+			// One invalidation for the whole batch instead of one per bot.
+			server.Invalidate("/api/agent");
 		}
 		for (const id of Object.keys(foldedBots)) {
 			if (promptPending[id] == null) {
@@ -2972,35 +3024,7 @@ module.exports = plugin.defineWindow((ctx) => {
 		// chips...), so the summary turn never depends on a `rune-ui` skill being installed. With the skill
 		// missing, a bot once went hunting for it across disk and hung the run mid-summary (2026-12-09);
 		// the no-tools instruction in the note is the guard. Keep the template in sync with the host skill.
-		const uiNote = [
-			"",
-			"",
-			"Antes de la transcripcion, incluye exactamente un bloque ```ui con el resumen visual de la llamada (outline nativo de Rune). Escribelo directamente con esta plantilla: NO cargues skills, NO uses herramientas ni leas archivos para buscar la sintaxis de ui; ya la tienes aqui. Rellena solo los textos <entre comillas angulares> y los datos kv; un item por punto acordado o pendiente; maximo 30 lineas; hijos indentados con 2 espacios; no inventes colores ni tamanos, el tono va solo entre llaves {done|proposal|risk|working}.",
-			"```ui",
-			"box Llamada de voz",
-			"  item {done} <punto acordado o hecho>",
-			"  item {proposal} <pendiente, si hay>",
-			"  kv Duracion: <duracion>",
-			"  kv Proveedor: <proveedor>",
-			"  chips voz, resumen",
-			"```",
-			"Despues, el resumen en prosa (2-3 puntos) y la transcripcion literal en cita.",
-		].join("\n");
-		// With the BetterUI plugin running (it provides the "betterui" contract), the summary is a BetterUI card
-		// instead: a hidden <!--betterui --> comment the chat doesn't show, drawn as a native card under the reply,
-		// with suggestion chips to carry on. Rune UI keeps its ```ui fences either way, so both live side by side.
-		const betterNote = [
-			"",
-			"",
-			"Antes de la transcripcion, incluye exactamente un comentario oculto <!--betterui ... --> con el resumen visual de la llamada (BetterUI). Escribelo directamente con esta plantilla: NO cargues skills, NO uses herramientas ni leas archivos para buscar la sintaxis; ya la tienes aqui. Rellena solo los textos <entre comillas angulares>; un Event por punto acordado o hecho (tono \"success\") o pendiente (tono \"warning\"); 2 o 3 sugerencias cortas para seguir la conversacion; nunca uses comillas dobles dentro de un texto; cada linea es `nombre = ...`; nada de Markdown dentro del comentario.",
-			"<!--betterui",
-			`root = Card("Llamada de voz", "${dur} · ${entry.provider || "voice"}", "chat", [points, facts, next])`,
-			"points = Timeline([Event(\"<punto acordado o hecho>\", \"\", \"<detalle breve>\", \"success\"), Event(\"<pendiente, si hay>\", \"\", \"\", \"warning\")])",
-			`facts = KeyValue([["Duracion", "${dur}"], ["Proveedor", "${entry.provider || "voice"}"], ["Tema", "<tema en 2-4 palabras>"]])`,
-			"next = Suggestions([\"<siguiente pregunta util>\", \"<otra>\"])",
-			"-->",
-			"Despues, la transcripcion literal en cita. No repitas el resumen en prosa: la tarjeta ya lo muestra.",
-		].join("\n");
+		// Both prompt templates live in the locale files (call.summary.betterNote / call.summary.uiNote).
 		let better = false;
 		try {
 			const contracts = ctx.GetService("Contracts");
@@ -3008,24 +3032,33 @@ module.exports = plugin.defineWindow((ctx) => {
 		} catch (e) {
 			better = false;
 		}
-		const note = better ? betterNote : uiNote;
+		const provider = entry.provider || "voice";
+		const note = "\n\n" + (better
+			? t("call.summary.betterNote", { dur, provider })
+			: t("call.summary.uiNote"));
 		const lines = Array.isArray(entry.transcript) ? entry.transcript : [];
 		const file = typeof entry.transcriptFile === "string" && entry.transcriptFile !== "" ? entry.transcriptFile : "";
 		const card = typeof entry.cardFile === "string" && entry.cardFile !== "" ? entry.cardFile : "";
 		let prompt;
 		if (file !== "" && card !== "") {
 			// One line: the chat shows this text as is, so the instructions and template live in the card file.
-			prompt = `📞 Llamada de voz (${dur} · ${entry.provider || "voice"}). Lee "${file}" y "${card}", y responde siguiendo la sección «${better ? "BetterUI" : "Rune UI"}».`;
+			prompt = t("call.summary.promptFiles", {
+				dur,
+				provider,
+				file,
+				card,
+				section: better ? "BetterUI" : "Rune UI",
+			});
 		} else if (file !== "") {
 			// Compact 1-line prompt: the verbatim transcript lives in the bot's own calls/ folder (next to MEMORY.md).
-			prompt = `📞 Llamada de voz (${dur} · ${entry.provider || "voice"}). Lee "${file}" y responde con ${better ? "la tarjeta" : "un resumen breve (2-3 puntos)"} seguido de la transcripción literal en un bloque de cita Markdown.` + note;
+			prompt = t(better ? "call.summary.promptFileCard" : "call.summary.promptFileBrief", { dur, provider, file }) + note;
 		} else if (lines.length > 0) {
 			const formatted = lines
 				.map((item) => `- **${item.who === "you" ? "You" : (bot.name || entry.botName || "Bot")}**: ${String(item.text || "").replace(/\s+/g, " ").trim()}`)
 				.join("\n");
-			prompt = `📞 Llamada de voz (${dur} · ${entry.provider || "voice"}). ${better ? "Resume la llamada en la tarjeta" : "Resume en 2-3 puntos"} y muestra la transcripción:\n\n${formatted}` + note;
+			prompt = t(better ? "call.summary.promptTranscriptCard" : "call.summary.promptTranscriptBrief", { dur, provider }) + "\n\n" + formatted + note;
 		} else {
-			prompt = `📞 Llamada de voz terminada (${dur} · ${entry.provider || "voice"}).`;
+			prompt = t("call.summary.promptDone", { dur, provider });
 		}
 		const err = await Chat.send(deps, fresh.sessionId, prompt);
 		if (err != null) {
@@ -3077,8 +3110,9 @@ module.exports = plugin.defineWindow((ctx) => {
 				// so the call module brings the bot's own chat to the front first.
 				focusSession: (id) => openTab(id) || openSession(id),
 				routedSessionId,
-				// No per-window bridge token on purpose: the ElevenLabs and Fish webhooks are registered with the one in
-				// call/.env, so the server must keep using that one (it loads .env itself).
+				// The per-window bridge token goes into the call server's child env (callEnv), so the local voice
+				// bridge and think_with_opencode work without needing one in .env.
+				getBridgeToken,
 			});
 		} catch (e) {
 			call = null;

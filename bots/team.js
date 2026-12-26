@@ -18,6 +18,8 @@ const MAX_PER_CHAIN = 8;
 const WAIT_S = 24; // the host fails a tool call after 30 s
 const LATE_S = 600;
 const POLL_S = 1.5;
+const LATE_POLL_S = 4;
+const POLL_MAX_S = 15;
 const CHAIN_TTL_S = 900;
 const MAX_ACTIVITY = 60;
 // Default cap for a teammate reply handed back to the asker: every character kept here is resent on each later turn of that session.
@@ -53,10 +55,119 @@ const sessionChain = {};
 const chainCount = {};
 /** @type {any[]} */
 const activity = [];
+// Session event waiters: a session event wakes a polling wait early (guarded; polling still works without OnEvent).
+/** @type {Record<string, Set<() => void>>} */
+const sessionWaiters = {};
+let sessionEventsTried = false;
+let sessionEventsReady = false;
+const STREAMING_EVENTS = {
+  "session.text.delta": 1,
+  "session.reasoning.delta": 1,
+  "session.tool.input.delta": 1,
+  "session.tool.progress": 1,
+};
 
 /** @param {any} next */
 function init(next) {
   deps = next;
+}
+
+function nextPollDelay(current) {
+  if (current < 3) {
+    return 3;
+  }
+  if (current < 6) {
+    return 6;
+  }
+  if (current < 10) {
+    return 10;
+  }
+  return POLL_MAX_S;
+}
+
+function ensureSessionEvents() {
+  if (sessionEventsTried) {
+    return;
+  }
+  sessionEventsTried = true;
+  try {
+    const server = deps && deps.chat ? deps.chat.server : null;
+    if (server == null || typeof server.OnEvent !== "function") {
+      return;
+    }
+    const signal = server.OnEvent("session.");
+    if (signal == null || typeof signal.Connect !== "function") {
+      return;
+    }
+    signal.Connect((event) => {
+      if (event == null || typeof event.type !== "string" || STREAMING_EVENTS[event.type] === 1) {
+        return;
+      }
+      const data = event.data;
+      let sid = data && typeof data.sessionID === "string" ? data.sessionID : "";
+      if (sid === "" && data) {
+        for (const key of ["info", "message", "part", "session"]) {
+          const value = data[key];
+          if (value && typeof value.sessionID === "string") {
+            sid = value.sessionID;
+            break;
+          }
+          if ((key === "info" || key === "session") && value && typeof value.id === "string" && value.id.startsWith("ses_")) {
+            sid = value.id;
+            break;
+          }
+        }
+      }
+      if (sid === "") {
+        return;
+      }
+      const waiters = sessionWaiters[sid];
+      if (waiters != null) {
+        for (const wake of Array.from(waiters)) {
+          wake();
+        }
+      }
+    });
+    sessionEventsReady = true;
+  } catch (e) {
+    // Events are an optimisation only: polling still delivers the reply.
+  }
+}
+
+// Waits up to `seconds` for a poll, waking early when a session event names `sessionId`.
+/** @returns {Promise<void>} */
+function waitForSession(sessionId, seconds) {
+  ensureSessionEvents();
+  return new Promise((resolve) => {
+    let done = false;
+    let wake = null;
+    const finish = () => {
+      if (done) {
+        return;
+      }
+      done = true;
+      if (wake != null) {
+        const waiters = sessionWaiters[sessionId];
+        if (waiters != null) {
+          waiters.delete(wake);
+          if (waiters.size === 0) {
+            delete sessionWaiters[sessionId];
+          }
+        }
+      }
+      resolve();
+    };
+    if (sessionEventsReady) {
+      wake = finish;
+      let waiters = sessionWaiters[sessionId];
+      if (waiters == null) {
+        waiters = new Set();
+        sessionWaiters[sessionId] = waiters;
+      }
+      waiters.add(wake);
+    }
+    Promise.resolve(task.wait(seconds)).then(finish, finish);
+  });
 }
 
 function activityList() {
@@ -276,8 +387,14 @@ function finishLate(exchange, entry) {
   task.spawn(async () => {
     const started = clock();
     const target = deps.getBots()[exchange.to];
+    let delay = LATE_POLL_S;
     while (target !== undefined && target !== null && target.sessionId !== undefined && target.sessionId !== null && clock() - started < LATE_S) {
-      await task.wait(4);
+      const remaining = LATE_S - (clock() - started);
+      if (remaining <= 0) {
+        break;
+      }
+      await waitForSession(target.sessionId, Math.min(delay, remaining));
+      delay = nextPollDelay(delay);
       const reply = await replyAfter(target.sessionId, exchange.afterMessage);
       if (reply !== undefined) {
         if (step(exchange, { kind: "reply", text: reply }, clock()) === "deliver") {
@@ -379,8 +496,15 @@ async function ask(fromSession, toRef, message, wait) {
     finishLate(exchange, entry);
     return [to.name + " got your message. Its reply will be delivered to this chat when it is ready.", undefined];
   }
+  let delay = POLL_S;
   while (clock() - now < WAIT_S) {
-    await task.wait(POLL_S);
+    const remaining = WAIT_S - (clock() - now);
+    if (remaining <= 0) {
+      break;
+    }
+    await waitForSession(to.sessionId, Math.min(delay, remaining));
+    // The asker waits at most WAIT_S: keep this loop quick (1.5 s, then 3 s); only late replies back off further.
+    delay = Math.min(nextPollDelay(delay), 3);
     const reply = await replyAfter(to.sessionId, afterMessage);
     if (reply !== undefined) {
       // Cap the reply before it becomes this tool's result, so its full text never enters the asker's session.

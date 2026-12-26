@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for the report. Please keep it reproducible and free of personal data.
+        Thanks for the report. Please keep it reproducible and free of personal data: no API keys, tokens, session contents or file paths with your name.
   - type: input
     id: plugin-version
     attributes:
@@ -14,17 +14,17 @@ body:
     validations:
       required: true
   - type: input
-    id: rune-version
+    id: opencode-version
     attributes:
-      label: OpenCode Rune version
-      placeholder: "1.13"
+      label: OpenCode Desktop version
+      placeholder: "2.6.6"
     validations:
       required: true
   - type: input
-    id: windows
+    id: os
     attributes:
-      label: Windows version
-      placeholder: "Windows 11 24H2"
+      label: Operating system
+      placeholder: "Windows 11 24H2, macOS 15, Ubuntu 24.04…"
     validations:
       required: true
   - type: textarea

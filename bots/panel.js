@@ -131,7 +131,7 @@ function swatches(view, current, onPick) {
         border: (current ?? "").toLowerCase() === hex ? "border-strong" : "border-weak",
         role: "button",
         focusable: true,
-        label: hex,
+        label: deps.t("config.color") + " " + hex,
         onPress: () => {
           onPick(hex);
         },
@@ -456,39 +456,54 @@ function chatButton(view, bot) {
 }
 
 function header(view, bot) {
-  return Sprite.memo(view, "panel:head:" + bot.id, deps.version() + "|" + deps.animVersion(), () => headerBody(view, bot));
-}
-
-function headerBody(view, bot) {
-  const [live, age, blend] = deps.animation(bot);
+  const [live] = deps.animation(bot);
   const forced = previewState.get(bot.id);
   const state = forced != null && forced !== "" ? forced : live;
-  return ui.row(HEAD, [
-    Sprite.node({
-      key: "preview",
-      owner: "panel:" + bot.id,
-      avatar: bot.avatarId,
-      material: bot.material ?? "solid",
-      color: bot.color,
-      state,
-      age,
-      blend: state === live ? blend : undefined,
-      size: 64,
-      t: clock(),
-      pad: 4,
-      label: bot.name,
-    }),
-    ui.col({ grow: 1, minW: 0, gap: 2 }, [
-      ui.text(bot.name, { size: 16, weight: "semibold", color: "text-strong", truncate: true }),
-      ui.text(
-        bot.description && bot.description !== "" && bot.description !== bot.name
-          ? bot.description
-          : deps.t("status." + live),
-        { ...MUTED, color: "text-weak" }, // the bot's own title: readable over a dark wallpaper too
-      ),
-    ]),
-    deps.call ? callButton(view, bot) : chatButton(view, bot),
-  ]);
+  // Only the avatar follows the animation tick; the name, status and action keep their nodes between frames.
+  const sprite = Sprite.memo(
+    view,
+    "panel:head-sprite:" + bot.id,
+    [bot.id, bot.avatarId ?? "", bot.material ?? "solid", bot.color ?? "", state, live, bot.name ?? "", String(deps.animVersion())].join("|"),
+    () => {
+      const [, age, blend] = deps.animation(bot);
+      return Sprite.node({
+        key: "preview",
+        owner: "panel:" + bot.id,
+        avatar: bot.avatarId,
+        material: bot.material ?? "solid",
+        color: bot.color,
+        state,
+        age,
+        blend: state === live ? blend : undefined,
+        size: 64,
+        t: clock(),
+        pad: 4,
+        label: bot.name,
+      });
+    },
+  );
+  const title = view.Memo(
+    "panel:head-title:" + bot.id,
+    [deps.version(), bot.id, bot.name ?? "", bot.description ?? "", live].join("|"),
+    () =>
+      ui.col({ grow: 1, minW: 0, gap: 2 }, [
+        ui.text(bot.name, { size: 16, weight: "semibold", color: "text-strong", truncate: true }),
+        ui.text(
+          bot.description && bot.description !== "" && bot.description !== bot.name
+            ? bot.description
+            : deps.t("status." + live),
+          { ...MUTED, color: "text-weak" }, // the bot's own title: readable over a dark wallpaper too
+        ),
+      ]),
+  );
+  const action = deps.call
+    ? callButton(view, bot)
+    : view.Memo(
+        "panel:head-chat:" + bot.id,
+        [deps.version(), bot.id, bot.sessionId != null ? "1" : "0", bot.name ?? ""].join("|"),
+        () => chatButton(view, bot),
+      );
+  return ui.row(HEAD, [sprite, title, action]);
 }
 
 function profile(view, bot, ed) {
@@ -905,7 +920,7 @@ function templateSection(bot) {
   ]);
 }
 
-function memoryRows(bot, query) {
+function memoryRows(view, bot, query) {
   const items = [];
   const memories = bot.memories ?? [];
   for (let index = memories.length - 1; index >= 0; index--) {
@@ -934,16 +949,17 @@ function memoryRows(bot, query) {
               deps.editMemory(bot.id, memory.id, { essential: event.checked === true });
             },
           }),
-          ui.iconButton({
-            key: "delete",
-            icon: "trash",
-            variant: "ghost",
-            label: deps.t("memory.delete"),
-            help: deps.t("memory.delete"),
-            onPress: () => {
+          confirmButton(
+            view,
+            "delete-memory-" + bot.id + "-" + memory.id,
+            deps.t("memory.delete"),
+            deps.t("confirm.remove"),
+            "ghost",
+            false,
+            async () => {
               deps.editMemory(bot.id, memory.id, undefined);
             },
-          }),
+          ),
         ]),
       );
     }
@@ -958,7 +974,7 @@ function memorySection(view, bot, ed) {
   const query = Model.trim(ed.search.Text()).toLowerCase();
   const memories = bot.memories ?? [];
   // Apart from the fields beside it: a keystroke in one of them builds the section, not up to hundreds of rows.
-  const rows = view.Memo("memories:" + bot.id, deps.version() + "|" + query, () => memoryRows(bot, query));
+  const rows = view.Memo("memories:" + bot.id, deps.version() + "|" + query, () => memoryRows(view, bot, query));
   const add = async () => {
     const text = Model.trim(ed.memory.Text());
     if (text !== "") {
@@ -1938,10 +1954,6 @@ function legacyNotice(view, bot) {
 // The panel's pages, as Rakazo's bot panel views (settings, routines) and OpenBot's agent settings tabs.
 const TABS = ["profile", "behavior", "memory", "routines", "team", "chat"];
 
-// The call tab is last and only listed when init.js passed the optional call module (call/ loaded and answered).
-function tabsFor() {
-  return TABS;
-}
 let currentTab = "profile";
 
 // The text fields each tab draws: a memo around a field needs its version (view.js editorsVersion).
@@ -1984,7 +1996,7 @@ function render(view, bot, props) {
 
 function panelBody(view, bot, ed, read) {
   const tabs = [];
-  for (const id of tabsFor()) {
+  for (const id of TABS) {
     tabs.push(
       ui.button({
         key: id,

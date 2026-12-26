@@ -1,0 +1,41 @@
+{
+  "name": "rune-bots",
+  "version": "0.13.4",
+  "description": "Persistent bots built on OpenCode agents: one continuous chat, avatars, routines and memory.",
+  "license": "MIT",
+  "author": "anak1n-twelf",
+  "homepage": "https://github.com/anak1n-twelf/rune-bots#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/anak1n-twelf/rune-bots.git"
+  },
+  "bugs": {
+    "url": "https://github.com/anak1n-twelf/rune-bots/issues"
+  },
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "opencode-desktop",
+    "gui-plugin",
+    "bots",
+    "agents",
+    "memory",
+    "avatars"
+  ],
+  "exports": {
+    "./gui-experimental": "./bots/plugin.toml"
+  },
+  "files": [
+    "bots",
+    "!bots/test",
+    "!bots/**/test",
+    "!bots/**/*.test.*"
+  ],
+  "scripts": {
+    "verify": "node dev/verify.mjs",
+    "test": "node --test bots/test/*.test.js bots/call/test/*.test.mjs bots/remote-server/companion.test.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

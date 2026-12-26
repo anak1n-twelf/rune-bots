@@ -52,6 +52,31 @@ const Bloub = require("./bloub");
 
 const M = {};
 
+// Templates are untrusted JSON: their color is interpolated into SVG/YAML and their material indexes the avatar
+// dressers, so only an opaque #rrggbb and a known material may pass through.
+let templateMaterials = null;
+function validTemplateColor(value) {
+  return typeof value === "string" && /^#[0-9a-fA-F]{6}$/.test(value) ? value : "";
+}
+function validTemplateMaterial(value, fallback) {
+  if (typeof value === "string") {
+    if (templateMaterials === null) {
+      try {
+        const Avatar = require("./avatar");
+        templateMaterials = Array.isArray(Avatar.MATERIALS)
+          ? Avatar.MATERIALS
+          : ["flat", "solid", "glass", "fuzzy", "metal"];
+      } catch (e) {
+        templateMaterials = ["flat", "solid", "glass", "fuzzy", "metal"];
+      }
+    }
+    if (templateMaterials.includes(value)) {
+      return value;
+    }
+  }
+  return fallback;
+}
+
 // The Open Bot Avatar rigs the plugin carries (MIT, Dominik Scholz); the same ids as oba_rigs.js.
 M.AVATARS = [
   "cat", "ghost", "book", "brain", "rocket", "star", "cloud", "shield", "bunny", "camera", "palette", "witch-hat",
@@ -1175,8 +1200,8 @@ M.buildTemplate = function buildTemplate(bot, knowledgeDocs, ownSkills) {
       description: M.oneLine(bot.description ?? "").slice(0, 240),
       instructions: String(bot.instructions ?? "").slice(0, 32000),
       avatarId: typeof bot.avatarId === "string" ? bot.avatarId : "cat",
-      material: typeof bot.material === "string" ? bot.material : "solid",
-      color: typeof bot.color === "string" ? bot.color : "",
+      material: validTemplateMaterial(bot.material, "solid"),
+      color: validTemplateColor(bot.color),
       base: bot.base === "plan" ? "plan" : "build",
       permission: bot.permission === "readonly" || bot.permission === "full" ? bot.permission : "ask",
       skillsMode: bot.skillsMode === "selected" ? "selected" : "all",
@@ -1239,8 +1264,8 @@ M.parseTemplate = function parseTemplate(raw) {
     description: M.oneLine(t.description ?? "").slice(0, 240),
     instructions: String(t.instructions ?? "").slice(0, 32000),
     avatarId: M.isAvatar(t.avatarId) ? t.avatarId : "cat",
-    material: typeof t.material === "string" ? t.material : "solid",
-    color: typeof t.color === "string" ? t.color : "",
+    material: validTemplateMaterial(t.material, "solid"),
+    color: validTemplateColor(t.color),
     base: t.base === "plan" ? "plan" : "build",
     permission: t.permission === "readonly" ? "readonly" : "ask", // never auto-escalate imported templates to "full"
     skillsMode: t.skillsMode === "selected" || ownSkills.length > 0 ? "selected" : "all",

@@ -3,3 +3,11 @@ Thumbs.db
 .DS_Store
 bots-*.zip
 .superpowers/
+bots/call/.env
+bots/call/callsettings.json
+bots/call/jobs.json
+bots/call/calls/
+bots/call/.env
+bots/call/callsettings.json
+bots/call/jobs.json
+bots/call/calls/

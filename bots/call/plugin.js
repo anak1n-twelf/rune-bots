@@ -8,9 +8,10 @@
 // the call folder is resolved from this module's location (`__dirname`, else `module.filename`), which the JS runtime
 // normally provides; without either one the feature reports "could not find the call folder" instead of guessing.
 //
-// The child's environment carries the two ports and the per-window bridge token, and nothing else: the provider keys
-// and agent ids live in call/.env, which call/lib/config.mjs loads itself when the server starts. No key ever travels
-// through this module.
+// The child's environment carries the two ports, the per-window bridge token and the plugin data folder where the
+// call server keeps its keys and settings, and nothing else: the provider keys and agent ids live in .env inside
+// that data folder, which call/lib/config.mjs loads itself when the server starts. No key ever travels through this
+// module.
 
 function dirOf(filename) {
 	const text = String(filename);
@@ -252,6 +253,16 @@ function create(ctx, deps) {
 
 	// The child's environment: the two ports and, when the window has one, the bridge token. The provider keys are not
 	// here on purpose: call/.env holds them and the server loads that file.
+	function pluginDataDir() {
+		const app = service("App");
+		try {
+			const value = app != null && typeof app.PluginDataDir === "function" ? app.PluginDataDir() : null;
+			return typeof value === "string" && value !== "" ? joinPath(value, "call") : null;
+		} catch (e) {
+			return null;
+		}
+	}
+
 	function callEnv(page, serve) {
 		const out = { PORT: String(page), OPENCODE_SERVE_PORT: String(serve) };
 		let token = null;
@@ -262,6 +273,12 @@ function create(ctx, deps) {
 		}
 		if (typeof token === "string" && token !== "") {
 			out.BRIDGE_TOOL_TOKEN = token;
+		}
+		// Keys and settings live in the plugin's data folder, so an update of the plugin folder keeps them
+		// (call/lib/config.mjs copies an older call/.env and callsettings.json there once).
+		const data = pluginDataDir();
+		if (data != null) {
+			out.BOTS_CALL_DATA_DIR = data;
 		}
 		return out;
 	}

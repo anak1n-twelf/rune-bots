@@ -1,0 +1,50 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      - name: Verify and test
+        run: |
+          node dev/verify.mjs
+          node --test bots/test/*.test.js bots/call/test/*.test.mjs bots/remote-server/companion.test.mjs
+
+      - name: Build the zip and the notes
+        run: |
+          ver=$(node -p 'require("./package.json").version')
+          [ "v$ver" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME does not match package.json $ver"; exit 1; }
+          git archive --format=zip -o "bots-$ver.zip" HEAD bots
+          {
+            echo "Install or update in OpenCode Desktop (contract 1.22):"
+            echo
+            echo '```'
+            echo "opencode plugin add github:${GITHUB_REPOSITORY}#main"
+            echo '```'
+            echo
+            awk -v v="$ver" '
+              $0 ~ "^## \\[?" v "\\]?([ ]|$)" { on = 1; next }
+              on && /^## / { exit }
+              on { print }
+            ' bots/CHANGELOG.md
+          } > notes.md
+          echo "VER=$ver" >> "$GITHUB_ENV"
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "bots-$VER.zip" --title "Bots $VER" --notes-file notes.md --generate-notes --verify-tag

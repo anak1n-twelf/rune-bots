@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased
+
+- **Installable package and release checks:** root `package.json` exports `./gui-experimental` → `bots/plugin.toml`, and
+  `dev/verify.mjs` checks the package, manifest version and contract, JS syntax, locale key parity and the plugin files.
+  CI runs every test suite (plugin, voice calls and remote companion) and a tag workflow builds the release notes from
+  this changelog.
+- **Template validation:** imported `.bot.json` templates and exports only accept an opaque `#rrggbb` colour and a known
+  material, so untrusted template data cannot inject markup into generated SVG or YAML.
+- **Call keys and settings outside the plugin folder:** the call server stores `.env`, `callsettings.json` and
+  `jobs.json` under the plugin data folder (`BOTS_CALL_DATA_DIR`), copying older files once. Call keys no longer
+  disappear when the plugin folder is replaced; `.gitignore` covers the old locations too.
+- **Voice bridge and call summaries:** the per-window bridge token reaches the call server, and the end-of-call
+  summary prompts live in both locale files instead of being hard-coded in Spanish. A rejected floating window falls
+  back with the `default` toast variant.
+- **Quieter background work:** memory review pauses while the window is hidden and backs off remote sessions that show
+  no new messages; one agent invalidation covers a whole prompt-flush batch; unchanged agent/memory packs skip the
+  write process; bot-to-bot waits wake on session events and back off during late replies; sidebar hover cells and
+  call/agent list loads deduplicate redraws and ignore stale responses.
+- **Consistency and accessibility:** a bot whose session creation fails stays registered like a folder failure instead
+  of leaving orphaned files; template pages removed dead tab indirection; memory deletion asks for confirmation;
+  colour swatches have descriptive accessible labels.
+- **Docs and branding:** READMEs, privacy, security, contributing, call guides and remote companion docs describe Bots
+  for OpenCode Desktop, its packaging, voice calls, data locations and current context thresholds. Spanish locale
+  strings that were still English or named the old app are translated.
+
 ## 0.13.4 - 2026-12-24
 
 - **EdgeDock is back where its program is installed:** the setting, the command and the automatic start appear only when `EdgeDock.Bots.v2.exe` is in the Bots data folder. The program is not part of the download, so everyone else sees nothing about it.

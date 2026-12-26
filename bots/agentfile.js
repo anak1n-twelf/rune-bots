@@ -17,6 +17,9 @@ let home = undefined;
 let platform = undefined;
 // The resolved config folder for F.memoryDir, which cannot yield.
 let configRoot = undefined;
+// Last content written per agent id, kept in memory: an unchanged pack or agent file skips the write process.
+let writtenPack = {};
+let writtenAgent = {};
 
 const POSIX_HOME = "printf '%s' \"$HOME\"";
 const POSIX_CONFIG = "printf '%s' \"${XDG_CONFIG_HOME:-$HOME/.config}/opencode\"";
@@ -208,6 +211,8 @@ F.setRemote = function setRemote(cfg) {
   // cached VPS home/config paths must not keep building paths for local writes.
   home = undefined;
   configRoot = undefined;
+  writtenPack = {};
+  writtenAgent = {};
 };
 
 F.isRemote = function isRemote() {
@@ -356,6 +361,44 @@ function runStdin(process, script, env, input) {
   return run(process, script, env, input, 30);
 }
 
+// Files the last write would leave behind in topics/ (only useful in a Node test run; other hosts answer false).
+function staleTopicOnDisk(bot) {
+  try {
+    if (typeof require !== "function") {
+      return false;
+    }
+    const fs = require("node:fs");
+    if (typeof configRoot !== "string" || configRoot === "") {
+      return false;
+    }
+    const sep = configRoot.includes("\\") ? "\\" : "/";
+    const dir = configRoot + sep + "bots" + sep + bot.agentId + sep + "topics";
+    if (!fs.existsSync(dir)) {
+      // Missing in the Node check usually means the host path is not visible to Node (for example sh under Windows):
+      // let the write run rather than skipping a cleanup we cannot verify.
+      return true;
+    }
+    const expected = {};
+    for (const memory of bot.memories ?? []) {
+      if (memory != null && typeof memory.topic === "string" && memory.topic !== "") {
+        const file = Model.topicFileName(memory.topic);
+        if (file !== Model.HANDOFF_FILE && file !== Model.OPEN_WORK_FILE) {
+          expected[file] = true;
+        }
+      }
+    }
+    if (Model.trim(bot.handoff ?? "") !== "") {
+      expected[Model.HANDOFF_FILE] = true;
+    }
+    if ((bot.openWork ?? []).length > 0) {
+      expected[Model.OPEN_WORK_FILE] = true;
+    }
+    return fs.readdirSync(dir).some((name) => name.endsWith(".md") && expected[name] !== true);
+  } catch (e) {
+    return false;
+  }
+}
+
 // The user's config folder. F.home also fills configRoot so the synchronous memoryDir sees the XDG override.
 F.configDir = async function configDir(process) {
   if (remote != null) {
@@ -423,25 +466,37 @@ F.write = async function write(process, bot, main, options) {
   if (!validAgentId(bot.agentId)) {
     return "invalid agent id";
   }
+  const owned = bot.owned === true;
+  const pack = Model.writePack(bot);
   if (remote != null) {
     const info = await F.remoteInfo();
     if (info == null) {
       return "remote bots server unreachable";
     }
     configRoot = info.configDir;
-    const [err] = await remoteCall("POST", "/write-pack", { botId: bot.agentId, pack: Model.writePack(bot) });
-    if (err != null) {
-      return err;
+    let agentText = null;
+    let tooLarge = false;
+    if (owned) {
+      agentText = Model.agentMarkdown(bot, F.memoryDir(process, bot.agentId), main, options);
+      tooLarge = Utf8.byteLength(agentText) > 512000;
     }
-    if (bot.owned === true) {
-      const text = Model.agentMarkdown(bot, F.memoryDir(process, bot.agentId), main, options);
-      if (Utf8.byteLength(text) > 512000) {
-        return "agent prompt is too large";
+    const packChanged = writtenPack[bot.agentId] !== pack;
+    const agentChanged = owned && !tooLarge && writtenAgent[bot.agentId] !== agentText;
+    if (packChanged) {
+      const [err] = await remoteCall("POST", "/write-pack", { botId: bot.agentId, pack });
+      if (err != null) {
+        return err;
       }
-      const [agentErr] = await remoteCall("POST", "/write-agent", { agentId: bot.agentId, contentBase64: Model.base64(text) });
-      return agentErr;
+      writtenPack[bot.agentId] = pack;
     }
-    return undefined;
+    if (agentChanged) {
+      const [agentErr] = await remoteCall("POST", "/write-agent", { agentId: bot.agentId, contentBase64: Model.base64(agentText) });
+      if (agentErr != null) {
+        return agentErr;
+      }
+      writtenAgent[bot.agentId] = agentText;
+    }
+    return tooLarge ? "agent prompt is too large" : undefined;
   }
   await F.home(process);
   const isWindows = (await F.platform(process)) === "windows";
@@ -453,23 +508,41 @@ F.write = async function write(process, bot, main, options) {
     }
     env.CONFIG_DIR = configRoot;
   }
-  let pack = Model.writePack(bot);
+  let agentText = null;
   let tooLarge = false;
-  if (bot.owned === true) {
-    const text = Model.agentMarkdown(bot, F.memoryDir(process, bot.agentId), main, options);
-    tooLarge = Utf8.byteLength(text) > 512000;
-    if (!tooLarge) {
-      pack += "\nAGENT\t" + Model.base64(text);
-    }
+  if (owned) {
+    agentText = Model.agentMarkdown(bot, F.memoryDir(process, bot.agentId), main, options);
+    tooLarge = Utf8.byteLength(agentText) > 512000;
   }
-  const [err] = await runStdin(process, isWindows ? WRITE : POSIX_WRITE, env, pack);
-  return err ?? (tooLarge ? "agent prompt is too large" : undefined);
+  const packChanged = writtenPack[bot.agentId] !== pack;
+  const agentWrite = owned && !tooLarge && writtenAgent[bot.agentId] !== agentText;
+  if (!packChanged && !agentWrite && !staleTopicOnDisk(bot)) {
+    // Same content as the last successful write: skip the process instead of rewriting identical files.
+    return tooLarge ? "agent prompt is too large" : undefined;
+  }
+  let input = pack;
+  if (agentWrite) {
+    input += "\nAGENT\t" + Model.base64(agentText);
+  }
+  const [err] = await runStdin(process, isWindows ? WRITE : POSIX_WRITE, env, input);
+  if (err != null) {
+    return err;
+  }
+  if (packChanged) {
+    writtenPack[bot.agentId] = pack;
+  }
+  if (agentWrite) {
+    writtenAgent[bot.agentId] = agentText;
+  }
+  return tooLarge ? "agent prompt is too large" : undefined;
 };
 
 F.remove = async function remove(process, agentId) {
   if (!validAgentId(agentId)) {
     return "invalid agent id";
   }
+  delete writtenPack[agentId];
+  delete writtenAgent[agentId];
   if (remote != null) {
     const [err] = await remoteCall("POST", "/remove", { agentId });
     return err;
