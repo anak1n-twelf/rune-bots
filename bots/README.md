@@ -195,7 +195,7 @@ if (Test-Path -LiteralPath $old) {
     foreach ($f in '.env','callsettings.json','projects.json','jobs.json') {
       $from = Join-Path $src $f
       $to = Join-Path $dst $f
-      if ((Test-Path -LiteralPath $from -PathType Leaf) -and -not (Test-Path -LiteralPath $to)) { Copy-Item -LiteralPath $from -Destination $to }
+      if ((Test-Path -LiteralPath $from -PathType Leaf) -and -not (Test-Path -LiteralPath $to)) { Copy-Item -LiteralPath $from -Destination "$to.tmp" -Force; Move-Item -LiteralPath "$to.tmp" -Destination $to }
     }
   }
   Remove-Item -LiteralPath $old -Recurse -Force
@@ -212,7 +212,7 @@ if [ -d "$old" ] && [ ! -L "$old" ]; then
   if [ -d "$old/call" ]; then
     mkdir -p "$data/plugin-data/bots"
     for f in .env callsettings.json projects.json jobs.json; do
-      if [ -f "$old/call/$f" ] && [ ! -e "$data/plugin-data/bots/$f" ]; then cp -p "$old/call/$f" "$data/plugin-data/bots/$f" || ok=0; fi
+      if [ -f "$old/call/$f" ] && [ ! -e "$data/plugin-data/bots/$f" ]; then { cp -p "$old/call/$f" "$data/plugin-data/bots/$f.tmp" && mv -f "$data/plugin-data/bots/$f.tmp" "$data/plugin-data/bots/$f"; } || ok=0; fi
     done
   fi
   if [ "$ok" = 1 ]; then rm -rf "$old"; else echo "copy failed; kept $old" >&2; fi
@@ -254,7 +254,7 @@ Source: https://github.com/anak1n-twelf/rune-bots (branch main)
        foreach ($f in '.env','callsettings.json','projects.json','jobs.json') {
          $from = Join-Path $src $f
          $to = Join-Path $dst $f
-         if ((Test-Path -LiteralPath $from -PathType Leaf) -and -not (Test-Path -LiteralPath $to)) { Copy-Item -LiteralPath $from -Destination $to }
+         if ((Test-Path -LiteralPath $from -PathType Leaf) -and -not (Test-Path -LiteralPath $to)) { Copy-Item -LiteralPath $from -Destination "$to.tmp" -Force; Move-Item -LiteralPath "$to.tmp" -Destination $to }
        }
      }
    If the copy fails, stop and show me the error without deleting anything. Only after it succeeds, remove

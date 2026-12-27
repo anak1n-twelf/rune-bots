@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.13.5 - 2026-12-27
+
+- **Install with one command:** `opencode plugin add github:anak1n-twelf/rune-bots#main`. The zip still works.
+- **Voice keys and call settings survive updates:** they now live in the plugin data folder instead of the plugin folder. Existing ones are copied there the first time the call server starts, and files already there are never overwritten.
+- **Safer move from a zip to the package:** the README commands copy each file under a temporary name first, so an interrupted copy is never taken for a finished one before the old folder is removed.
+
 ## 0.13.4 - 2026-12-24
 
 - **EdgeDock is back where its program is installed:** the setting, the command and the automatic start appear only when `EdgeDock.Bots.v2.exe` is in the Bots data folder. The program is not part of the download, so everyone else sees nothing about it.
