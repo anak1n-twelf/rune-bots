@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.13.6 - 2026-12-27
+
+- **Imported templates are checked:** a `.bot.json` from someone else can only bring a plain `#rrggbb` colour and a material Bots knows. Anything else becomes the default look.
+- **Deleting a memory asks first:** the trash button turns into **Press again to remove** for four seconds, like the other deletions.
+- **A bot is no longer lost when its first chat fails:** it stays in the list with its files, and opening it tries again. Before, the files were written and the bot did not appear.
+- **The call summary follows your language:** the text sent to the chat after a voice call was always in Spanish. It now uses the interface language, and the card uses the language of the call.
+- **Colour swatches have a name** for screen readers.
+
 ## 0.13.5 - 2026-12-27
 
 - **Install with one command:** `opencode plugin add github:anak1n-twelf/rune-bots#main`. The zip still works.

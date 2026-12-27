@@ -52,6 +52,15 @@ const Bloub = require("./bloub");
 
 const M = {};
 
+// A template comes from someone else's file: its colour ends up inside SVG and YAML text and its material picks a
+// drawing function, so only a plain #rrggbb and a known material pass.
+function templateColor(value) {
+  return typeof value === "string" && /^#[0-9a-fA-F]{6}$/.test(value) ? value : "";
+}
+function templateMaterial(value) {
+  return require("./avatar").MATERIALS.includes(value) ? value : "solid";
+}
+
 // The Open Bot Avatar rigs the plugin carries (MIT, Dominik Scholz); the same ids as oba_rigs.js.
 M.AVATARS = [
   "cat", "ghost", "book", "brain", "rocket", "star", "cloud", "shield", "bunny", "camera", "palette", "witch-hat",
@@ -1175,8 +1184,8 @@ M.buildTemplate = function buildTemplate(bot, knowledgeDocs, ownSkills) {
       description: M.oneLine(bot.description ?? "").slice(0, 240),
       instructions: String(bot.instructions ?? "").slice(0, 32000),
       avatarId: typeof bot.avatarId === "string" ? bot.avatarId : "cat",
-      material: typeof bot.material === "string" ? bot.material : "solid",
-      color: typeof bot.color === "string" ? bot.color : "",
+      material: templateMaterial(bot.material),
+      color: templateColor(bot.color),
       base: bot.base === "plan" ? "plan" : "build",
       permission: bot.permission === "readonly" || bot.permission === "full" ? bot.permission : "ask",
       skillsMode: bot.skillsMode === "selected" ? "selected" : "all",
@@ -1239,8 +1248,8 @@ M.parseTemplate = function parseTemplate(raw) {
     description: M.oneLine(t.description ?? "").slice(0, 240),
     instructions: String(t.instructions ?? "").slice(0, 32000),
     avatarId: M.isAvatar(t.avatarId) ? t.avatarId : "cat",
-    material: typeof t.material === "string" ? t.material : "solid",
-    color: typeof t.color === "string" ? t.color : "",
+    material: templateMaterial(t.material),
+    color: templateColor(t.color),
     base: t.base === "plan" ? "plan" : "build",
     permission: t.permission === "readonly" ? "readonly" : "ask", // never auto-escalate imported templates to "full"
     skillsMode: t.skillsMode === "selected" || ownSkills.length > 0 ? "selected" : "all",

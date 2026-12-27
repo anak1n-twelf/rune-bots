@@ -131,7 +131,7 @@ function swatches(view, current, onPick) {
         border: (current ?? "").toLowerCase() === hex ? "border-strong" : "border-weak",
         role: "button",
         focusable: true,
-        label: hex,
+        label: deps.t("config.color") + " " + hex,
         onPress: () => {
           onPick(hex);
         },
@@ -378,11 +378,14 @@ function options(prefix, ids) {
 // A destructive action asks twice: the first press arms the button for 4 s, the second runs it. Defined before every
 // section that uses it: a function declared further down is not in scope at render time (nil).
 const armed = new Map();
-function confirmButton(view, key, text, confirm, variant, disabled, run) {
+// With `icon` it is that icon until the first press, then the button that asks.
+function confirmButton(view, key, text, confirm, variant, disabled, run, icon) {
   const ready = armed.has(key) && clock() - armed.get(key) < 4;
-  return ui.button({
+  const look = icon != null && !ready ? { icon, label: text, help: text } : { text: ready ? confirm : text };
+  const build = icon != null && !ready ? ui.iconButton : ui.button;
+  return build({
     key,
-    text: ready ? confirm : text,
+    ...look,
     variant: ready ? "danger" : variant,
     disabled,
     onPress: async () => {
@@ -905,7 +908,7 @@ function templateSection(bot) {
   ]);
 }
 
-function memoryRows(bot, query) {
+function memoryRows(view, bot, query) {
   const items = [];
   const memories = bot.memories ?? [];
   for (let index = memories.length - 1; index >= 0; index--) {
@@ -934,16 +937,9 @@ function memoryRows(bot, query) {
               deps.editMemory(bot.id, memory.id, { essential: event.checked === true });
             },
           }),
-          ui.iconButton({
-            key: "delete",
-            icon: "trash",
-            variant: "ghost",
-            label: deps.t("memory.delete"),
-            help: deps.t("memory.delete"),
-            onPress: () => {
-              deps.editMemory(bot.id, memory.id, undefined);
-            },
-          }),
+          confirmButton(view, "forget-" + bot.id + "-" + memory.id, deps.t("memory.delete"), deps.t("confirm.remove"), "ghost", false, () => {
+            deps.editMemory(bot.id, memory.id, undefined);
+          }, "trash"),
         ]),
       );
     }
@@ -958,7 +954,7 @@ function memorySection(view, bot, ed) {
   const query = Model.trim(ed.search.Text()).toLowerCase();
   const memories = bot.memories ?? [];
   // Apart from the fields beside it: a keystroke in one of them builds the section, not up to hundreds of rows.
-  const rows = view.Memo("memories:" + bot.id, deps.version() + "|" + query, () => memoryRows(bot, query));
+  const rows = view.Memo("memories:" + bot.id, deps.version() + "|" + query, () => memoryRows(view, bot, query));
   const add = async () => {
     const text = Model.trim(ed.memory.Text());
     if (text !== "") {

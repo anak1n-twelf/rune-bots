@@ -1260,11 +1260,12 @@ module.exports = plugin.defineWindow((ctx) => {
 			bot.directory = directory;
 			const [sessionId, err] = await Chat.createSession(deps, id, directory);
 			if (err != null || sessionId == null) {
+				// As with the folder above: its files are written, so it is kept, and opening it asks for the chat again.
 				fail(err ?? t("toast.noSession"));
-				return null;
+			} else {
+				await Chat.renameSession(deps, sessionId, spec.name);
+				bot.sessionId = sessionId;
 			}
-			await Chat.renameSession(deps, sessionId, spec.name);
-			bot.sessionId = sessionId;
 		}
 		markBotOwner(bot, bot.sessionId);
 		const nextBots = { ...getBots() };
@@ -2973,35 +2974,9 @@ module.exports = plugin.defineWindow((ctx) => {
 		// chips...), so the summary turn never depends on a `rune-ui` skill being installed. With the skill
 		// missing, a bot once went hunting for it across disk and hung the run mid-summary (2026-12-09);
 		// the no-tools instruction in the note is the guard. Keep the template in sync with the host skill.
-		const uiNote = [
-			"",
-			"",
-			"Antes de la transcripcion, incluye exactamente un bloque ```ui con el resumen visual de la llamada (outline nativo de Rune). Escribelo directamente con esta plantilla: NO cargues skills, NO uses herramientas ni leas archivos para buscar la sintaxis de ui; ya la tienes aqui. Rellena solo los textos <entre comillas angulares> y los datos kv; un item por punto acordado o pendiente; maximo 30 lineas; hijos indentados con 2 espacios; no inventes colores ni tamanos, el tono va solo entre llaves {done|proposal|risk|working}.",
-			"```ui",
-			"box Llamada de voz",
-			"  item {done} <punto acordado o hecho>",
-			"  item {proposal} <pendiente, si hay>",
-			"  kv Duracion: <duracion>",
-			"  kv Proveedor: <proveedor>",
-			"  chips voz, resumen",
-			"```",
-			"Despues, el resumen en prosa (2-3 puntos) y la transcripcion literal en cita.",
-		].join("\n");
 		// With the BetterUI plugin running (it provides the "betterui" contract), the summary is a BetterUI card
-		// instead: a hidden <!--betterui --> comment the chat doesn't show, drawn as a native card under the reply,
-		// with suggestion chips to carry on. Rune UI keeps its ```ui fences either way, so both live side by side.
-		const betterNote = [
-			"",
-			"",
-			"Antes de la transcripcion, incluye exactamente un comentario oculto <!--betterui ... --> con el resumen visual de la llamada (BetterUI). Escribelo directamente con esta plantilla: NO cargues skills, NO uses herramientas ni leas archivos para buscar la sintaxis; ya la tienes aqui. Rellena solo los textos <entre comillas angulares>; un Event por punto acordado o hecho (tono \"success\") o pendiente (tono \"warning\"); 2 o 3 sugerencias cortas para seguir la conversacion; nunca uses comillas dobles dentro de un texto; cada linea es `nombre = ...`; nada de Markdown dentro del comentario.",
-			"<!--betterui",
-			`root = Card("Llamada de voz", "${dur} · ${entry.provider || "voice"}", "chat", [points, facts, next])`,
-			"points = Timeline([Event(\"<punto acordado o hecho>\", \"\", \"<detalle breve>\", \"success\"), Event(\"<pendiente, si hay>\", \"\", \"\", \"warning\")])",
-			`facts = KeyValue([["Duracion", "${dur}"], ["Proveedor", "${entry.provider || "voice"}"], ["Tema", "<tema en 2-4 palabras>"]])`,
-			"next = Suggestions([\"<siguiente pregunta util>\", \"<otra>\"])",
-			"-->",
-			"Despues, la transcripcion literal en cita. No repitas el resumen en prosa: la tarjeta ya lo muestra.",
-		].join("\n");
+		// instead: a hidden <!--betterui --> comment the chat doesn't show, drawn as a native card under the reply.
+		// Both templates and the prompts are in the locale files (call.summary.*).
 		let better = false;
 		try {
 			const contracts = ctx.GetService("Contracts");
@@ -3009,24 +2984,25 @@ module.exports = plugin.defineWindow((ctx) => {
 		} catch (e) {
 			better = false;
 		}
-		const note = better ? betterNote : uiNote;
+		const provider = entry.provider || "voice";
+		const note = "\n\n" + t(better ? "call.summary.betterNote" : "call.summary.uiNote", { dur, provider });
 		const lines = Array.isArray(entry.transcript) ? entry.transcript : [];
 		const file = typeof entry.transcriptFile === "string" && entry.transcriptFile !== "" ? entry.transcriptFile : "";
 		const card = typeof entry.cardFile === "string" && entry.cardFile !== "" ? entry.cardFile : "";
 		let prompt;
 		if (file !== "" && card !== "") {
 			// One line: the chat shows this text as is, so the instructions and template live in the card file.
-			prompt = `📞 Llamada de voz (${dur} · ${entry.provider || "voice"}). Lee "${file}" y "${card}", y responde siguiendo la sección «${better ? "BetterUI" : "Rune UI"}».`;
+			prompt = t("call.summary.promptFiles", { dur, provider, file, card, section: better ? "BetterUI" : "Rune UI" });
 		} else if (file !== "") {
 			// Compact 1-line prompt: the verbatim transcript lives in the bot's own calls/ folder (next to MEMORY.md).
-			prompt = `📞 Llamada de voz (${dur} · ${entry.provider || "voice"}). Lee "${file}" y responde con ${better ? "la tarjeta" : "un resumen breve (2-3 puntos)"} seguido de la transcripción literal en un bloque de cita Markdown.` + note;
+			prompt = t(better ? "call.summary.promptFileCard" : "call.summary.promptFileBrief", { dur, provider, file }) + note;
 		} else if (lines.length > 0) {
 			const formatted = lines
 				.map((item) => `- **${item.who === "you" ? "You" : (bot.name || entry.botName || "Bot")}**: ${String(item.text || "").replace(/\s+/g, " ").trim()}`)
 				.join("\n");
-			prompt = `📞 Llamada de voz (${dur} · ${entry.provider || "voice"}). ${better ? "Resume la llamada en la tarjeta" : "Resume en 2-3 puntos"} y muestra la transcripción:\n\n${formatted}` + note;
+			prompt = t(better ? "call.summary.promptTranscriptCard" : "call.summary.promptTranscriptBrief", { dur, provider }) + "\n\n" + formatted + note;
 		} else {
-			prompt = `📞 Llamada de voz terminada (${dur} · ${entry.provider || "voice"}).`;
+			prompt = t("call.summary.promptDone", { dur, provider });
 		}
 		const err = await Chat.send(deps, fresh.sessionId, prompt);
 		if (err != null) {

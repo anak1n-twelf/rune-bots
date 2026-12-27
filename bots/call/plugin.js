@@ -1,6 +1,6 @@
 "use strict";
 
-const PLUGIN_VERSION = "0.13.5";
+const PLUGIN_VERSION = "0.13.6";
 
 // Node probe used by findDir when the runtime exposes no module path. It picks the call folder that belongs to the
 // running plugin version: a cached package whose package.json version matches (highest generation wins), otherwise a
