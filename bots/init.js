@@ -52,7 +52,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
 	// Pin the file and path backends from the host's OS before any bot write. "App" is absent on older hosts, so guard
 	// the read: each backend then keeps its own PowerShell-first probe as the fallback. setPlatform ignores values it
-	// does not know ("macos", "web"), so those also fall back to the probe.
+	// does not know ("web"), so those also fall back to the probe.
 	let appService = null;
 	let value;
 	try {
@@ -64,6 +64,11 @@ module.exports = plugin.defineWindow((ctx) => {
 	}
 	AgentFile.setPlatform(value);
 	Workspace.setPlatform(value);
+	try {
+		AgentFile.setDialogs(ctx.GetService("Workspace"));
+	} catch (e) {
+		// No Workspace service: Windows has its own dialogs; elsewhere importing and exporting say so.
+	}
 	try {
 		AgentFile.setHttp(ctx.GetService("Http"));
 	} catch (e) {
@@ -2347,17 +2352,11 @@ module.exports = plugin.defineWindow((ctx) => {
 			return false;
 		}
 		const tpl = Model.buildTemplate(bot, docs, Array.isArray(bot.ownSkills) ? bot.ownSkills : []);
-		const [dest, pickErr] = await AgentFile.pickSaveFile(process, bot.id + ".bot.json", t("template.export"));
-		if (pickErr != null) {
-			fail(pickErr);
-			return false;
+		const [saved, saveErr] = await AgentFile.saveTextFile(process, bot.id + ".bot.json", t("template.export"), JSON.stringify(tpl, null, 2));
+		if (saveErr != null) {
+			fail(saveErr);
 		}
-		if (!dest) {
-			return false;
-		}
-		const writeErr = await AgentFile.writeTextFile(process, dest, JSON.stringify(tpl, null, 2));
-		if (writeErr != null) {
-			fail(writeErr);
+		if (!saved) {
 			return false;
 		}
 		toast.Show({ title: t("template.export"), description: t("template.exported", { name: bot.name }), variant: "success" });
@@ -2368,6 +2367,7 @@ module.exports = plugin.defineWindow((ctx) => {
 		const [paths, pickErr] = await AgentFile.pickFiles(process, {
 			title: t("template.import"),
 			filter: "Rune Bot Template (*.bot.json;*.json)|*.bot.json;*.json|All files (*.*)|*.*",
+			extensions: ["json"],
 			multi: false,
 		});
 		if (pickErr != null) {

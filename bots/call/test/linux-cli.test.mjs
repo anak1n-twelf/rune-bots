@@ -17,6 +17,12 @@ assert.equal(defaultCli({ env: { LOCALAPPDATA: local }, platform: 'win32', exist
 assert.equal(defaultCli({ env: { LOCALAPPDATA: local }, platform: 'win32', exists: () => true }), base + '\\OpenCode Rune\\opencode-cli.exe', 'Rune own install is preferred when both desktop apps exist');
 assert.equal(defaultCli({ env: { LOCALAPPDATA: local }, platform: 'win32', exists: () => false }), 'opencode', 'no desktop app: opencode from PATH');
 assert.equal(defaultCli({ env: {}, platform: 'win32', exists: () => true }), 'opencode', 'no LOCALAPPDATA: opencode from PATH');
+const mac = (have) => defaultCli({ env: {}, platform: 'darwin', home: '/Users/x', exists: (p) => have.includes(p) });
+const inApp = '/Applications/OpenCode Dev.app/Contents/Resources/opencode-cli', inHome = '/Users/x' + inApp;
+assert.equal(mac([inHome, inApp, '/Users/x/.opencode/bin/opencode']), inApp, 'the installed app first');
+assert.equal(mac([inHome]), inHome, 'an app in the user folder');
+assert.equal(mac(['/Users/x/.opencode/bin/opencode']), '/Users/x/.opencode/bin/opencode', 'the install script folder');
+assert.equal(mac([]), 'opencode', 'opencode from PATH');
 
 // listModels: a nonexistent CLI resolves to [] instead of throwing/rejecting (the boot code relies on this).
 assert.deepEqual(await listModels('/definitely/not/a/real/opencode-cli-xyz'), [], 'bogus CLI resolves to no models');

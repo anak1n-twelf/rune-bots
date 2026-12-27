@@ -60,11 +60,8 @@ NODE
 # 1. Behavioural tests (the runner always uses the repository's own bots/ tree).
 node "$script_dir/test-platform.js"
 
-# 2. Manifest: exactly Windows and Linux, never macOS.
-require "$plugin_dir/plugin.toml" 'os = ["windows", "linux"]'
-if grep -iF 'macos' "$plugin_dir/plugin.toml" >/dev/null; then
-	fail "plugin.toml must not declare macOS"
-fi
+# 2. Manifest: Windows, Linux and macOS.
+require "$plugin_dir/plugin.toml" 'os = ["windows", "linux", "macos"]'
 
 # 3. The file backend, path helpers and startup wiring are mirrored in both trees.
 for ext in js; do

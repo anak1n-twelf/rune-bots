@@ -260,9 +260,9 @@ async function defaultDownload({ url, method = 'GET', headers = {}, body }) {
   return buf;
 }
 function defaultPlay(file) { // resolves with a stop() once the player has started; the temp file is removed on exit
-  if (process.platform !== 'win32') throw new Error('voice preview plays on Windows only');
+  if (process.platform !== 'win32' && process.platform !== 'darwin') throw new Error('voice preview plays on Windows and macOS only');
   const env = childEnv({ RUNE_PREVIEW_FILE: file });
-  const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-Command', PREVIEW_PS], { env, windowsHide: true, stdio: 'ignore' });
+  const child = process.platform === 'darwin' ? spawn('/usr/bin/afplay', ['-t', '30', file], { env, stdio: 'ignore' }) : spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-Command', PREVIEW_PS], { env, windowsHide: true, stdio: 'ignore' });
   const done = new Promise((ok) => { child.on('exit', ok); child.on('error', ok); });
   return { done, stop: () => { try { child.kill(); } catch {} } };
 }

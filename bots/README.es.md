@@ -6,7 +6,7 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![OpenCode Rune](https://img.shields.io/badge/OpenCode%20Rune-1.22%2B-6f42c1)](https://github.com/anomalyco/opencode-rune)
-[![Platform](https://img.shields.io/badge/platform-Windows%2FLinux-2ea44f)](#compatibilidad)
+[![Platform](https://img.shields.io/badge/platform-Windows%2FLinux%2FmacOS-2ea44f)](#compatibilidad)
 
 [English](README.md) · [Instalación](#instalación) · [Memoria](#cómo-funciona-la-memoria) · [Privacidad](#privacidad)
 
@@ -41,7 +41,7 @@ memoria y rutinas programadas.
 
 **Requisitos**
 
-- **Windows o Linux.** El plugin escribe sus archivos con PowerShell en Windows y con `sh` POSIX en Linux. Arch es la
+- **Windows, Linux o macOS.** El plugin escribe sus archivos con PowerShell en Windows y con `sh` POSIX en Linux y macOS. Arch es la
   distribución Linux de referencia probada; no se bloquean otras distribuciones.
 - **OpenCode Rune 1.22 o posterior.**
 - **Settings › Preferences › Interface layout › Side tabs.** Sin Side tabs no se dibuja la sección Bots.
@@ -278,11 +278,11 @@ ventana, con [Devices.css](https://github.com/picturepan2/devices.css) (MIT).
 - Contrato `1.22`. Las APIs nuevas siguen tras guardas `typeof`/`ctx.contract`, con los fallbacks para hosts antiguos
   que ya existían (slot del sidebar, sesión enrutada, panel).
 - **El árbol JavaScript es el único.** Locales, iconos y stores son comunes.
-- **Windows y Linux.** El agente y la memoria se escriben como el usuario que lanzó Rune, con PowerShell en Windows y
-  `sh` POSIX en Linux. La plataforma que informa el servicio App se fija al arrancar, con una sonda de PowerShell como
+- **Windows, Linux y macOS.** El agente y la memoria se escriben como el usuario que lanzó Rune, con PowerShell en Windows y
+  `sh` POSIX en Linux y macOS. La plataforma que informa el servicio App se fija al arrancar, con una sonda de PowerShell como
   respaldo en los hosts que no la exponen. Arch es la distribución Linux de referencia probada; no se bloquean otras
   distribuciones. Ver [SECURITY.md](https://github.com/anak1n-twelf/rune-bots/blob/main/SECURITY.md). El manifiesto
-  declara ambas plataformas.
+  declara las tres plataformas.
 - Las rutinas dependen de la API experimental de Automations.
 
 ## Privacidad

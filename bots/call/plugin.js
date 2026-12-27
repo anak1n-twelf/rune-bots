@@ -1,6 +1,6 @@
 "use strict";
 
-const PLUGIN_VERSION = "0.13.6";
+const PLUGIN_VERSION = "0.14.0";
 
 // Node probe used by findDir when the runtime exposes no module path. It picks the call folder that belongs to the
 // running plugin version: a cached package whose package.json version matches (highest generation wins), otherwise a
@@ -47,6 +47,12 @@ function dirOf(filename) {
 	const text = String(filename);
 	const cut = Math.max(text.lastIndexOf("/"), text.lastIndexOf("\\"));
 	return cut > 0 ? text.slice(0, cut) : null;
+}
+
+// The app's data folder inside one of the paths it reports. Stable and beta builds add their channel to its name
+// (rune-opencode.stable). Null when the path is not in it.
+function dataRoot(value) {
+	return typeof value === "string" ? /^(.*?[\\/]rune-opencode(?:\.[\w-]+)?)(?:[\\/]|$)/i.exec(value)?.[1] ?? null : null;
 }
 
 function moduleDir() {
@@ -197,9 +203,9 @@ function create(ctx, deps) {
 			} catch (e) {
 				value = null;
 			}
-			const match = typeof value === "string" ? /^(.*?[\\/]rune-opencode)(?:[\\/]|$)/i.exec(value) : null;
-			if (match != null && !roots.includes(match[1])) {
-				roots.push(match[1]);
+			const root = dataRoot(value);
+			if (root != null && !roots.includes(root)) {
+				roots.push(root);
 			}
 		}
 		if (roots.length === 0 || processService == null || typeof processService.RunAsync !== "function") {
@@ -1306,4 +1312,4 @@ function create(ctx, deps) {
 	};
 }
 
-module.exports = { create, locateScript, PLUGIN_VERSION };
+module.exports = { create, dataRoot, locateScript, PLUGIN_VERSION };

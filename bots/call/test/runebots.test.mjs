@@ -100,6 +100,7 @@ buildDb(dbRoutes, {
 });
 process.env.RUNE_OPENCODE_DIR = dbRoutes;
 assert.equal(runeDataDir(), dbRoutes, 'test database in use');
+assert.equal(runeDataDir({ APPDATA: 'C:\\r', RUNE_CALL_DATA_DIR: 'C:\\r\\rune-opencode.stable\\plugin-data\\bots' }), 'C:\\r\\rune-opencode.stable', 'the folder of the running channel');
 process.env.FISH_API_KEY = 'k'; process.env.FISH_AGENT_ID = 'ag-fish';
 const calls = [];
 const fake = http.createServer((req, res) => {

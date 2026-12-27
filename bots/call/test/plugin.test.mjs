@@ -777,6 +777,12 @@ for (const closeOnHangup of [false, true]) {
 	call.stop();
 }
 
+// The data folder of every channel, on every system.
+assert.equal(plugin.dataRoot("C:\\Users\\x\\AppData\\Roaming\\rune-opencode\\plugin-data\\bots"), "C:\\Users\\x\\AppData\\Roaming\\rune-opencode");
+assert.equal(plugin.dataRoot("C:\\Users\\x\\AppData\\Roaming\\rune-opencode.stable\\plugin-data\\bots"), "C:\\Users\\x\\AppData\\Roaming\\rune-opencode.stable");
+assert.equal(plugin.dataRoot("/Users/x/Library/Application Support/rune-opencode.beta/plugin-data/bots"), "/Users/x/Library/Application Support/rune-opencode.beta");
+assert.equal(plugin.dataRoot("/Users/x/Library/Logs/opencode-rune"), null);
+
 // findDir's Node probe picks the call folder for the running version, not by mtime and not a leftover manual copy.
 {
 	const root = mkdtempSync(path.join(tmpdir(), "rune-call-locate-"));

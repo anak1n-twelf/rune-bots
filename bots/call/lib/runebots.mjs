@@ -14,6 +14,9 @@ const cache = new Map(); // "<dbDir>|<agentsDir>" -> { at, bots }
 /** Rune's data directory. RUNE_OPENCODE_DIR overrides it (tests point it at their own temp copy). */
 export function runeDataDir(env = process.env) {
   if (env.RUNE_OPENCODE_DIR) return env.RUNE_OPENCODE_DIR;
+  // The app says where its data is, which also names the channel (rune-opencode.stable).
+  const own = /^(.*[\\/]rune-opencode[^\\/]*)[\\/]plugin-data[\\/][^\\/]+[\\/]?$/.exec(env.RUNE_CALL_DATA_DIR || '')?.[1];
+  if (own) return own;
   if (env.APPDATA) return path.join(env.APPDATA, 'rune-opencode');
   if (process.platform === 'darwin') return path.join(homedir(), 'Library', 'Application Support', 'rune-opencode');
   return path.join(env.XDG_DATA_HOME || path.join(homedir(), '.local', 'share'), 'rune-opencode');

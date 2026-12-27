@@ -7,7 +7,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/anak1n-twelf/rune-bots?label=release)](https://github.com/anak1n-twelf/rune-bots/releases/latest)
 [![OpenCode Rune](https://img.shields.io/badge/OpenCode%20Rune-1.22%2B-6f42c1)](https://github.com/anomalyco/opencode-rune)
-[![Platform](https://img.shields.io/badge/platform-Windows%2FLinux-2ea44f)](bots/README.md#compatibility)
+[![Platform](https://img.shields.io/badge/platform-Windows%2FLinux%2FmacOS-2ea44f)](bots/README.md#compatibility)
 
 [Feature tour](#feature-tour) · [Install](#install) · [Install with an agent](#install-with-an-agent) · [Updating](#updating) · [Repository](#repository-layout) · [Docs](#project-docs) · [Español](bots/README.es.md)
 
@@ -91,7 +91,7 @@ folder) and the sidebar appearance: size, pointer-following eyes and the default
 opencode plugin add github:anak1n-twelf/rune-bots#main
 ```
 
-Requires **Windows or Linux**, **OpenCode Rune 1.22+**, the **Side tabs** layout, and `"automations": true` for
+Requires **Windows, Linux or macOS**, **OpenCode Rune 1.22+**, the **Side tabs** layout, and `"automations": true` for
 routines. With `#main`, OpenCode Desktop checks for updates at startup and every 24 hours, installs them and reloads
 the plugin. On first start, confirm Bots when OpenCode Desktop asks for its capabilities. The package installs the GUI
 plugin and the voice-call runtime in `bots/call/`; voice calls also need Node.js 20+ on PATH (22+ recommended for
@@ -256,7 +256,7 @@ reload in **Settings › Extensions › Plugins › Bots › Reload**. Details:
 ## Project docs
 
 - [Privacy](bots/PRIVACY.md) — where memory lives, what reaches the model provider, routines and the secret check.
-- [Security](SECURITY.md) — Windows and Linux file writes and how to report a vulnerability.
+- [Security](SECURITY.md) — Windows, Linux and macOS file writes and how to report a vulnerability.
 - [Contributing](CONTRIBUTING.md) — license of contributions, locales and the test plan.
 - [Code of conduct](CODE_OF_CONDUCT.md).
 - [Changelog](bots/CHANGELOG.md) — release history, newest first.

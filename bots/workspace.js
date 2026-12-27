@@ -52,7 +52,9 @@ async function run(process, script, env) {
 // Unknown values are ignored, as in AgentFile.setPlatform. In remote mode the value is the server's platform, which only
 // decides how these paths are written: agentfile.js keeps running its scripts on this computer.
 W.setPlatform = function setPlatform(value) {
-  if (value === "windows" || value === "linux") {
+  if (value === "macos") {
+    platform = "linux"; // the sh backend and "/" paths, as in agentfile.js
+  } else if (value === "windows" || value === "linux") {
     platform = value;
   }
   if (!AgentFile.isRemote()) {
@@ -63,7 +65,8 @@ W.setPlatform = function setPlatform(value) {
 W.same = function same(a, b) {
   function norm(path) {
     if (!isWin()) {
-      return path.replace(/\/+$/, "");
+      const p = path.replace(/\/+$/, "");
+      return AgentFile.isMac() ? asciiLower(p) : p;
     }
     let p = path.replace(/\//g, "\\");
     p = p.replace(/\\+$/, "");

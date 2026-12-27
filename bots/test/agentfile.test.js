@@ -47,7 +47,7 @@ const bot = (more = {}) => ({
 });
 const files = (dir) => fs.readdirSync(dir, { recursive: true }).map(String).sort();
 
-for (const [platform, skip] of [["windows", noPowershell], ["linux", sh ? false : "no sh here"]]) {
+for (const [platform, skip] of [["windows", noPowershell], ["linux", sh ? false : "no sh here"], ["macos", sh ? false : "no sh here"]]) {
   test(platform + ": a save writes memory and agent file in one process", { skip }, async () => {
     const { F, base, dir, agent, specs, service } = fresh(platform);
     await F.home(service);
@@ -131,6 +131,50 @@ test("windows: accents survive in file names and texts, both ways", { skip: noPo
   assert.equal(read[0].content, "árbol — 日本 🐈");
   assert.equal(await F.writeTextFile(service, file, "nuevo ñ"), undefined);
   assert.equal(fs.readFileSync(file, "utf8"), "nuevo ñ");
+});
+
+for (const [platform, skip] of [["linux", sh ? false : "no sh here"], ["macos", sh ? false : "no sh here"]]) {
+  test(platform + ": documents and templates go in and out through the app's dialogs", { skip }, async () => {
+    const { F, home, dir, service } = fresh(platform);
+    const asked = [];
+    const file = path.join(home, "canción ñ.md");
+    fs.writeFileSync(file, "\uFEFFárbol — 日本 🐈\n");
+    F.setDialogs({
+      PickFileAsync: async (options) => (asked.push(options), [file]),
+      SaveFileAsAsync: async (name, content) => (asked.push([name, content]), true),
+    });
+    assert.deepEqual(await F.pickFiles(service, { title: "t", multi: false, extensions: ["json"] }), [[file], undefined]);
+    assert.deepEqual(asked[0], { title: "t", multiple: false, extensions: ["json"] });
+    assert.deepEqual(await F.saveTextFile(service, "a.bot.json", "t", "{}"), [true, undefined]);
+    assert.deepEqual(asked[1], ["a.bot.json", "{}"]);
+
+    assert.deepEqual(await F.readTextFile(service, file), ["árbol — 日本 🐈\n", undefined]);
+    const [docs, err] = await F.importKnowledgeFiles(service, "alpha", [file]);
+    assert.equal(err, undefined);
+    assert.equal(docs.length, 1);
+    assert.equal(await F.writeKnowledgeDocs(service, "alpha", [{ name: "two.md", content: "dos" }], docs), undefined);
+    const [read, readErr] = await F.readKnowledgePack(service, "alpha");
+    assert.equal(readErr, undefined);
+    assert.deepEqual(read.map((doc) => [doc.name, doc.content]).sort(), [[docs[0].name, "árbol — 日本 🐈\n"], ["two.md", "dos"]].sort());
+    assert.ok(fs.existsSync(path.join(dir, "knowledge", "index.md")));
+    assert.deepEqual(await F.readKnowledgePack(service, "nobody"), [[], undefined]);
+
+    assert.equal(await F.writeTextFile(service, file, "nuevo ñ"), undefined);
+    assert.equal(fs.readFileSync(file, "utf8"), "nuevo ñ");
+    const [, missing] = await F.readTextFile(service, path.join(home, "none.md"));
+    assert.ok(missing.includes("not a file"));
+    fs.writeFileSync(file, "x".repeat(2097153));
+    const [, large] = await F.readTextFile(service, file);
+    assert.ok(large.includes("too large"));
+  });
+}
+
+test("an app without dialogs says so instead of failing", async () => {
+  const { F, service } = fresh("macos");
+  const [paths, pickErr] = await F.pickFiles(service, {});
+  assert.deepEqual(paths, []);
+  assert.ok(pickErr.includes("no file picker"));
+  assert.equal((await F.saveTextFile(service, "a", "t", "x"))[0], false);
 });
 
 test("a dialog is not ended while the user is looking at it", async () => {

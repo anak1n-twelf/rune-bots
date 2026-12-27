@@ -520,6 +520,19 @@ test("same is case-sensitive on linux", async () => {
   assert.equal(W.same("C:\\Users\\A\\Bots", "c:/users/a/bots/"), true);
 });
 
+test("macOS uses the sh backend and compares folders without case", async () => {
+  const { F, W } = freshPair();
+  F.setPlatform("macos");
+  W.setPlatform("macos");
+  const fake = new FakeProcess();
+  assert.equal(await F.platform(fake), "linux");
+  assert.equal(fake.specs.length, 0); // nothing is probed
+  assert.equal(W.join("/Users/a", "bots"), "/Users/a/bots");
+  assert.equal(W.same("/Users/A/Bots", "/Users/a/bots/"), true);
+  W.setPlatform(await F.platform(fake)); // what init.js does before using the path helpers
+  assert.equal(W.same("/Users/A/Bots", "/Users/a/bots/"), true);
+});
+
 test("isAbsolute recognizes POSIX paths", async () => {
   const { W } = freshPair();
   W.setPlatform("linux");
@@ -635,10 +648,9 @@ test("startup pins the platforms from the App platform", () => {
   }
 });
 
-test("manifest declares Windows and Linux only", () => {
+test("manifest declares Windows, Linux and macOS", () => {
   const toml = fs.readFileSync(PLUGIN_TOML, "utf8");
-  assert.ok(toml.includes('os = ["windows", "linux"]'), "plugin.toml must declare os = [\"windows\", \"linux\"]");
-  assert.ok(!toml.includes("macos"), "plugin.toml must not declare macOS");
+  assert.ok(toml.includes('os = ["windows", "linux", "macos"]'), "plugin.toml must declare the three systems");
 });
 
 async function main() {

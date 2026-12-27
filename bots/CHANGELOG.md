@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.14.0 - 2026-12-27
+
+- **Bots runs on macOS:** bots, chats, memory, routines and skills write their files with the same scripts as on Linux. Voice calls use the OpenCode CLI inside the app and only need Node.js, and **Try voice** plays there too.
+- **Import and export work on Linux and macOS:** knowledge documents and `.bot.json` templates open and save through the app's own dialogs. They were Windows only.
+- **Fix: voice calls said "Could not find the call folder" on the stable and beta versions of OpenCode**, on every system: they keep their data in `rune-opencode.stable` and `rune-opencode.beta`.
+- **Fix: a template exported on Linux came out without the bot's knowledge documents.**
+
 ## 0.13.6 - 2026-12-27
 
 - **Imported templates are checked:** a `.bot.json` from someone else can only bring a plain `#rrggbb` colour and a material Bots knows. Anything else becomes the default look.

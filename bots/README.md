@@ -6,7 +6,7 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![OpenCode Rune](https://img.shields.io/badge/OpenCode%20Rune-1.22%2B-6f42c1)](https://github.com/anomalyco/opencode-rune)
-[![Platform](https://img.shields.io/badge/platform-Windows%2FLinux-2ea44f)](#compatibility)
+[![Platform](https://img.shields.io/badge/platform-Windows%2FLinux%2FmacOS-2ea44f)](#compatibility)
 
 [Feature tour](#feature-tour) · [Install](#installation) · [Using the bots](#using-the-bots) · [How memory works](#how-memory-works) · [Privacy](#privacy) · [Development](#development) · [Español](README.es.md)
 
@@ -137,8 +137,8 @@ memory). Start a call from the green phone pill, the command palette, or by aski
 
 **Requirements**
 
-- **Windows or Linux.** The plugin writes its files through PowerShell on Windows and POSIX `sh` on Linux. Arch is the
-  tested reference Linux distribution; other distros are not blocked.
+- **Windows, Linux or macOS.** The plugin writes its files through PowerShell on Windows and POSIX `sh` on Linux and
+  macOS. Arch is the tested reference Linux distribution; other distros are not blocked.
 - **OpenCode Rune 1.22 or newer.**
 - **Settings › Preferences › Interface layout › Side tabs.** Without Side tabs the Bots section is not drawn.
 - For routines: OpenCode's experimental **Automations** enabled (`"automations": true`). Without it, creating or
@@ -341,11 +341,11 @@ with the latest release.
 - Contract `1.22`. Newer host APIs stay behind `typeof`/`ctx.contract` guards, with older-host fallbacks kept where
   they existed (sidebar slot, session routing, panel).
 - **The JavaScript tree is the only tree.** Locales, icons and stores are shared.
-- **Windows and Linux.** Agent and memory files are written as the user who launched Rune, through PowerShell on
-  Windows and POSIX `sh` on Linux. The App service's platform is pinned at startup, with a PowerShell-first probe as
+- **Windows, Linux and macOS.** Agent and memory files are written as the user who launched Rune, through PowerShell on
+  Windows and POSIX `sh` on Linux and macOS. The App service's platform is pinned at startup, with a PowerShell-first probe as
   the fallback on hosts that do not expose it. Arch is the tested reference Linux distribution; other distros are not
   blocked. See [SECURITY.md](https://github.com/anak1n-twelf/rune-bots/blob/main/SECURITY.md). `plugin.toml` declares
-  both platforms.
+  the three platforms.
 - On hosts without the newer APIs, clicking a bot may open its settings instead of its chat, and the bot-to-bot tools
   may be absent.
 - Routines depend on OpenCode's experimental Automations API.
@@ -360,7 +360,7 @@ send that prompt on a schedule. The secret-line check is a best-effort pattern. 
 
 | Path | What it is |
 | --- | --- |
-| `plugin.toml` | Manifest: id `bots`, contract `1.22`, Windows and Linux, stores `bots` and `prefs`; no `entry` key |
+| `plugin.toml` | Manifest: id `bots`, contract `1.22`, Windows, Linux and macOS, stores `bots` and `prefs`; no `entry` key |
 | `init.js` | Window half: store, adoption, chat, composer slot/menu/mentions, session ownership, routines, memory review, `bots_*` tools |
 | `model.js` | Pure model: bot record, prompts, memory files, open work, handoff, secrets, avatars |
 | `agentfile.js` | File writer for the agent file and the memory folder (PowerShell on Windows, POSIX `sh` on Linux) |

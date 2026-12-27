@@ -2,6 +2,7 @@
 import { spawn, execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
+import { homedir } from 'node:os';
 import { childEnv } from './childenv.mjs';
 // Where the desktop apps keep their CLI on Windows, under %LOCALAPPDATA%\Programs. The current installers put it in the
 // app folder; older ones used its resources folder.
@@ -10,12 +11,19 @@ const WINDOWS_CLI = [
   ['ai.opencode.desktop', 'opencode-cli.exe'],
   ['ai.opencode.desktop', 'resources', 'opencode-cli.exe'],
 ];
-/** The OpenCode CLI to run: $OPENCODE_CLI, else a desktop app's bundled exe on Windows, else `opencode` on PATH. */
-export function defaultCli({ env = process.env, platform = process.platform, exists = existsSync } = {}) {
+// The macOS apps carry it inside, in /Applications or the user's own Applications folder.
+const MAC_APPS = ['OpenCode.app', 'OpenCode Dev.app', 'OpenCode Beta.app', 'OpenCode (Rune).app'];
+/** The OpenCode CLI to run: $OPENCODE_CLI, else a desktop app's own one (Windows, macOS), else `opencode` on PATH. */
+export function defaultCli({ env = process.env, platform = process.platform, exists = existsSync, home = homedir() } = {}) {
   const fromEnv = typeof env.OPENCODE_CLI === 'string' ? env.OPENCODE_CLI.trim() : '';
   if (fromEnv) return fromEnv;
   if (platform === 'win32' && env.LOCALAPPDATA) {
     const found = WINDOWS_CLI.map((parts) => path.win32.join(env.LOCALAPPDATA, 'Programs', ...parts)).find((file) => exists(file));
+    if (found) return found;
+  }
+  if (platform === 'darwin') {
+    const inside = MAC_APPS.flatMap((app) => ['/Applications', path.posix.join(home, 'Applications')].map((dir) => path.posix.join(dir, app, 'Contents/Resources/opencode-cli')));
+    const found = [...inside, path.posix.join(home, '.opencode/bin/opencode')].find((file) => exists(file));
     if (found) return found;
   }
   return 'opencode';
