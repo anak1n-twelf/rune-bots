@@ -24,7 +24,7 @@ memoria y rutinas programadas.
 - **Memoria invisible:** el bot aprende de ti y escribe un comentario HTML que el chat nunca muestra.
 - **Panel nativo** de comportamiento, memoria, equipo y rutinas.
 - **Rutinas** como Automations de OpenCode, con *Run now* y una marca oculta que impide que sus turnos enseñen memoria.
-- **23 avatares animados** con seis estados y seis materiales, y la familia **Bloub** en Flat y Plush.
+- **23 avatares animados** con seis estados y ocho materiales, y la familia **Bloub** en Plano, Peluche, Pegatina y Matriz.
 - **Muchos bots, a mano:** una sola línea de altura fija, ordenada por uso, y un chip al final que abre **Todos los
   bots**, una lista con búsqueda para llegar a cualquiera sin mover la lista de sesiones.
 - **Un bot principal** que puede leer y cambiar a los demás con las tools `bots_*`; los bots pueden hablar entre ellos
@@ -239,11 +239,16 @@ y siguen el puntero:
 
 ![Los seis estados de un gato de peluche](docs/images/plush-states.png)
 
-**Bloub** (MIT, de Jérémy Perret y MeowSora) es la segunda familia: 14 formas con selector de expresión, en **Plano** o
-**Peluche**. Peluche añade seis personajes: Nexo, Vita, Cloe, Malu, Yoshi y Fred. Cambiar de estilo conserva la forma, la
-expresión y el color; un personaje en Plano pasa a ser la forma de la que está hecho.
+**Bloub** (MIT, de Jérémy Perret y MeowSora) es la segunda familia: 14 formas con selector de expresión, en **Plano**,
+**Peluche**, **Pegatina** o **Matriz**. Peluche añade seis personajes: Nexo, Vita, Cloe, Malu, Yoshi y Fred. Cambiar de estilo conserva la forma, la
+expresión y el color; un personaje en cualquier otro estilo pasa a ser la forma de la que está hecho.
 
 ![Avatares Bloub, planos y de peluche](docs/images/bloub.png)
+
+**Pegatina** (impresión iridiscente con una esquina levantada) y **Matriz** (una pantalla LED cuyos ojos son los diodos
+encendidos) son acabados de Bloub, y también son materiales de Open Bot Avatar:
+
+![Pegatina y Matriz en las dos familias de avatares](docs/images/finishes.png)
 
 ## Contexto que cabe
 

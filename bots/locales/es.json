@@ -150,6 +150,8 @@
   "material.fuzzy": "Peludo",
   "material.metal": "Metal",
   "material.plush": "Peluche",
+  "material.sticker": "Pegatina",
+  "material.matrix": "Matriz",
   "perm.ask": "Preguntar antes",
   "perm.readonly": "Solo lectura",
   "perm.full": "Acceso total",

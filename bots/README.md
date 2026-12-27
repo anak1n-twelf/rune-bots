@@ -102,18 +102,23 @@ used / limit tokens and a percentage once a reply reports usage; before that the
 The avatars are **Open Bot Avatar v0.5.2** (MIT) rendered natively: cat, ghost, book, brain, rocket, star, cloud,
 shield, bunny, camera, palette, witch hat, controller, barbell, mug, light bulb, chat, sprout, watering can, bull, egg,
 magnifier and paint brush. Each one has idle, thinking, working, waiting, blocked and done states, with solid, glass,
-metal, flat, fuzzy and plush materials, and the animation pauses when the window loses focus.
+metal, flat, fuzzy, plush, sticker and matrix materials, and the animation pauses when the window loses focus.
 
 **Plush** covers any of them in fur, in the bot's color, with felt eyes that blink and follow the pointer. Thinking and
 blocked turn the bot into felt balls and a felt exclamation mark:
 
 ![The six states of a Plush cat](docs/images/plush-states.png)
 
-**Bloub** (MIT, by Jérémy Perret and MeowSora) is the second family: 14 shapes with an expression picker, in **Flat** or
-**Plush**. Plush adds six characters: Nexo, Vita, Cloe, Malu, Yoshi and Fred. Changing the style keeps the shape, the
-expression and the color; a character turned Flat becomes the shape it is made from.
+**Bloub** (MIT, by Jérémy Perret and MeowSora) is the second family: 14 shapes with an expression picker, in **Flat**,
+**Plush**, **Sticker** or **Matrix**. Plush adds six characters: Nexo, Vita, Cloe, Malu, Yoshi and Fred. Changing the style keeps the shape, the
+expression and the color; a character in any other style becomes the shape it is made from.
 
 ![Bloub avatars, flat and plush](docs/images/bloub.png)
+
+**Sticker** (an iridescent print with a lifted corner) and **Matrix** (an LED display whose eyes are the lit diodes) are
+Bloub's finishes, and they are materials of Open Bot Avatar too:
+
+![Sticker and Matrix in both avatar families](docs/images/finishes.png)
 
 ### Real-time voice calls
 

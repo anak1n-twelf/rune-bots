@@ -9,12 +9,13 @@ const Motion = require("./motion");
 const Frame = require("./frame");
 const Bloub = require("./bloub");
 const ObaPlush = require("./oba_plush");
+const Finish = require("./finish");
 
 const A = {};
 
 A.order = RigData.order;
 
-A.MATERIALS = ["flat", "solid", "glass", "fuzzy", "metal", "plush"];
+A.MATERIALS = ["flat", "solid", "glass", "fuzzy", "metal", "plush", "sticker", "matrix"];
 
 A.PALETTE = [
   "#ff6a1a",
@@ -109,7 +110,7 @@ function name(avatarId) {
   return Bloub.is(avatarId) ? Bloub.name(avatarId) : rig(avatarId).name;
 }
 
-// Bloub avatars (bloub.js) carry their own style in the id (flat or plush): they ignore the material.
+// Bloub avatars (bloub.js) carry their own style in the id (flat, plush, sticker or matrix): they ignore the material.
 A.isBloub = Bloub.is;
 
 // One frame's SVG for any avatar family. `input` is the motion input (seed, time, state, mood, age, gaze, blend).
@@ -196,7 +197,7 @@ function dresser(material) {
 
 const dressers = {};
 for (const materialName of A.MATERIALS.filter((name) => name !== "plush")) {
-  dressers[materialName] = dresser(materialName);
+  dressers[materialName] = Finish.STYLES.includes(materialName) ? Finish.dresser(materialName) : dresser(materialName);
 }
 
 function svg(avatarId, material, color, pose, time, size) {

@@ -1099,6 +1099,13 @@ function gallery() {
     }
     rows.push(ui.row({ key: "plush" + String(i + 1), gap: 2 }, items));
   }
+  // The Sticker and Matrix finishes, one row each.
+  for (const style of ["sticker", "matrix"]) {
+    rows.push(ui.row({ key: style, gap: 2 }, Bloub.SHAPES.slice(-8).map((shape, i) => {
+      const id = Bloub.id(shape, Bloub.EXPRESSIONS[i % Bloub.EXPRESSIONS.length], style);
+      return Sprite.node({ key: id, avatar: id, material: "flat", color: Avatar.defaultColor(id), state: "idle", age: 0, size: 36, t: 0, still: true, label: Avatar.name(id), help: Avatar.name(id) });
+    })));
+  }
   return ui.col({ gap: 2 }, rows);
 }
 

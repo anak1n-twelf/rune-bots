@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Two new avatar styles, Sticker and Matrix:** an iridescent sticker with a lifted corner, and an LED display whose eyes light up. Both work with every Bloub shape and expression and with every Open Bot Avatar, also on the voice call page for the latter. They follow the materials of the same name in Bloub.
+
 ## 0.14.0 - 2026-12-27
 
 - **Bots runs on macOS:** bots, chats, memory, routines and skills write their files with the same scripts as on Linux. Voice calls use the OpenCode CLI inside the app and only need Node.js, and **Try voice** plays there too.

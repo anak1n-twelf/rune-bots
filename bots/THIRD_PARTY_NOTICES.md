@@ -56,11 +56,12 @@ LICENSE.
 ## Bloub — MIT
 
 The Bloub avatar families (flat and plush) come from **Bloub** by Jérémy Perret and MeowSora,
-https://github.com/meowsora/bloub (MIT), commit `e712fad5e593ee1718ea0973622210b90e2ebb28`, the last one whose plush
-code and artwork are MIT. `bloub_core.js` (engine and plush motion) and `bloub_plush_assets.js` (the original
+https://github.com/meowsora/bloub (MIT), commit `e712fad5e593ee1718ea0973622210b90e2ebb28`, the one these files
+are built from. `bloub_core.js` (engine and plush motion) and `bloub_plush_assets.js` (the original
 textures, downscaled) are generated from it; the full license text is in `assets/bloub/LICENSE` (verbatim, do not
-edit) and the derivation in `assets/bloub/NOTICE.md`. Later upstream plush work (PolyForm Noncommercial) is not
-used. `bloub.js` and `bloub_plush.js` are original to Bots.
+edit) and the derivation in `assets/bloub/NOTICE.md`. Later upstream plush work is not
+used. `finish.js` ports the Sticker and Matrix materials from commit `1b73d06` (MIT) to SVG. `bloub.js` and
+`bloub_plush.js` are original to Bots.
 
 ## Voice libraries — Apache-2.0 and MIT
 

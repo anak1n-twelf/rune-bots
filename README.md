@@ -49,11 +49,11 @@ The panel is a native Settings page: **Profile**, **Behavior**, **Memory**, **Ro
 the name, avatar, material and colour, pick the model and the **Build** or **Plan** base, set the permission (`Ask`,
 `Read-only`, `Full`) and choose the skills. Saving writes the agent file, so OpenCode reloads it.
 
-The avatar gallery is **Open Bot Avatar v0.5.2** (MIT): 23 shapes, six states each and six materials,
+The avatar gallery is **Open Bot Avatar v0.5.2** (MIT): 23 shapes, six states each and eight materials,
 including **Plush**: fur in any color, with felt eyes that follow the pointer. The second family, **Bloub** (MIT), comes in
-**Flat** and **Plush** with an expression picker. The animation pauses when the window loses focus.
+**Flat**, **Plush**, **Sticker** and **Matrix** with an expression picker. The animation pauses when the window loses focus.
 
-![Every Open Bot Avatar in Plush, and the six materials](bots/docs/images/avatars.png)
+![Every Open Bot Avatar in Plush, and six of the materials](bots/docs/images/avatars.png)
 
 ### Routines
 

@@ -150,6 +150,8 @@
   "material.fuzzy": "Fuzzy",
   "material.metal": "Metal",
   "material.plush": "Plush",
+  "material.sticker": "Sticker",
+  "material.matrix": "Matrix",
   "perm.ask": "Ask first",
   "perm.readonly": "Read-only",
   "perm.full": "Full access",

@@ -177,10 +177,10 @@ function bloubStyle(picker, current, material) {
   if (Bloub.is(current)) {
     return Bloub.style(current);
   }
-  return picker.style ?? (material === "plush" ? "plush" : "flat");
+  return picker.style ?? (Bloub.STYLES.includes(material) ? material : "flat");
 }
 
-// The Material row belongs to the tab on screen: the six materials of Open Bot Avatar, or Bloub's Flat and Plush.
+// The Material row belongs to the tab on screen: the materials of Open Bot Avatar, or the styles of Bloub.
 // A Bloub's style is part of its avatar id, so changing it is a pick that keeps the bot's color.
 function materialChips(view, scope, current, material, onMaterial, onPick) {
   const picker = pickerOf(scope, current);
@@ -221,7 +221,7 @@ function familyTabs(picker) {
 // (onPick's second argument); another shape takes its own default color, as in Open Bot Avatar.
 function bloubPicker(current, style, color, onPick) {
   const plush = style === "plush";
-  const make = plush ? Bloub.Plush.id : Bloub.id;
+  const make = plush ? Bloub.Plush.id : (shape, expression) => Bloub.id(shape, expression, style);
   const bodies = plush ? Bloub.Plush.BODIES : Bloub.SHAPES;
   let body = null;
   let face = plush ? "own" : "neutral";
