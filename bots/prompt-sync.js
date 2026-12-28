@@ -18,6 +18,7 @@ const IMMEDIATE = [
 	"model",
 	"permission",
 	"skills",
+	"connections",
 	"main",
 	"knowledge",
 	"handoff",

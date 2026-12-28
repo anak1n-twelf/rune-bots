@@ -18,6 +18,9 @@ const ContextRunner = require("./context-runner");
 const ContextSettings = require("./context-settings");
 const PromptSync = require("./prompt-sync");
 const Handoff = require("./handoff");
+const Connections = require("./connections");
+const createConnections = require("./connections-runner");
+const BloodPi = require("./bloodpi");
 
 // The phone feature in call/ is internal and optional: a missing folder, a broken module or an older host leaves the
 // plugin exactly as it was.
@@ -109,6 +112,8 @@ module.exports = plugin.defineWindow((ctx) => {
 	};
 	// The optional call feature (call/): created below, after every helper it needs exists.
 	let call = null;
+	// Optional BloodPi status export (off by default): created below, after statusOf exists.
+	let bloodpi = null;
 	const bots = store.Value("bots", {});
 	const prefs = store.Value("prefs", { sidebarSize: "medium", followPointer: true, defaultMaterial: "solid", recent: [] });
 	const changed = ctx.CreateSignal();
@@ -119,6 +124,8 @@ module.exports = plugin.defineWindow((ctx) => {
 	const status = ctx.CreateSignal();
 	const routines = ctx.CreateSignal();
 	let disposed = false;
+	// Set once the connections feature exists, below; the saves above it call this.
+	let syncConnections = () => {};
 	let focused = true;
 	let clockOn = false;
 	// How long the animation clock keeps its pace after the last render that drew an animated avatar.
@@ -337,63 +344,6 @@ module.exports = plugin.defineWindow((ctx) => {
 		nextPrefs[key] = value;
 		prefs.Set(nextPrefs);
 		changed.Fire();
-	}
-
-	// The call server's bridge token, made once per window: it goes in front of the OpenCode tools the server exposes.
-	// Provider keys are not here any more: they live in the plugin data folder's .env (App:PluginDataDir; standalone:
-	// call/.env), which the server loads itself when it starts.
-	let bridgeToken = "";
-
-	// The host's own random id. Measured builds answer with nothing usable (no string at all, or one shorter than the 16
-	// characters the server wants), so the value is checked rather than trusted: up to four are joined, each stripped to
-	// [A-Za-z0-9], and only 16 or more are accepted.
-	function hostToken() {
-		let id = "";
-		for (let attempt = 0; attempt < 4; attempt++) {
-			let part = null;
-			try {
-				part = system.RandomId();
-			} catch (e) {
-				part = null;
-			}
-			if (typeof part === "string") {
-				id += part.replace(/[^A-Za-z0-9]/g, "");
-			}
-			if (id.length >= 16) {
-				break;
-			}
-		}
-		return id;
-	}
-
-	// 24 random hex characters plus the clock's low bits: 32 characters, the shape the server expects, and nothing that
-	// came from a provider key.
-	function fallbackToken() {
-		let hex = "";
-		while (hex.length < 24) {
-			hex += Math.floor(Math.random() * 0x100000000)
-				.toString(16)
-				.padStart(8, "0");
-		}
-		return (hex.slice(0, 24) + Date.now().toString(16).slice(-8)).slice(0, 32);
-	}
-
-	function getBridgeToken() {
-		if (bridgeToken === "") {
-			let token = "";
-			try {
-				token = hostToken();
-			} catch (e) {
-				token = "";
-			}
-			if (token.length < 16) {
-				token = fallbackToken();
-			}
-			bridgeToken = token;
-			// Length only, never the token itself: this is the shared host log.
-			deps.log("bridge token length " + String(bridgeToken.length));
-		}
-		return bridgeToken;
 	}
 
 	function selectedBot() {
@@ -950,10 +900,38 @@ module.exports = plugin.defineWindow((ctx) => {
 		if (moved) {
 			status.Fire();
 		}
+		if (bloodpi != null) {
+			bloodpi.notify();
+		}
 	}
 
 	function statusOf(bot) {
 		return liveOf(bot).state;
+	}
+
+	bloodpi = BloodPi.new(ctx, {
+		enabled: () => getPrefs().bloodpi === true,
+		bots: () => Object.values(getBots()),
+		stateOf: (bot) => statusOf(bot),
+		sessionOf: (bot) => {
+			if (bot == null || bot.sessionId == null) {
+				return null;
+			}
+			try {
+				return sessions.Get(bot.sessionId);
+			} catch (e) {
+				return null;
+			}
+		},
+	});
+	try {
+		changed.Connect(() => {
+			if (bloodpi != null) {
+				bloodpi.notify();
+			}
+		});
+	} catch (e) {
+		// No signal: tickLive and the module's own slow heartbeat still refresh it.
 	}
 
 	// Five clicks inside 1.2 s celebrate with the avatar's own `done` pose (spin, lift, ribbons).
@@ -1186,6 +1164,10 @@ module.exports = plugin.defineWindow((ctx) => {
 			const listedId = typeof existingAgent.id === "string" && existingAgent.id !== "" ? existingAgent.id : "";
 			const listedName = typeof existingAgent.name === "string" && existingAgent.name !== "" ? existingAgent.name : "";
 			canonicalId = listedId !== "" ? listedId : listedName !== "" ? listedName : adoptId;
+			if (all[canonicalId] != null) {
+				fail(t("new.adoptAlreadyBot"));
+				return null;
+			}
 		}
 		const id = adopting ? canonicalId : Model.slug(spec.name, taken);
 		const base = spec.base ?? "build";
@@ -1309,6 +1291,13 @@ module.exports = plugin.defineWindow((ctx) => {
 			delete nextBots[bot.id];
 			setBots(nextBots);
 			setPref("selected", made.id);
+			// The old agent loses its access now, and the bot keeps what the user gave it.
+			const held = Object.fromEntries(Connections.granted(bot).map((service) => [service.id, Connections.level(bot, service.id)]));
+			if (Object.keys(held).length > 0) {
+				saveBot(made.id, { connections: held }, true, "connections");
+			} else {
+				syncConnections();
+			}
 		}
 		return made;
 	}
@@ -1354,7 +1343,13 @@ module.exports = plugin.defineWindow((ctx) => {
 			}
 			patch.history = history;
 		}
+		if (patch.permission !== undefined && (patch.permission === "readonly" || before.permission === "readonly") && before.connections != null) {
+			patch.connections = Connections.readOnly(patch.connections ?? before.connections);
+		}
 		updateBot(id, patch);
+		if (patch.connections !== undefined || patch.permission !== undefined) {
+			syncConnections();
+		}
 		if (patch.name != null && patch.name !== before.name) {
 			pendingRename[id] = true;
 		}
@@ -1505,6 +1500,36 @@ module.exports = plugin.defineWindow((ctx) => {
 		externalSeen[bot.id] = seen;
 		return true;
 	}
+	// The last line of each bot's chat, for the sidebar layouts that show it. It comes from the reads below, so it costs
+	// no request, and it is only kept in memory. A reply that lands while its chat is not the one on screen is unread.
+	const lastLines = {};
+	function noteLastLine(bot, messages) {
+		const line = Model.lastLine(messages, isUserTurn);
+		const before = lastLines[bot.id];
+		if (line == null) {
+			delete lastLines[bot.id];
+		} else {
+			const known = before != null && before.sessionId === bot.sessionId;
+			const fresh = known && before.id !== line.id;
+			line.sessionId = bot.sessionId;
+			line.unread = known && !line.mine && (fresh || before.unread) && routedSessionId() !== bot.sessionId;
+			lastLines[bot.id] = line;
+		}
+		if ((line?.id ?? "") !== (before?.id ?? "") || line?.text !== before?.text) {
+			status.Fire();
+		}
+	}
+	function lastLine(bot) {
+		const line = lastLines[bot.id];
+		if (line == null || line.sessionId !== bot.sessionId) {
+			return null;
+		}
+		if (line.unread && routedSessionId() === bot.sessionId) {
+			line.unread = false;
+		}
+		return line;
+	}
+
 	let reviewTick = 0;
 	async function reviewMemories() {
 		reviewTick += 1;
@@ -1512,13 +1537,14 @@ module.exports = plugin.defineWindow((ctx) => {
 			if (bot.sessionId != null) {
 				const session = sessions.Get(bot.sessionId);
 				let due = false;
+				let reviewedVersion = null;
 				if (session != null) {
 					due = !session.busy && reviewed[bot.id] !== session.messagesVersion;
 					if (due) {
-						reviewed[bot.id] = session.messagesVersion;
+						reviewedVersion = session.messagesVersion;
 					}
 				} else {
-					due = reviewTick % 5 === 0 && (await externalMoved(bot));
+					due = (reviewTick === 1 || reviewTick % 5 === 0) && (await externalMoved(bot));
 				}
 				if (due) {
 					// 100, not 20: a long turn (many tool steps) can push the user message that started it out of a
@@ -1529,6 +1555,10 @@ module.exports = plugin.defineWindow((ctx) => {
 						delete externalSeen[bot.id];
 						continue;
 					}
+					if (reviewedVersion != null) {
+						reviewed[bot.id] = reviewedVersion;
+					}
+					noteLastLine(bot, messages);
 					const cursor = bot.memoryCursor ?? "";
 					let newest = cursor;
 					let userTurn = false;
@@ -1948,6 +1978,10 @@ module.exports = plugin.defineWindow((ctx) => {
 		const nextBots = { ...getBots() };
 		delete nextBots[bot.id];
 		delete live[bot.id];
+		delete bursts[bot.id];
+		delete lastPress[bot.id];
+		delete reviewed[bot.id];
+		View.forgetBot(bot.id);
 		// Per-bot bookkeeping of the context work: a bot made later with the same id must start clean.
 		promptPending = PromptSync.clear(promptPending, bot.id);
 		delete foldedBots[bot.id];
@@ -1957,6 +1991,8 @@ module.exports = plugin.defineWindow((ctx) => {
 		delete pendingReasons[bot.id];
 		setBots(nextBots);
 		delete removing[bot.id];
+		// A bot made later with the same id must not find this one's access.
+		syncConnections();
 		// Clear the deleted bot's session ownership after the record is gone (other bots sharing it keep theirs).
 		clearBotOwner(sessionId);
 		setPref("selected", undefined);
@@ -2436,8 +2472,39 @@ module.exports = plugin.defineWindow((ctx) => {
 		return created;
 	}
 
+	// Services the bots may use, through OpenCode's own MCP client and sign-in (connections-runner.js).
+	const connections = createConnections({
+		deps,
+		wait: (seconds) => task.wait(seconds),
+		spawn: (run) => task.spawn(run),
+		now: () => Date.now() / 1000,
+		getBots,
+		saveBot,
+		getPrefs,
+		setPref,
+		secrets: secretsService,
+		write: (document, plugin) => AgentFile.writeConnections(process, document, plugin),
+		isRemote: () => typeof AgentFile.isRemote === "function" && AgentFile.isRemote(),
+		openUrl: (url) => system.OpenExternal(url),
+		changed,
+		fail,
+		t,
+		disposed: () => disposed,
+	});
+	syncConnections = () => {
+		if (connections.enabled().length > 0) {
+			task.spawn(() => connections.sync());
+		}
+	};
+	// Brings the server half up to this version, and covers records changed while it could not be written.
+	task.spawn(async () => {
+		await remoteReady;
+		await connections.start();
+	});
+
 	const viewDeps = {
 		ctx,
+		connections,
 		server,
 		toast,
 		sessions,
@@ -2447,11 +2514,18 @@ module.exports = plugin.defineWindow((ctx) => {
 		getBots,
 		getPrefs,
 		setPref,
+		bloodpiChanged: (on) => {
+			if (bloodpi != null) {
+				bloodpi.changed(on);
+			}
+		},
 		selectedBot,
 		refreshAgents,
 		agentsVersion: () => agentsVersion,
 		startChat,
 		statusOf,
+		lastLine,
+		routedSession: () => routedSessionId(),
 		animVersion: () => anim.Version(),
 		dataVersion,
 		envVersion: () => envVersion,
@@ -2733,7 +2807,7 @@ module.exports = plugin.defineWindow((ctx) => {
 					enum: ["build", "plan"],
 					description: "Base prompt it inherits: Build or Plan (default build).",
 				},
-				avatar: { type: "string", description: "Optional avatar id. Open Bot Avatar: cat, ghost, rocket and the like. Flat Bloub: bloub:<shape>:<expression>, such as bloub:ghost:happy. Plush Bloub: plush:<body>:<face>, such as plush:nexo:own or plush:octopus:curious, where <body> is a character (nexo, vita, cloe, malu, yoshi, fred) or a shape and <face> is an expression or own (the character's own face). Shapes: circle, pebble, squircle, capsule, triangle, hexagon, cloud, droplet, square, diamond, pentagon, ghost, jellyfish, octopus. Expressions: neutral, attentive, surprised, excited, happy, laughing, angry, sad, scared, wary, confused, curious, proud, shy, unimpressed, sleepy." },
+				avatar: { type: "string", description: "Optional avatar id. Open Bot Avatar: cat, ghost, rocket and the like. Flat Bloub: bloub:<shape>:<expression>, such as bloub:ghost:happy. Plush Bloub: plush:<body>:<face>, such as plush:nexo:own or plush:octopus:curious, where <body> is a character (nexo, vita, cloe, malu, yoshi, fred) or a shape and <face> is an expression or own (the character's own face). Sticker and Matrix Bloub: sticker:<shape>:<expression> and matrix:<shape>:<expression>, such as sticker:ghost:happy. Shapes: circle, pebble, squircle, capsule, triangle, hexagon, cloud, droplet, square, diamond, pentagon, ghost, jellyfish, octopus. Expressions: neutral, attentive, surprised, excited, happy, laughing, angry, sad, scared, wary, confused, curious, proud, shy, unimpressed, sleepy." },
 			},
 			required: ["name"],
 			additionalProperties: false,
@@ -2809,6 +2883,13 @@ module.exports = plugin.defineWindow((ctx) => {
 		render: view.fleet,
 	});
 
+	ctx.AddDialog({
+		id: "connect",
+		title: t("connections.open"),
+		size: "large",
+		render: view.connectDialog,
+	});
+
 	ctx.AddSettingsPage({
 		id: "bots",
 		title: t("settings.title"),
@@ -2816,6 +2897,7 @@ module.exports = plugin.defineWindow((ctx) => {
 		icon: "brain",
 		entries: [
 			{ id: "bots", title: t("settings.bots") },
+			...(getPrefs().bloodpi !== undefined ? [{ id: "bloodpi", title: t("bloodpi.send"), keywords: "bloodpi blood pi send enviar raspberry agents agentes" }] : []),
 			{ id: "gallery", title: t("settings.avatars") },
 		],
 		render: view.settings,

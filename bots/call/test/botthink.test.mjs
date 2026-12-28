@@ -68,9 +68,6 @@ console.log('OK botthink');
 // 6. "ask" bots get the blocking rules; "full" bots get none
 {
   let got;
-  const t = await boot(async (o) => { got = o; return 'x\nRESUMEN: y'; }, {});
-  t.answers.setBot('S2', 'bot-ask'); t.answers.setModel('S2', models[0]);
-  t.close();
   const answers = createAnswers(); answers.setBot('S3', 'bot-ask'); answers.setModel('S3', models[0]); answers.setBot('S4', 'bot-full'); answers.setModel('S4', models[0]);
   const botFor = (id) => ({ agent: id, directory: 'D:/Bots/x', name: id, permission: id === 'bot-ask' ? 'ask' : 'full' });
   const { handler } = createThink({ generate: async () => '', run: async (o) => { got = o; return 'x\nRESUMEN: y'; }, botFor, answers, token: TOKEN, models, defaultModel: models[0] });

@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.15.0 - 2026-12-28
+
+- **Four sidebar layouts with names**, in Settings › Bots › Sidebar layout:
+  - **Chat list:** the main bot and the pinned ones as cards on top; under them each bot with its name, its last message and the time.
+  - **Compact list:** one line per bot.
+  - **Cards with names:** the grid, with each name under its face.
+  - **By status:** who needs you, who is working, and the rest.
+  - They mark the open chat, a reply you have not seen yet (until the app closes), and a bot that waits or is blocked, in words. The last message comes from what the plugin already reads and is not saved. The layout you have now stays as it is.
+
+- **Two new avatar styles, Sticker and Matrix:** an iridescent sticker with a lifted corner, and an LED display whose eyes light up. Both work with every Bloub shape and expression and with every Open Bot Avatar, also on the voice call page for the latter. They follow the materials of the same name in Bloub. On Open Bot Avatars the sticker hides the outlines behind other parts and folds the left corner of the cat and the mug, and its foil keeps the color you pick; black is truly black, with white eyes.
+
+- **Connections: bots can use your accounts.** Each bot has a new **Connections** tab, and **Connect apps** opens a gallery of 58 services with search and categories: Gmail, Google Calendar, Drive, Docs and Sheets, Slack, Notion, GitHub, Figma, Canva, Vercel, Supabase and more. They are the vendors' own MCP servers, and OpenCode does the sign-in and keeps it.
+  - For each bot you choose **No access**, **Read only**, **Ask before changes** or **Full access**. A service you connect starts on Ask, and only for that bot. Other agents, and the subagents a bot starts, are refused.
+  - Making a bot read-only lowers its connections to Read only, and they stay there if it goes back to Ask.
+  - A tool that is not clearly for reading counts as a change, so it is asked for, or refused on Read only.
+  - In Gmail, archiving, labels and spam marks take one answer per run of the same tool; sending is asked every time.
+    Moving threads to Trash uses Gmail's official REST API through the same connection: the bot shows one request with the
+    count, its reason and any starred, important or threads where you wrote in flagged, and you approve all, approve
+    without the flagged ones, or cancel. Nothing is deleted forever; Trash is recoverable for 30 days and a batch can be
+    undone, also in parts if it was interrupted (up to 75 threads per request, Gmail's API quota). When the list is too long to fit in the request, it also offers **View the full list**: the bot shows every thread in the chat first and nothing moves until the next approval.
+  - Google, Slack and GitHub only accept an app registered by you: the tab opens the right page and asks once for its two keys. **App keys** replaces or deletes them later.
+  - Not available yet for bots that run on a remote server.
+- **A busy bot shows OpenCode's own activity spinner** at the bottom right of its icon, in place of the pulsing dot.
+- **Fix: a read-only bot could hand work to a subagent that can edit.** Subagents are now off for read-only bots.
+
 ## 0.14.0 - 2026-12-27
 
 - **Bots runs on macOS:** bots, chats, memory, routines and skills write their files with the same scripts as on Linux. Voice calls use the OpenCode CLI inside the app and only need Node.js, and **Try voice** plays there too.

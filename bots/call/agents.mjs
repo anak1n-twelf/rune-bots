@@ -39,7 +39,9 @@ if (cmd === 'use') {
   const j = await p.json().catch(() => ({}));
   if (!p.ok) { console.error('clone falló', p.status, JSON.stringify(j).slice(0, 600)); process.exit(1); }
   const f = path.join(dir, 'bots.json'); const bots = JSON.parse(readFileSync(f, 'utf8'));
-  bots.push({ id: 'nyx-oc', name: newName, emoji: '🧠', agentId: j.agent_id, customLlm: true }); writeFileSync(f, JSON.stringify(bots, null, 2));
+  const slug = newName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'bot';
+  let botId = slug; for (let n = 2; bots.some((b) => b.id === botId); n++) botId = slug + '-' + n;
+  bots.push({ id: botId, name: newName, emoji: '🧠', agentId: j.agent_id, customLlm: true }); writeFileSync(f, JSON.stringify(bots, null, 2));
   console.log('creado', newName, j.agent_id);
 } else if (cmd === 'llm') { // llm <name> <https://public-host>: points the agent at our /v1/chat/completions, tests it and publishes
   const base = process.argv[4]; const token = process.env.BRIDGE_TOOL_TOKEN;

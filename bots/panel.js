@@ -9,6 +9,7 @@ const Utf8 = require("./utf8");
 // synchronous; only handlers that call the request-based Chat functions or Dialog.ConfirmAsync are `async`.
 
 const ui = require("@opencode/ui");
+const ConnectionsView = require("./connections-view");
 const Model = require("./model");
 const Chat = require("./chat");
 const Sprite = require("./sprite");
@@ -80,6 +81,8 @@ function editorsFor(bot) {
     skillName: make(""),
     skillDesc: make(""),
     skillBody: make(""),
+    clientId: make(""),
+    clientSecret: make(""),
   };
   editors.set(bot.id, set);
   return set;
@@ -177,10 +180,10 @@ function bloubStyle(picker, current, material) {
   if (Bloub.is(current)) {
     return Bloub.style(current);
   }
-  return picker.style ?? (material === "plush" ? "plush" : "flat");
+  return picker.style ?? (Bloub.STYLES.includes(material) ? material : "flat");
 }
 
-// The Material row belongs to the tab on screen: the six materials of Open Bot Avatar, or Bloub's Flat and Plush.
+// The Material row belongs to the tab on screen: the materials of Open Bot Avatar, or the styles of Bloub.
 // A Bloub's style is part of its avatar id, so changing it is a pick that keeps the bot's color.
 function materialChips(view, scope, current, material, onMaterial, onPick) {
   const picker = pickerOf(scope, current);
@@ -221,7 +224,7 @@ function familyTabs(picker) {
 // (onPick's second argument); another shape takes its own default color, as in Open Bot Avatar.
 function bloubPicker(current, style, color, onPick) {
   const plush = style === "plush";
-  const make = plush ? Bloub.Plush.id : Bloub.id;
+  const make = plush ? Bloub.Plush.id : (shape, expression) => Bloub.id(shape, expression, style);
   const bodies = plush ? Bloub.Plush.BODIES : Bloub.SHAPES;
   let body = null;
   let face = plush ? "own" : "neutral";
@@ -1932,18 +1935,15 @@ function legacyNotice(view, bot) {
 }
 
 // The panel's pages, as Rakazo's bot panel views (settings, routines) and OpenBot's agent settings tabs.
-const TABS = ["profile", "behavior", "memory", "routines", "team", "chat"];
+const TABS = ["profile", "behavior", "connections", "memory", "routines", "team", "chat"];
 
-// The call tab is last and only listed when init.js passed the optional call module (call/ loaded and answered).
-function tabsFor() {
-  return TABS;
-}
 let currentTab = "profile";
 
 // The text fields each tab draws: a memo around a field needs its version (view.js editorsVersion).
 const TAB_FIELDS = {
   profile: ["name", "description"],
   behavior: ["instructions", "skillName", "skillDesc", "skillBody"],
+  connections: [],
   memory: ["memory", "search", "noteName", "noteBody"],
   routines: ["routineName", "routinePrompt", "routineTime", "routineValue"],
   team: [],
@@ -1952,6 +1952,12 @@ const TAB_FIELDS = {
 
 function fieldsVersion(ed, tab) {
   return TAB_FIELDS[tab].map((name) => (typeof ed[name].Version === "function" ? ed[name].Version() : ed[name].Text())).join(",");
+}
+
+function forgetBot(id) {
+  editors.delete(id);
+  drafts.delete(id);
+  previewState.delete(id);
 }
 
 function render(view, bot, props) {
@@ -1980,7 +1986,7 @@ function render(view, bot, props) {
 
 function panelBody(view, bot, ed, read) {
   const tabs = [];
-  for (const id of tabsFor()) {
+  for (const id of TABS) {
     tabs.push(
       ui.button({
         key: id,
@@ -1991,6 +1997,8 @@ function panelBody(view, bot, ed, read) {
           currentTab = id;
           if (id === "routines") {
             deps.routines.Fire();
+          } else if (id === "connections") {
+            deps.connections.refresh();
           }
           deps.changed.Fire();
         },
@@ -2011,6 +2019,8 @@ function panelBody(view, bot, ed, read) {
       sections.push(behavior(view, bot, ed));
       sections.push(skillsSection(view, bot, ed));
     }
+  } else if (currentTab === "connections") {
+    sections.push(...ConnectionsView.section(deps, bot));
   } else if (currentTab === "memory") {
     sections.push(knowledgeSection(view, bot, ed));
     sections.push(memorySection(view, bot, ed));
@@ -2031,6 +2041,7 @@ function panelBody(view, bot, ed, read) {
 
 const P = {
   init,
+  connectDialog: (view) => ConnectionsView.gallery(deps, view, editorsFor),
   wide,
   flatten,
   swatches,
@@ -2040,6 +2051,7 @@ const P = {
   modelOptions: modelOptionsList,
   permissionOptions,
   render,
+  forgetBot,
 };
 
 module.exports = P;

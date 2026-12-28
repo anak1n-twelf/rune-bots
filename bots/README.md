@@ -36,6 +36,9 @@ moves, in order of use — the main bot first, then the ones you opened last. Wh
 chip at its end opens **All bots**, a searchable list of every bot, also in the command palette as *Switch bot*, so a
 fleet of thirty is still one press away. The same avatars are used everywhere, so a bot is recognisable at a glance.
 
+**Settings › Bots › Sidebar layout** also has four layouts with names: a **chat list** with each bot's last message and
+time, a **compact list**, **cards with names**, and **by status** (who needs you, who is working, the rest).
+
 ### In the composer
 
 When the active chat belongs to a bot, a compact strip above the composer shows its avatar, name and live state with
@@ -53,6 +56,29 @@ permission (`Ask`, `Read-only`, `Full`) and choose which skills the bot may use.
 OpenCode reloads it.
 
 ![Settings › Bots](docs/images/settings.png)
+
+### Your accounts, on your terms
+
+Open a bot's **Connections** tab and press **Connect apps** for a gallery of 58 services with search and categories:
+Gmail, Google Calendar, Drive, Docs, Sheets, Slack, Notion, GitHub, Linear, Figma, Canva, Vercel, Supabase and more. Bots
+adds the vendor's own MCP server to OpenCode, and OpenCode does the sign-in in your browser.
+
+| Access | What the bot can do |
+| --- | --- |
+| No access | Nothing. This is the default for every bot, agent and subagent. |
+| Read only | Search and read. |
+| Ask before changes | Read freely; OpenCode asks you before anything is sent or changed. In Gmail, archiving, labelling or marking spam takes one answer per run of the same tool; sending is asked every time. Moving threads to Trash goes through Gmail's official REST API with the same sign-in: the bot shows one request with the count, its reason and any starred, important or threads you wrote in flagged, and you approve all, approve without the flagged ones, or cancel. With many items it also offers **View the full list**, which shows every thread in the chat first; nothing moves until you approve. Trash can be undone for 30 days; up to 75 threads per request. |
+| Full access | Send and change things without asking. |
+
+A tool Bots does not recognise as reading counts as a change. Bots can message each other, so a bot without access can
+still ask one that has it; keep **Ask before changes** where that matters.
+
+Access applies to the connection. A bot that can also drive a browser where you are signed in can reach the same account
+that way; it is told to ask you first, but OpenCode does not enforce that.
+
+Most services only need you to sign in. Google, Slack and GitHub require an app of your own: the gallery opens the page to create it and asks once for the client ID and secret. For Google, that page also turns on the APIs, and the app works only for the Google account that creates it. **App keys** next to a service replaces those keys, or deletes them once nothing uses them. Connections are not available in remote mode.
+
+Making a bot read-only lowers all its connections to **Read only**, and they stay there if you change it back: choose a wider access again yourself.
 
 ### Memory that disappears
 
@@ -102,18 +128,23 @@ used / limit tokens and a percentage once a reply reports usage; before that the
 The avatars are **Open Bot Avatar v0.5.2** (MIT) rendered natively: cat, ghost, book, brain, rocket, star, cloud,
 shield, bunny, camera, palette, witch hat, controller, barbell, mug, light bulb, chat, sprout, watering can, bull, egg,
 magnifier and paint brush. Each one has idle, thinking, working, waiting, blocked and done states, with solid, glass,
-metal, flat, fuzzy and plush materials, and the animation pauses when the window loses focus.
+metal, flat, fuzzy, plush, sticker and matrix materials, and the animation pauses when the window loses focus.
 
 **Plush** covers any of them in fur, in the bot's color, with felt eyes that blink and follow the pointer. Thinking and
 blocked turn the bot into felt balls and a felt exclamation mark:
 
 ![The six states of a Plush cat](docs/images/plush-states.png)
 
-**Bloub** (MIT, by Jérémy Perret and MeowSora) is the second family: 14 shapes with an expression picker, in **Flat** or
-**Plush**. Plush adds six characters: Nexo, Vita, Cloe, Malu, Yoshi and Fred. Changing the style keeps the shape, the
-expression and the color; a character turned Flat becomes the shape it is made from.
+**Bloub** (MIT, by Jérémy Perret and MeowSora) is the second family: 14 shapes with an expression picker, in **Flat**,
+**Plush**, **Sticker** or **Matrix**. Plush adds six characters: Nexo, Vita, Cloe, Malu, Yoshi and Fred. Changing the style keeps the shape, the
+expression and the color; a character in any other style becomes the shape it is made from.
 
 ![Bloub avatars, flat and plush](docs/images/bloub.png)
+
+**Sticker** (an iridescent print with a lifted corner) and **Matrix** (an LED display whose eyes are the lit diodes) are
+Bloub's finishes, and they are materials of Open Bot Avatar too:
+
+![Sticker and Matrix in both avatar families](docs/images/finishes.png)
 
 ### Real-time voice calls
 
@@ -169,6 +200,12 @@ server part; `"-bots"` does not disable it), or switch it off in **Settings › 
 **Removal.** Run `opencode plugin remove github:anak1n-twelf/rune-bots#main`. Bot memory and agent files under
 `~/.config/opencode`, Rune's plugin stores, and the call data in Rune's plugin data folder (`plugin-data/bots`) are
 not part of the package; delete them yourself if you want them gone.
+
+If you used Connections, do this **before** removing the plugin: disconnect every service in a bot's **Connections**
+tab, then open **App keys** on Google, Slack or GitHub and press **Delete saved keys**. If the plugin is already gone,
+delete `~/.config/opencode/plugins/rune-bots-connections.js` and the folder `~/.config/opencode/rune-bots` (app keys and
+the Gmail undo record), and the `bots-connection-google`, `bots-connection-slack` and `bots-connection-github` entries in
+the system keyring. OpenCode keeps the sign-ins themselves; revoke them in your account of each service.
 
 **Coming from a zip or a manual copy?** Remove the old `bots` folder before installing the package, but **copy its
 call data first**. Earlier versions kept `.env`, `callsettings.json`, `projects.json` and `jobs.json` inside

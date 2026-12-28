@@ -131,6 +131,7 @@ function wsDial(path, { host = '127.0.0.1' } = {}) {
     sock.on('error', () => {});
     client.sendRaw = (text) => sock.write(encodeFrame(text, 0x1, { mask: true }));
     client.sendPing = (text) => sock.write(encodeFrame(text, 0x9, { mask: true }));
+    client.sendClose = (code) => { const p = Buffer.alloc(2); p.writeUInt16BE(code, 0); sock.write(encodeFrame(p, 0x8, { mask: true })); };
     setTimeout(() => { if (!done) { client.status = status; resolve(client); } }, 1500);
   });
 }
@@ -191,6 +192,20 @@ cb.socket.destroy(); // abrupt close
 for (let i = 0; i < 20 && upb.closedWith == null; i++) await tick(50);
 assert.equal(upb.closedWith, 1000, 'browser closing the relay closes the upstream socket');
 
+// browser close frames: a normal hang-up echoes 1000, an abnormal one surfaces as 1011 (never the reserved codes)
+sessions.set('fr_e', { token: 'te', used: false, session: { type: 'realtime' } });
+const ce = await wsDial('/api/fish-realtime/ws?sid=fr_e&t=te'); assert.equal(ce.status, 101);
+upstreams[upstreams.length - 1].onopen(); await tick(20);
+ce.sendClose(1008);
+for (let i = 0; i < 20 && ce.closeCode == null; i++) await tick(50);
+assert.equal(ce.closeCode, 1011, 'abnormal browser close is not reported as a clean hang-up');
+sessions.set('fr_f', { token: 'tf', used: false, session: { type: 'realtime' } });
+const cf = await wsDial('/api/fish-realtime/ws?sid=fr_f&t=tf'); assert.equal(cf.status, 101);
+upstreams[upstreams.length - 1].onopen(); await tick(20);
+cf.sendClose(1000);
+for (let i = 0; i < 20 && cf.closeCode == null; i++) await tick(50);
+assert.equal(cf.closeCode, 1000, 'clean browser close stays 1000');
+
 // upstream failure: error event reaches the browser before the close
 sessions.set('fr_c', { token: 'tc', used: false, session: { type: 'realtime' } });
 const cc = await wsDial('/api/fish-realtime/ws?sid=fr_c&t=tc'); assert.equal(cc.status, 101);
@@ -206,7 +221,6 @@ assert.equal(cc.closed, true);
 sessions.set('fr_d', { token: 'td', used: false, session: { type: 'realtime' } });
 const upD = makeUpstream();
 let calls = 0;
-const savedConnect = connectCalls;
 detach(); // swap handler for a throwing connect
 appendThrowingRelay: {
   const srv2 = http.createServer((req, res) => { res.writeHead(404); res.end(); });

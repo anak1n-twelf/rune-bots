@@ -166,15 +166,14 @@ function handleRemove(body) {
 function knowledgeDir(agentId) {
   const { botsDir, dir } = botDir(agentId);
   const k = confined(botsDir, path.join(dir, 'knowledge'));
-  return { dir, k };
+  return { botsDir, k };
 }
 
 function handleWriteKnowledge(body) {
-  const { dir, k } = knowledgeDir(body.agentId);
-  rejectSymlink(dir);
-  rejectSymlink(k);
+  const { botsDir, k } = knowledgeDir(body.agentId);
+  rejectSymlinkChain(botsDir, k);
   fs.mkdirSync(k, { recursive: true });
-  rejectSymlink(k);
+  rejectSymlinkChain(botsDir, k);
   const lines = Array.isArray(body.lines) ? body.lines : [];
   for (const line of lines) {
     const at = String(line).indexOf('\t');
@@ -187,9 +186,9 @@ function handleWriteKnowledge(body) {
 }
 
 function handleRemoveKnowledge(body) {
-  const { k } = knowledgeDir(body.agentId);
+  const { botsDir, k } = knowledgeDir(body.agentId);
   if (!validFile(body.docName)) throw bad('invalid file');
-  rejectSymlink(k);
+  rejectSymlinkChain(botsDir, k);
   unlinkIfExists(confined(k, path.join(k, body.docName)));
   if (typeof body.indexBase64 === 'string' && body.indexBase64 !== '') {
     fs.mkdirSync(k, { recursive: true });
@@ -200,9 +199,9 @@ function handleRemoveKnowledge(body) {
 
 function handleReadKnowledge(url) {
   const agentId = url.searchParams.get('agentId') || '';
-  const { k } = knowledgeDir(agentId);
+  const { botsDir, k } = knowledgeDir(agentId);
   if (!fs.existsSync(k)) return { docs: [] };
-  rejectSymlink(k);
+  rejectSymlinkChain(botsDir, k);
   const docs = [];
   for (const entry of fs.readdirSync(k).sort()) {
     if (entry === 'index.md') continue;
@@ -229,6 +228,7 @@ function handleWriteSkill(body) {
 function handleRemoveSkill(body) {
   if (typeof body.skillId !== 'string' || !SKILL_RE.test(body.skillId)) throw bad('invalid skill id');
   const skillsDir = path.join(CONFIG_DIR, 'skills');
+  rejectSymlink(skillsDir);
   const dir = confined(skillsDir, path.join(skillsDir, body.skillId));
   if (!fs.existsSync(dir)) return { ok: true };
   if (isSymlink(dir)) { fs.unlinkSync(dir); return { ok: true }; }

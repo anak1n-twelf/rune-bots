@@ -159,6 +159,37 @@ test('unknown route is 404 and bad token on POST is 401', async () => {
   assert.equal((await call('POST', '/write-pack', { botId: 'alpha', pack: '' }, 'bad-token-xxxxxxxx')).status, 401);
 });
 
+test('knowledge and remove-skill refuse symlinked parents instead of following them out of the tree', async () => {
+  const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+  const removeLink = (link) => (process.platform === 'win32' ? fs.rmdirSync(link) : fs.unlinkSync(link));
+  const botsBase = path.join(configDir, 'bots');
+  fs.mkdirSync(botsBase, { recursive: true });
+  const outsideKnowledge = path.join(home, 'outside-knowledge');
+  fs.mkdirSync(outsideKnowledge, { recursive: true });
+  const linkedBot = path.join(botsBase, 'linked');
+  fs.symlinkSync(outsideKnowledge, linkedBot, linkType);
+  try {
+    const r = await call('POST', '/write-knowledge', { agentId: 'linked', lines: ['note.md\t' + b64('escaped')] });
+    assert.equal(r.status, 400, 'write-knowledge accepts no symlinked bot folder');
+    assert.equal(fs.existsSync(path.join(outsideKnowledge, 'note.md')), false, 'nothing was written outside');
+  } finally {
+    removeLink(linkedBot);
+  }
+  const outsideSkills = path.join(home, 'outside-skills');
+  fs.mkdirSync(path.join(outsideSkills, 'victim'), { recursive: true });
+  fs.writeFileSync(path.join(outsideSkills, 'victim', 'SKILL.md'), 'keep');
+  const skillsBase = path.join(configDir, 'skills');
+  fs.rmSync(skillsBase, { recursive: true, force: true });
+  fs.symlinkSync(outsideSkills, skillsBase, linkType);
+  try {
+    const r = await call('POST', '/remove-skill', { skillId: 'victim' });
+    assert.equal(r.status, 400, 'remove-skill accepts no symlinked skills folder');
+    assert.equal(fs.readFileSync(path.join(outsideSkills, 'victim', 'SKILL.md'), 'utf8'), 'keep', 'nothing outside was deleted');
+  } finally {
+    removeLink(skillsBase);
+  }
+});
+
 // A character split across two TCP chunks must survive; the server joins the bytes before decoding.
 test('a multibyte character split between request chunks is not corrupted', async () => {
   const folder = path.join(home, 'OpenCode Bots', 'café ñandú 🐈');

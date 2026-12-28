@@ -297,13 +297,6 @@ export class FishRealtimeClient extends EventTarget {
   }
   #flush() { for (const m of this.#queued.splice(0)) this.#send(m); }
 
-  #waitDone(ms) {
-    return new Promise((ok) => {
-      const fire = () => { clearTimeout(timer); this.#doneWaiters = this.#doneWaiters.filter((w) => w !== fire); ok(); };
-      const timer = setTimeout(fire, ms);
-      this.#doneWaiters.push(fire);
-    });
-  }
 
   async #onTool(ev) {
     const callId = ev?.call_id;

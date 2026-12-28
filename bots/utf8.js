@@ -67,17 +67,24 @@ const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789
 // Standard base64 of an array of bytes.
 function base64Bytes(bytes) {
   const whole = bytes.length - (bytes.length % 3);
+  // Joined in pieces: in Psychoscript, growing one long string four characters at a time costs more with every step.
+  const parts = [];
   let out = "";
   for (let i = 0; i < whole; i += 3) {
     const n = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2];
     out += ALPHABET[n >> 18] + ALPHABET[(n >> 12) & 63] + ALPHABET[(n >> 6) & 63] + ALPHABET[n & 63];
+    if (out.length >= 1024) {
+      parts.push(out);
+      out = "";
+    }
   }
   if (whole < bytes.length) {
     const b = bytes[whole + 1];
     const n = (bytes[whole] << 16) | ((b ?? 0) << 8);
     out += ALPHABET[n >> 18] + ALPHABET[(n >> 12) & 63] + (b === undefined ? "=" : ALPHABET[(n >> 6) & 63]) + "=";
   }
-  return out;
+  parts.push(out);
+  return parts.join("");
 }
 
 // Standard base64 of the UTF-8 bytes of `text`.
@@ -85,9 +92,33 @@ function base64(text) {
   return base64Bytes(encode(text));
 }
 
+const PIECE = 4096;
+
+// The same as base64, giving the turn back between pieces. The host stops a plugin that runs 250 ms without awaiting,
+// so texts of tens of KB must come through here.
+async function base64Async(text) {
+  const s = String(text);
+  const parts = [];
+  let rest = [];
+  for (let i = 0; i < s.length;) {
+    let end = Math.min(i + PIECE, s.length);
+    if (end < s.length && isPair(s, end - 1, s.charCodeAt(end - 1))) end++; // never between the halves of a pair
+    const bytes = rest.concat(encode(s.slice(i, end)));
+    const whole = bytes.length - (bytes.length % 3);
+    parts.push(base64Bytes(bytes.slice(0, whole)));
+    rest = bytes.slice(whole);
+    i = end;
+    if (i < s.length && typeof task !== "undefined" && typeof task.wait === "function") {
+      await task.wait(0);
+    }
+  }
+  parts.push(base64Bytes(rest));
+  return parts.join("");
+}
+
 // Seconds on a monotonic-enough clock (Psychoscript has no `performance`).
 function clock() {
   return Date.now() / 1000;
 }
 
-module.exports = { byteLength, encode, cut, base64, base64Bytes, clock };
+module.exports = { byteLength, encode, cut, base64, base64Async, base64Bytes, clock };

@@ -24,7 +24,7 @@ memoria y rutinas programadas.
 - **Memoria invisible:** el bot aprende de ti y escribe un comentario HTML que el chat nunca muestra.
 - **Panel nativo** de comportamiento, memoria, equipo y rutinas.
 - **Rutinas** como Automations de OpenCode, con *Run now* y una marca oculta que impide que sus turnos enseñen memoria.
-- **23 avatares animados** con seis estados y seis materiales, y la familia **Bloub** en Flat y Plush.
+- **23 avatares animados** con seis estados y ocho materiales, y la familia **Bloub** en Plano, Peluche, Pegatina y Matriz.
 - **Muchos bots, a mano:** una sola línea de altura fija, ordenada por uso, y un chip al final que abre **Todos los
   bots**, una lista con búsqueda para llegar a cualquiera sin mover la lista de sesiones.
 - **Un bot principal** que puede leer y cambiar a los demás con las tools `bots_*`; los bots pueden hablar entre ellos
@@ -36,6 +36,9 @@ memoria y rutinas programadas.
   para mencionarlos.
 
 ![El sidebar](docs/images/sidebar.png)
+
+En **Settings › Bots › Diseño de la barra lateral** hay también cuatro diseños con nombres: **lista de chats** (último
+mensaje y hora), **lista compacta**, **tarjetas con nombre** y **por estado** (quién te necesita, quién trabaja y el resto).
 
 ## Instalación
 
@@ -76,6 +79,13 @@ tiene parte de servidor; `"-bots"` no lo desactiva), o desactívalo en **Setting
 **Desinstalar.** Ejecuta `opencode plugin remove github:anak1n-twelf/rune-bots#main`. La memoria y los agentes en
 `~/.config/opencode`, los stores de Rune y los datos de llamadas en la carpeta de datos del plugin
 (`plugin-data/bots`) no forman parte del paquete; bórralos tú si quieres eliminarlos.
+
+Si usaste Conexiones, haz esto **antes** de quitar el plugin: desconecta todos los servicios en la pestaña
+**Conexiones** de un bot, abre **Claves de app** en Google, Slack o GitHub y pulsa **Borrar claves guardadas**. Si el
+plugin ya no está, borra `~/.config/opencode/plugins/rune-bots-connections.js` y la carpeta
+`~/.config/opencode/rune-bots` (claves de app y registro para deshacer de Gmail), y las entradas
+`bots-connection-google`, `bots-connection-slack` y `bots-connection-github` del llavero del sistema. Las sesiones las
+guarda OpenCode; retíralas en tu cuenta de cada servicio.
 
 **¿Vienes de un zip o de una copia manual?** Borra la antigua carpeta `bots` antes de instalar el paquete, pero
 **copia primero sus datos de llamadas**. Las versiones anteriores guardaban `.env`, `callsettings.json`,
@@ -215,6 +225,33 @@ El renderizador de Rune no lo dibuja, así que el chat solo muestra la respuesta
 la carpeta del bot (`MEMORY.md`, `topics/<tema>.md`, `archive.md`). Solo tus mensajes enseñan: las respuestas a otro bot
 (`[Message from bot …]`) y los turnos de rutina (`[Routine: …]`) se ignoran.
 
+## Conexiones
+
+En la pestaña **Conexiones** de cada bot, **Conectar apps** abre una galería de 58 servicios con buscador y categorías:
+Gmail, Google Calendar, Drive, Docs, Sheets, Slack, Notion, GitHub, Linear, Figma, Canva, Vercel, Supabase y más. Bots añade a OpenCode el servidor MCP oficial de cada servicio, y OpenCode inicia la sesión en
+tu navegador.
+
+| Acceso | Qué puede hacer el bot |
+| --- | --- |
+| Sin acceso | Nada. Es lo que tienen de entrada todos los bots, agentes y subagentes. |
+| Solo leer | Buscar y leer. |
+| Preguntar antes de cambiar | Lee libremente; OpenCode te pregunta antes de enviar o cambiar algo. En Gmail, archivar, etiquetar o marcar spam pide una sola respuesta por ejecución de la misma herramienta; enviar se pregunta cada vez. Mover hilos a la papelera va por la API REST oficial de Gmail con la misma sesión: el bot te muestra una sola solicitud con la cantidad, su motivo y los hilos destacados, importantes o en los que escribiste marcados, y apruebas todos, apruebas sin los marcados o cancelas. Con muchos elementos ofrece además **Ver la lista completa**, que muestra todos los hilos en el chat primero; no se mueve nada hasta que apruebes. La papelera se puede deshacer durante 30 días; hasta 75 hilos por solicitud. |
+| Acceso completo | Envía y cambia cosas sin preguntar. |
+
+Una herramienta que Bots no reconoce como de lectura cuenta como un cambio. Los bots pueden escribirse entre ellos, así que
+uno sin acceso puede pedírselo a otro que lo tenga; deja **Preguntar antes de cambiar** donde eso importe.
+
+El acceso se aplica a la conexión. Un bot que además pueda manejar un navegador con tu sesión iniciada puede llegar a la
+misma cuenta por ahí; tiene instrucciones de preguntarte antes, pero OpenCode no lo impide.
+
+La mayoría solo pide iniciar sesión. Google, Slack y GitHub exigen una app propia: la galería abre la página
+para crearla y pide una vez el ID y el secreto de cliente. En Google, esa página también activa las API, y la app solo
+funciona con la cuenta de Google que la crea. **Claves de app**, junto a cada servicio, sustituye esas claves o las borra
+cuando ya nada las usa. Las conexiones no están disponibles en modo remoto.
+
+Si pones un bot en solo lectura, todas sus conexiones bajan a **Solo leer** y se quedan así aunque lo vuelvas a cambiar:
+el acceso más amplio lo eliges tú otra vez.
+
 ## Rutinas
 
 ![Rutinas](docs/images/routines.png)
@@ -239,11 +276,16 @@ y siguen el puntero:
 
 ![Los seis estados de un gato de peluche](docs/images/plush-states.png)
 
-**Bloub** (MIT, de Jérémy Perret y MeowSora) es la segunda familia: 14 formas con selector de expresión, en **Plano** o
-**Peluche**. Peluche añade seis personajes: Nexo, Vita, Cloe, Malu, Yoshi y Fred. Cambiar de estilo conserva la forma, la
-expresión y el color; un personaje en Plano pasa a ser la forma de la que está hecho.
+**Bloub** (MIT, de Jérémy Perret y MeowSora) es la segunda familia: 14 formas con selector de expresión, en **Plano**,
+**Peluche**, **Pegatina** o **Matriz**. Peluche añade seis personajes: Nexo, Vita, Cloe, Malu, Yoshi y Fred. Cambiar de estilo conserva la forma, la
+expresión y el color; un personaje en cualquier otro estilo pasa a ser la forma de la que está hecho.
 
 ![Avatares Bloub, planos y de peluche](docs/images/bloub.png)
+
+**Pegatina** (impresión iridiscente con una esquina levantada) y **Matriz** (una pantalla LED cuyos ojos son los diodos
+encendidos) son acabados de Bloub, y también son materiales de Open Bot Avatar:
+
+![Pegatina y Matriz en las dos familias de avatares](docs/images/finishes.png)
 
 ## Contexto que cabe
 

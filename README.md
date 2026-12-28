@@ -45,7 +45,7 @@ bot's model and permission. It keeps one OpenCode session, for as long as OpenCo
 
 ![The bot settings panel](bots/docs/images/profile.png)
 
-The panel is a native Settings page: **Profile**, **Behavior**, **Memory**, **Routines**, **Team** and **Chat**. Change
+The panel is a native Settings page: **Profile**, **Behavior**, **Memory**, **Routines**, **Team**, **Connections** and **Chat**. Change
 the name, avatar, material and colour, pick the model and the **Build** or **Plan** base, set the permission (`Ask`,
 `Read-only`, `Full`) and choose the skills. Saving writes the agent file, so OpenCode reloads it.
 
@@ -54,6 +54,13 @@ including **Plush**: fur in any color, with felt eyes that follow the pointer. T
 **Flat** and **Plush** with an expression picker. The animation pauses when the window loses focus.
 
 ![Every Open Bot Avatar in Plush, and the six materials](bots/docs/images/avatars.png)
+
+### Connections: your accounts, bot by bot
+
+Each bot has a **Connections** tab, and **Connect apps** opens a gallery of 58 services: Gmail, Google Calendar, Drive,
+Slack, Notion, GitHub, Figma and more. They are the vendors' own MCP servers, and OpenCode does the sign-in and keeps
+it. For each bot you choose **No access**, **Read only**, **Ask before changes** or **Full access**. Google, Slack and
+GitHub need an app key of your own. See [Privacy](bots/PRIVACY.md) for what is stored and where.
 
 ### Routines
 
@@ -244,6 +251,7 @@ reload in **Settings › Extensions › Plugins › Bots › Reload**. Details:
 | `bots/panel.js` | Native settings panel: behavior, memory, team, routines |
 | `bots/view.js` | Sidebar section and the Settings › Bots page |
 | `bots/team.js` · `bots/chat.js` · `bots/routines.js` | Bot-to-bot tools, OpenCode HTTP wrappers, schedules and where a routine runs |
+| `bots/connections*.js` | Connections: service list, sign-in, permission hook, Gmail cleanup and the tab |
 | `bots/edgedock.js` | EdgeDock (Windows): small edge-docked chat window over the bot chat |
 | `bots/remote-server/` | Optional remote bots companion server and its tests |
 | `bots/docs/images/` | The real screenshots and the banner used in this README |

@@ -30,7 +30,7 @@ function speakerMuted() {
 
 export class GrokClient extends EventTarget {
   #ws = null; #sid = null; #base = '';
-  #live = false; #wasLive = false; #connected = false;
+  #live = false; #wasLive = false;
   #stream = null; #ctx = null; #proc = null; #src = null; #sink = null; #out = null;
   #muted = false; #playhead = 0; #nodes = new Set(); #polling = false;
   #seenApprovals = new Set(); #seenCalls = new Set(); #after = 0;
@@ -98,7 +98,6 @@ export class GrokClient extends EventTarget {
       if (track) this.#emit('track', { kind: 'mic', track });
       await this.#startAudio(stream);
       if (!this.#live) return;
-      this.#connected = true;
       this.#emit('state', 'connected');
       this.#emit('agentState', 'listening');
       if (this.#sid) this.#poll(this.#sid).catch(() => {});
@@ -315,7 +314,6 @@ export class GrokClient extends EventTarget {
     const had = this.#wasLive;
     this.#live = false;
     this.#wasLive = false;
-    this.#connected = false;
     this.#sid = null;
     this.#muted = false;
     this.#polling = false;

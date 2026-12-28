@@ -60,13 +60,23 @@ https://github.com/meowsora/bloub (MIT), commit `e712fad5e593ee1718ea0973622210b
 code and artwork are MIT. `bloub_core.js` (engine and plush motion) and `bloub_plush_assets.js` (the original
 textures, downscaled) are generated from it; the full license text is in `assets/bloub/LICENSE` (verbatim, do not
 edit) and the derivation in `assets/bloub/NOTICE.md`. Later upstream plush work (PolyForm Noncommercial) is not
-used. `bloub.js` and `bloub_plush.js` are original to Bots.
+used. `finish.js` ports the Sticker and Matrix materials from commit `1b73d06` (MIT) to SVG. `bloub.js` and
+`bloub_plush.js` are original to Bots.
 
-## Voice libraries — Apache-2.0 and MIT
+## OpenCode activity spinner — MIT
 
-The call page bundles `livekit-client` 2.26.2 (with `@livekit/protocol`, `@livekit/mutex` and `@bufbuild/protobuf`,
-Apache-2.0) and `@elevenlabs/client` 0.16.0 (MIT) unchanged in `call/public/vendor/`. The full licence texts,
-provenance and SHA-256 hashes are in `call/public/vendor/LICENSES.txt` and `call/public/vendor/README.md`.
+`radar.js` is a modified port of `packages/ui/src/components/spinner-radar.ts` from
+[anomalyco/opencode](https://github.com/anomalyco/opencode), at commit `5ee699e77986a317d5207afd95ee94e52e25810f`. The
+same license as the base prompts above applies (Copyright (c) 2025 opencode).
+
+## Service logos
+
+`connections-logos.js` holds the logos shown in the Connections gallery, redrawn at 96 px. They are trademarks of their
+owners, used only to name each service; no affiliation or endorsement is implied. The files came from:
+
+- **svgl** by Pablo Hdez, https://github.com/pheralb/svgl (MIT, `assets/logos/LICENSE`): ahrefs, apollo, atlassian, attio, calcom, calendar, canva, clickup, cloudflare, cloudinary, datadog, drive, dropbox, figma, github, gitlab, gmail, granola, huggingface, linear, neon, netlify, notion, posthog, prisma, railway, replicate, sentry, sheets, slack, supabase, todoist, vercel, webflow.
+- **Simple Icons**, https://simpleicons.org (CC0-1.0): airtable, buildkite, clickhouse, docs, intercom, miro, mixpanel, wix, zapier.
+- The service's own site icon: amplitude, circleback, clay, close, composio, elevenlabs, fireflies, gamma, hex, higgsfield, highlevel, klaviyo, mobbin, monday, semrush.
 
 ## OpenCode Rune
 

@@ -116,6 +116,32 @@ for (const [platform, skip] of [["windows", noPowershell], ["linux", sh ? false 
     assert.equal(fs.existsSync(path.join(dir, "MEMORY.md")), false);
     assert.ok(fs.existsSync(path.join(dir, "knowledge", "empty.md")), "what the user added stays");
   });
+
+  test(platform + ": empty payloads and empty skills are written", { skip }, async () => {
+    const { F, base, dir, agent, service } = fresh(platform);
+    const pack = Model.writePack;
+    const markdown = Model.agentMarkdown;
+    const index = Model.knowledgeIndex;
+    try {
+      Model.writePack = () => "MEM\t\nARCHIVE\t";
+      assert.equal(await F.write(service, bot(), true), undefined);
+      assert.equal(fs.readFileSync(path.join(dir, "MEMORY.md"), "utf8"), "");
+      assert.equal(fs.readFileSync(path.join(dir, "archive.md"), "utf8"), "");
+      Model.writePack = pack;
+      Model.agentMarkdown = () => "";
+      assert.equal(await F.write(service, bot(), true), undefined);
+      assert.equal(fs.readFileSync(agent, "utf8"), "", "an empty agent file is written, not skipped");
+      Model.agentMarkdown = markdown;
+      assert.equal(await F.writeBotSkill(service, "empty-skill", ""), undefined);
+      assert.equal(fs.readFileSync(path.join(base, "skills", "empty-skill", "SKILL.md"), "utf8"), "");
+      Model.knowledgeIndex = () => "";
+      assert.equal(await F.removeKnowledgeDoc(service, "alpha", "notes.md", []), undefined);
+    } finally {
+      Model.writePack = pack;
+      Model.agentMarkdown = markdown;
+      Model.knowledgeIndex = index;
+    }
+  });
 }
 
 test("windows: accents survive in file names and texts, both ways", { skip: noPowershell }, async () => {

@@ -3,13 +3,10 @@
 // view.js, panel.js, avatar.js and sprite.js against the host harness in test/support/host.js.
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const path = require("node:path");
 const { openWindow, bot, find, press, settle, freshModule } = require("./support/host");
 
 const Model = require("../model");
-const Avatar = require("../avatar");
 
-const byKey = (tree, key, type) => find(tree, (n) => (type === undefined || n.type === type) && n.props != null && n.props.key === key);
 const first = (tree, test) => find(tree, test)[0];
 const editorOf = (tree, key) => first(tree, (n) => n.props != null && n.props.key === key && n.props.editor != null)?.props.editor;
 const frameOfBot = (tree, id) => first(tree, (n) => n.type === "frame" && n.props.key === id && typeof n.props.onPress === "function");
@@ -210,6 +207,28 @@ test("P4: memory review of a chat not held here probes one message and reads 100
   assert.ok(h.count("/message?limit=100&") >= 1, "the full read happens once the probe sees a new message");
 });
 
+test("P4: a held chat whose memory read fails is retried on the next review", async () => {
+  const session = { id: "ses_a", busy: false, status: "idle", messagesVersion: 1 };
+  const h = await openWindow({ bots: { a: bot("a") }, sessions: { ses_a: session } });
+  let failRead = true;
+  h.onRequest = async (_method, route) => {
+    if (route.includes("/message?limit=100&") && failRead) {
+      return { ok: false, status: 500, json: { error: "boom" } };
+    }
+    return undefined;
+  };
+  h.messages.ses_a = [
+    { id: "msg_1", role: "user", text: "Please remember my colour" },
+    { id: "msg_2", role: "assistant", text: "Noted <!-- remember color: green -->", time: { completed: 1000 } },
+  ];
+  await h.run(3.2, () => {});
+  assert.equal(failRead && h.count("/message?limit=100&") >= 1, true, "the first review tried to read the chat");
+  failRead = false;
+  await h.run(3.2, () => {});
+  const memories = h.store("bots").a.memories;
+  assert.ok(memories.some((entry) => entry.topic === "color" && /green/.test(entry.text)), "the next review read the chat again and learned the memory");
+});
+
 test("P5: typing in the Routines tab does not re-fetch automations", async () => {
   const h = await openWindow({
     bots: { a: bot("a") },
@@ -289,6 +308,39 @@ test("draft.busy resets when creating a bot throws", async () => {
   assert.ok(find(tree, (n) => n.type === "button" && n.props.text === "new.create").length > 0, "create button is usable again");
 });
 
+
+test("new dialog: adopting by the canonical agent id cannot overwrite an existing bot", async () => {
+  const original = bot("existing", {
+    name: "Original",
+    createdAt: 42,
+    memories: [{ id: "m1", topic: "keep", text: "precious", origin: "manual", essential: true, at: 1 }],
+  });
+  const h = await openWindow({ bots: { existing: original }, prefs: {} });
+  h.onRequest = async (method, route) => {
+    if (method === "GET" && route === "/api/agent") {
+      return { ok: true, status: 200, json: { data: [{ id: "existing", name: "alias" }] } };
+    }
+    if (route.startsWith("/api/location")) {
+      return directoryAnswer(route);
+    }
+    return undefined;
+  };
+  let tree = h.render("dialog", "new", {});
+  editorOf(tree, "agentId").SetText("alias");
+  await press(tree, "new.create");
+  for (let i = 0; i < 12; i++) {
+    await settle();
+  }
+  const saved = h.store("bots").existing;
+  assert.ok(saved, "the existing bot is still there");
+  assert.equal(saved.name, "Original");
+  assert.equal(saved.createdAt, 42);
+  assert.equal(saved.memories[0].text, "precious");
+  assert.ok(
+    h.toasts.some((toast) => String(toast.description ?? "").includes("new.adoptAlreadyBot")),
+    "the user is told the agent is already a bot",
+  );
+});
 
 test("P1: Sessions.Changed drives bot state; thinking, working and done transitions use timers, not polling", async () => {
   const session = { id: "ses_a", busy: false, status: "idle", messagesVersion: 1 };
@@ -384,6 +436,68 @@ test("Model.withLists normalises knowledge and ownSkills lists", () => {
   assert.equal(copy.ownSkills[0].id, "sk");
 });
 
+test("Model.buildTemplate leaves the bot's own skills out of the shared skill list", () => {
+  const ownId = Model.skillSlug("a", "Reviewer");
+  const record = bot("a", {
+    skills: [ownId, "shared-skill"],
+    ownSkills: [{ id: ownId, name: "Reviewer", description: "Reviews code", body: "Be thorough" }],
+  });
+  const out = Model.buildTemplate(record, [], record.ownSkills);
+  assert.equal(out.template.ownSkills.length, 1);
+  assert.equal(out.template.ownSkills[0].name, "Reviewer");
+  assert.deepEqual(out.template.skills, ["shared-skill"], "only shared skills stay in the shared list");
+});
+
+test("recreating a bot with the same id starts with fresh panel state and memory review", async () => {
+  const old = bot("bot-a", { name: "Old name", description: "Old desc", instructions: "Old instructions", sessionId: "ses_old", directory: "/home/u/OpenCode Bots/bot-a" });
+  const oldSession = { id: "ses_old", directory: "/home/u/OpenCode Bots/bot-a", busy: false, status: "idle", messagesVersion: 1 };
+  const h = await openWindow({ bots: { "bot-a": old }, prefs: { selected: "bot-a" }, sessions: { ses_old: oldSession } });
+  let tree = h.render("panel", "bots", { directory: "/home/u/OpenCode Bots/bot-a" });
+  const preview = first(tree, (n) => n.type === "select" && n.props.key === "preview");
+  preview.props.onChange({ value: "done" });
+  tree = h.render("panel", "bots", { directory: "/home/u/OpenCode Bots/bot-a" });
+  assert.equal(editorOf(tree, "name").Text(), "Old name");
+  assert.equal(first(tree, (n) => n.type === "select" && n.props.key === "preview").props.value, "done");
+  await h.run(3.2, () => {});
+  press(tree, "tab.chat");
+  tree = h.render("panel", "bots", { directory: "/home/u/OpenCode Bots/bot-a" });
+  const remove = first(tree, (n) => n.props != null && n.props.key === "remove-bot-a" && typeof n.props.onPress === "function");
+  assert.ok(remove, "remove button");
+  await remove.props.onPress({ kind: "press" });
+  for (let i = 0; i < 8; i++) {
+    await settle();
+  }
+  assert.equal(h.store("bots")["bot-a"], undefined, "the old bot is removed");
+  const fresh = bot("bot-a", { name: "New name", description: "New desc", instructions: "New instructions", sessionId: "ses_new", directory: "/home/u/OpenCode Bots/bot-a" });
+  h.sessions.ses_new = { id: "ses_new", directory: "/home/u/OpenCode Bots/bot-a", busy: false, status: "idle", messagesVersion: 1 };
+  h.setStore("bots", { "bot-a": fresh });
+  h.setStore("prefs", { ...h.store("prefs"), selected: "bot-a" });
+  h.messages.ses_new = [
+    { id: "msg_1", role: "user", text: "Please remember my colour" },
+    { id: "msg_2", role: "assistant", text: "Noted <!-- remember color: blue -->", time: { completed: 1000 } },
+  ];
+  tree = h.render("panel", "bots", { directory: "/home/u/OpenCode Bots/bot-a" });
+  press(tree, "tab.profile");
+  tree = h.render("panel", "bots", { directory: "/home/u/OpenCode Bots/bot-a" });
+  assert.equal(editorOf(tree, "name").Text(), "New name", "the name field shows the new bot");
+  assert.equal(editorOf(tree, "description").Text(), "New desc", "the description field shows the new bot");
+  assert.equal(first(tree, (n) => n.type === "select" && n.props.key === "preview").props.value, "", "the preview state is live again");
+  await h.run(3.2, () => {});
+  assert.ok(
+    (h.store("bots")["bot-a"].memories ?? []).some((entry) => entry.topic === "color" && /blue/.test(entry.text)),
+    "the new bot's chat is reviewed instead of being taken as seen",
+  );
+});
+
+test("disposing two live hosts restores Date.now", async () => {
+  const before = Date.now;
+  const h1 = await openWindow({ bots: {}, prefs: {} });
+  const h2 = await openWindow({ bots: {}, prefs: {} });
+  h1.dispose();
+  h2.dispose();
+  assert.equal(Date.now, before, "the clock is restored after both hosts are disposed");
+});
+
 test("P6: Avatar.encode output is identical to per-character encoding", () => {
   const A = freshModule("avatar");
   const KEEP = /[A-Za-z0-9\-_.~!*'()\/:=,@ ]/;
@@ -459,18 +573,33 @@ test("S1: migration keeps the prefs token when Secrets refuses or is unavailable
     prefs: { botsRemoteUrl: "http://127.0.0.1:8789", botsRemoteToken: "old-secret" },
     secrets: {},
   });
-  // Re-run with a refusing keyring.
+  // Re-run with a keyring that is present but refuses the write.
   const h2 = await openWindow({
+    bots: {},
+    prefs: { botsRemoteUrl: "http://127.0.0.1:8789", botsRemoteToken: "old-secret" },
+    secrets: {},
+    secretsRefuse: true,
+  });
+  await settle();
+  await settle();
+  assert.ok(h2.secretRefused >= 1, "the keyring refused the write");
+  assert.equal(h2.secrets["bots-remote-token"], undefined, "nothing was stored");
+  assert.equal(h2.store("prefs").botsRemoteToken, "old-secret", "the plaintext token is kept");
+  const tree2 = h2.render("settings", "bots", {});
+  assert.equal(first(tree2, (n) => n.props != null && n.props.key === "botsRemoteToken").props.secure, true);
+  // And with no keyring at all.
+  const h3 = await openWindow({
     bots: {},
     prefs: { botsRemoteUrl: "http://127.0.0.1:8789", botsRemoteToken: "old-secret" },
     secrets: null,
   });
   await settle();
-  assert.equal(h2.store("prefs").botsRemoteToken, "old-secret");
-  const tree2 = h2.render("settings", "bots", {});
-  assert.equal(first(tree2, (n) => n.props != null && n.props.key === "botsRemoteToken").props.secure, true);
+  assert.equal(h3.store("prefs").botsRemoteToken, "old-secret");
+  const tree3 = h3.render("settings", "bots", {});
+  assert.equal(first(tree3, (n) => n.props != null && n.props.key === "botsRemoteToken").props.secure, true);
   h.dispose();
   h2.dispose();
+  h3.dispose();
 });
 
 test("S1: saving remote settings stores the token in Secrets, or tells the user when there is no keyring", async () => {

@@ -12,6 +12,7 @@ const Utf8 = require("./utf8");
 const Model = require("./model");
 const Chat = require("./chat");
 const ContextSettings = require("./context-settings");
+const Connections = require("./connections");
 
 const MAX_DEPTH = 3;
 const MAX_PER_CHAIN = 8;
@@ -44,7 +45,6 @@ function orOf(...values) {
 /** @type {any} */
 let deps = null;
 /** @type {Record<string, any>} */
-const exchanges = {};
 // The chain a bot's session is answering, set as a teammate's message is delivered into it.
 /** @type {Record<string, {session: string, chain: string, depth: number, at: number, asker: string|undefined}>} */
 const sessionChain = {};
@@ -284,14 +284,12 @@ function finishLate(exchange, entry) {
           await deliver(exchange, reply);
         }
         leaveChain(entry);
-        delete exchanges[exchange.id];
         return;
       }
     }
     step(exchange, { kind: "timeout", late: true }, clock());
     log("error", exchange.to, exchange.from, "no reply within 10 minutes");
     leaveChain(entry);
-    delete exchanges[exchange.id];
   });
 }
 
@@ -363,16 +361,12 @@ async function ask(fromSession, toRef, message, wait) {
   const entry = { session: to.sessionId, chain, depth, at: now, asker: from ? from.id : undefined };
   sessionChain[to.sessionId] = entry;
   const exchange = {
-    id: Model.newId("ex-"),
-    chain,
-    depth,
     from: from ? from.id : undefined,
     fromSession,
     to: to.id,
     afterMessage,
     state: { kind: "sent", since: now },
   };
-  exchanges[exchange.id] = exchange;
   log("ask", exchange.from, to.id, message);
   if (!wait) {
     step(exchange, { kind: "timeout", late: true }, now);
@@ -387,7 +381,6 @@ async function ask(fromSession, toRef, message, wait) {
       const trimmed = trimReply(reply, replyMax());
       step(exchange, { kind: "reply", text: trimmed }, clock());
       leaveChain(entry);
-      delete exchanges[exchange.id];
       log("reply", to.id, exchange.from, trimmed);
       return [to.name + " replied:\n\n" + trimmed, undefined];
     }
@@ -463,6 +456,8 @@ function get(fromSession, ref) {
       base: bot.base ?? "legacy",
       permission: bot.permission ?? "ask",
       skills: bot.skillsMode === "selected" ? (bot.skills ?? []) : "all",
+      // What the user connected for it. Only the user changes this, in the bot's Connections tab.
+      connections: Object.fromEntries(Connections.granted(bot).map((service) => [service.id, Connections.level(bot, service.id)])),
       memories,
       editable: bot.owned === true,
     },

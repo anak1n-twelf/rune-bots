@@ -188,7 +188,7 @@ export function attachFishRealtimeRelay(server, { path: wsPath = '/api/fish-real
     const parser = createFrameParser({
       onText: (text) => sendUpstream(text),
       onPing: (payload) => { try { if (!socket.destroyed) socket.write(encodeFrame(payload, 0xA)); } catch {} },
-      onClose: (code) => { closeBrowser(code === 1000 ? 1000 : 1000); cleanup(); },
+      onClose: (code) => { closeBrowser(code === 1000 ? 1000 : 1011); cleanup(); },
       onError: () => { closeBrowser(1009); cleanup(); },
     });
     socket.on('data', (chunk) => { if (!closed) parser(chunk); });

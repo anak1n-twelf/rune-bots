@@ -283,7 +283,7 @@ function stopPreview() {
 // -> [status, body]. Bodies carry a short reason only, never a key or upstream text.
 async function voicePreview({ provider, voiceId, botId } = {}) {
   if (provider !== 'fish' && provider !== 'elevenlabs' && provider !== 'openai') return [400, { ok: false, reason: 'unknown provider' }];
-  if (voiceId !== undefined && voiceId !== '' && (typeof voiceId !== 'string' || !/^[0-9a-f]{32}$/.test(voiceId))) return [400, { ok: false, reason: 'bad voice' }];
+  if (voiceId !== undefined && voiceId !== '' && (typeof voiceId !== 'string' || !(/^[0-9a-f]{32}$/.test(voiceId) || (provider === 'openai' && voiceId === 'openai-luciernaga')))) return [400, { ok: false, reason: 'bad voice' }];
   if (botId !== undefined && (typeof botId !== 'string' || !/^[\w.-]{1,80}$/.test(botId))) return [400, { ok: false, reason: 'bad bot' }];
   const id = voiceId || defaultVoiceFor(botId, provider);
   const voice = voiceListFor(provider).find((v) => v.id === id);
@@ -293,7 +293,7 @@ async function voicePreview({ provider, voiceId, botId } = {}) {
     const key = process.env.OPENAI_API_KEY;
     if (!key) return [503, { ok: false, reason: 'no key' }];
     spec = { url: 'https://api.openai.com/v1/audio/speech', method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ model: 'gpt-4o-mini-tts', voice: OPENAI_VOICES[id], input: OPENAI_SAMPLE[voice.lang] || OPENAI_SAMPLE.en, response_format: 'mp3' }) };
+      body: JSON.stringify({ model: 'gpt-4o-mini-tts', voice: OPENAI_VOICES[id] || 'marin', input: OPENAI_SAMPLE[voice.lang] || OPENAI_SAMPLE.en, response_format: 'mp3' }) }; // Luciérnaga is GPT-Live-only: preview with the default TTS voice, never undefined
   } else {
     if (provider === 'fish' ? !cfg.key : !process.env.ELEVENLABS_API_KEY) return [503, { ok: false, reason: 'no key' }];
     const u = provider === 'elevenlabs' ? await elevenSample(id) : await voiceSample(id);

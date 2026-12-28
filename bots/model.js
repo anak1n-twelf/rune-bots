@@ -34,6 +34,7 @@ const Utf8 = require("./utf8");
  * @property {{text: string, at: number}[]} [history]
  * @property {string} [model]
  * @property {string} [permission]      "ask" | "readonly" | "full"
+ * @property {Record<string, string>} [connections]  service id -> "read" | "ask" | "full"; absent is off
  * @property {string} [skillsMode]      "all" | "selected"
  * @property {string[]} [skills]
  * @property {boolean} [canTalk]
@@ -48,6 +49,7 @@ const Utf8 = require("./utf8");
  */
 
 const Prompts = require("./base_prompts");
+const Connections = require("./connections");
 const Bloub = require("./bloub");
 
 const M = {};
@@ -501,6 +503,35 @@ M.stripRemember = function stripRemember(text) {
   return M.trim(out);
 };
 
+// Markdown reduced to one plain line, for a preview.
+M.plainLine = function plainLine(text) {
+  return M.oneLine(M.stripRemember(text ?? "")
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/^[ \t]*(```|~~~).*$/gm, " ")
+    .replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, "$1")
+    .replace(/^[ \t]*(#{1,6}|>|[-*+])[ \t]+/gm, "")
+    .replace(/\*\*|__|`/g, "")).replace(/ {2,}/g, " ");
+};
+
+// The newest thing said in a chat, by the user or by the bot: { id, text, mine, at }, or null. Messages from other bots,
+// routines and calls are skipped (`isUserTurn`), as is a reply with no words in it (only tool calls).
+M.lastLine = function lastLine(messages, isUserTurn) {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i];
+    const role = M.roleOf(message);
+    const mine = role === "user";
+    if (role !== "assistant" && !(mine && isUserTurn(message))) {
+      continue;
+    }
+    const text = M.preview(M.plainLine(M.textOf(message)), 160);
+    if (text !== "") {
+      const time = isTable(message.time) ? message.time : {};
+      return { id: String(message.id ?? ""), text, mine, at: time.completed ?? time.created };
+    }
+  }
+  return null;
+};
+
 // Luau indexes are 1-based; `index` is 0-based here (floored modulo, so a negative index still lands in range).
 M.nextAvatar = function nextAvatar(index) {
   const count = M.AVATARS.length;
@@ -903,7 +934,9 @@ M.agentFrontmatter = function agentFrontmatter(bot, memoryDir) {
     rule(lines, "edit", "*", "deny");
     rule(lines, "shell", "*", "deny");
     // A subagent runs with its own permissions; without this a readonly bot could delegate edits.
+    // `subagent` is the V2 name; V2 ignores `task`, which stays for the older builds that know no other.
     rule(lines, "task", "*", "deny");
+    rule(lines, "subagent", "*", "deny");
   } else if (bot.permission === "full") {
     rule(lines, "edit", "*", "allow");
     rule(lines, "shell", "*", "allow");
@@ -920,6 +953,9 @@ M.agentFrontmatter = function agentFrontmatter(bot, memoryDir) {
   const sep = memoryDir.includes("\\") ? "\\" : "/";
   rule(lines, "external_directory", memoryDir + sep + "*", "allow");
   rule(lines, "read", memoryDir + sep + "*", "allow");
+  for (const [action, effect] of Connections.rules(bot)) {
+    rule(lines, action, "*", effect);
+  }
   lines.push("---");
   lines.push("");
   return lines.join("\n");
@@ -992,6 +1028,10 @@ M.agentBody = function agentBody(bot, memoryDir, main, options) {
   }
   if (main) {
     lines.push("You are the main bot: you coordinate the others. bots_get reads another bot's settings and memories, bots_update changes its name, description, instructions, model, permission (ask or readonly), skills or memories, and bots_create makes a new bot. Tell the user what you changed and why, and ask before large changes such as rewriting another bot's instructions.");
+  }
+  const services = Connections.promptLines(bot);
+  if (services.length > 0) {
+    lines.push("", ...services.slice(0, -1));
   }
   if (options != null && options.call === true) {
     lines.push("");
@@ -1174,8 +1214,13 @@ M.buildTemplate = function buildTemplate(bot, knowledgeDocs, ownSkills) {
       description: M.oneLine(s.description ?? "").slice(0, 240),
       body: String(s.body ?? "").slice(0, 64000),
     }));
+  const ownIds = new Set(
+    (Array.isArray(ownSkills) ? ownSkills : [])
+      .filter((s) => s && typeof s.id === "string" && s.id !== "")
+      .map((s) => s.id),
+  );
   const sharedSkills = (Array.isArray(bot.skills) ? bot.skills : [])
-    .filter((id) => typeof id === "string" && id !== "" && !skills.some((s) => s.id === id));
+    .filter((id) => typeof id === "string" && id !== "" && !ownIds.has(id));
   return {
     schema: M.TEMPLATE_SCHEMA,
     exportedAt: new Date().toISOString(),

@@ -126,7 +126,8 @@ function eyeMarkup(rig, pose) {
 
 /**
  * Returns the SVG for a frame. `dress(uses, fronts, color, levels, prefix)` returns an array [markup, moreDefs]
- * (the Luau version returned two values).
+ * (the Luau version returned two values). A finish that needs the whole silhouette (finish.js) passes an object whose
+ * `whole(frame)` writes the SVG instead.
  */
 export function svg(rig, pose, time, size, color, dress, prefix = "") {
   const b = rig.bounds;
@@ -217,7 +218,7 @@ export function svg(rig, pose, time, size, color, dress, prefix = "") {
           ? v.facing * ez + Math.abs(v.facing) * (Math.abs(plane.dzdx) * halfW + Math.abs(plane.dzdy) * EYE_H * rig.eyeScale / 2)
           : xDepth * (eyeX + gdx) + Math.abs(xDepth) * halfW;
         order += 1;
-        items.push({ depth: depth + 1e-6, order, kind: "eye", idx: i + 1, m: place(m), svg: eyes[i], outline: false });
+        items.push({ depth: depth + 1e-6, order, kind: "eye", idx: i + 1, m: place(m), svg: eyes[i], outline: false, x: eyeX + gdx, y: rig.eyes.y + gdy });
       }
     }
     items.sort((a, c) => {
@@ -233,6 +234,35 @@ export function svg(rig, pose, time, size, color, dress, prefix = "") {
     if (idx > 0) {
       defs.push(`<path id="${prefix}p${idx}" d="${rig.paths[idx - 1]}"/>`);
     }
+  }
+
+  const marks = [];
+  const unit = clamp(Math.min(b.maxX - b.minX, b.maxY - b.minY), 34, 78);
+  const markTime = time + noise(rig.seed, 9) * 10;
+  for (const m of pose.marks) {
+    const g = smooth((clamp(m.weight, 0, 1) - MARK_FROM) / (1 - MARK_FROM));
+    if (g > 0) {
+      for (const part of markParts(m.id, unit, markTime)) {
+        const px = cx + part.x * g;
+        const py = cy + part.y * g;
+        const turn = [Math.cos(part.turn), Math.sin(part.turn), -Math.sin(part.turn), Math.cos(part.turn), 0, 0];
+        const matrix = mul(about(cx, cy, turn), mul(translate(px, py), [part.scale * g, 0, 0, part.scale * g, 0, 0]));
+        marks.push(`<path d="${part.d}" transform="${mat(matrix)}"/>`);
+      }
+    }
+  }
+
+  if (dress.whole) {
+    const slices = [];
+    const eyes = [];
+    for (const it of items) {
+      if (it.kind === "slice") {
+        slices.push({ use: `<use href="#${prefix}p${it.idx}" transform="${mat(it.m)}"/>`, idx: it.idx, m: it.m, outline: it.outline });
+      } else {
+        eyes.push({ svg: `<g transform="${mat(it.m)}">${it.svg}</g>`, m: it.m, x: it.x, y: it.y, r: EYE_H * rig.eyeScale / 2 });
+      }
+    }
+    return dress.whole({ rig, slices, eyes, marks: marks.join(""), root: { text: mat(root), matrix: root }, defs: defs.join(""), body, time, size, color, prefix });
   }
 
   // The slices are dressed as one run; eyes in front of a slice stay in order by closing the run around them.
@@ -278,22 +308,6 @@ export function svg(rig, pose, time, size, color, dress, prefix = "") {
     }
   }
   flush();
-
-  const marks = [];
-  const unit = clamp(Math.min(b.maxX - b.minX, b.maxY - b.minY), 34, 78);
-  const markTime = time + noise(rig.seed, 9) * 10;
-  for (const m of pose.marks) {
-    const g = smooth((clamp(m.weight, 0, 1) - MARK_FROM) / (1 - MARK_FROM));
-    if (g > 0) {
-      for (const part of markParts(m.id, unit, markTime)) {
-        const px = cx + part.x * g;
-        const py = cy + part.y * g;
-        const turn = [Math.cos(part.turn), Math.sin(part.turn), -Math.sin(part.turn), Math.cos(part.turn), 0, 0];
-        const matrix = mul(about(cx, cy, turn), mul(translate(px, py), [part.scale * g, 0, 0, part.scale * g, 0, 0]));
-        marks.push(`<path d="${part.d}" transform="${mat(matrix)}"/>`);
-      }
-    }
-  }
 
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-6 -6 112 112" width="${size}" height="${size}">`
     + `<defs>${defs.join("")}${extraDefs}</defs>`

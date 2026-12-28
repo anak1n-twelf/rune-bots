@@ -147,14 +147,14 @@ const WRITE = "$ErrorActionPreference = 'Stop'; "
   + "elseif ($f.Count -eq 2 -and $f[0] -eq 'ARCHIVE') { $archB64 = $f[1] } "
   + "elseif ($f.Count -eq 2 -and $f[0] -eq 'AGENT') { $agentB64 = $f[1] } "
   + "elseif ($f.Count -eq 3 -and $f[0] -eq 'TOPIC') { $topicLines += ,$f } }; "
-  + "if (-not $memB64 -or -not $archB64) { throw 'missing memory payload' }; "
+  + "if ($null -eq $memB64 -or $null -eq $archB64) { throw 'missing memory payload' }; "
   + "Put $mem $memB64; "
   + "Put $archive $archB64; "
   + "$kept = @(); "
   + "foreach ($f in $topicLines) { $file = Check $bots (Join-Path $topics $f[1]); $kept += $file; Put $file $f[2] }; "
   // Only now the topics the bot no longer has: a failure above leaves the old ones in place.
   + "Get-ChildItem -LiteralPath $topics -Filter *.md -File -ErrorAction SilentlyContinue | ForEach-Object { $f = Check $topics $_.FullName; if ($kept -notcontains $f) { Remove-Item -LiteralPath $f -Force } }; "
-  + "if ($agentB64) { Put $agent $agentB64 }";
+  + "if ($null -ne $agentB64) { Put $agent $agentB64 }";
 
 // Only the files this plugin writes: MEMORY.md, archive.md and topics/*.md. The folders go only if they end empty.
 const REMOVE = "$ErrorActionPreference = 'Stop'; "
@@ -580,7 +580,7 @@ const POSIX_REMOVE_KNOWLEDGE = POSIX_GUARD
   + "k=$bots/$id/knowledge; "
   + "case \"$DOC_NAME\" in ''|.*|*/*|*[!A-Za-z0-9_.-]*) echo 'invalid file' >&2; exit 1 ;; esac; "
   + "rm -f \"$k/$DOC_NAME\"; "
-  + "IFS= read -r b64 || [ -n \"$b64\" ]; "
+  + "IFS= read -r b64 || :; "
   + "if [ -n \"$b64\" ]; then mkdir -p \"$k\"; put \"$k/index.md\" \"$b64\"; fi";
 
 const WIN_READ_KNOWLEDGE = "$ErrorActionPreference = 'Stop'; "
@@ -634,7 +634,7 @@ const POSIX_WRITE_SKILL = "set -eu; "
   + POSIX_PUT
   + "case \"$SKILL_ID\" in ''|.*|*/*|*[!a-z0-9-]*) echo 'invalid skill id' >&2; exit 1 ;; esac; "
   + "dir=$CONFIG_DIR/skills/$SKILL_ID; mkdir -p \"$dir\"; "
-  + "IFS= read -r b64 || [ -n \"$b64\" ]; "
+  + "IFS= read -r b64 || :; "
   + "put \"$dir/SKILL.md\" \"$b64\"";
 
 const WIN_REMOVE_SKILL = "$ErrorActionPreference = 'Stop'; "
@@ -676,6 +676,32 @@ const POSIX_LIST_KNOWLEDGE = POSIX_GUARD
   + "case \"${f##*/}\" in index.md|*.tmp-*) continue ;; esac; "
   + "size=$(wc -c < \"$f\"); [ \"$((size))\" -le 524288 ] || continue; "
   + "printf '%s\\n' \"${f##*/}\"; done";
+
+// The two files of Connections, one base64 line each: the document (it holds app keys, so only the user may read it on
+// POSIX) and the server half. An empty document removes both.
+const WIN_WRITE_CONNECTIONS = "$ErrorActionPreference = 'Stop'; "
+  + "$c = Join-Path $env:USERPROFILE '.config\\opencode'; "
+  + CHECK
+  + TEXT_IO
+  + PUT
+  + "$own = Check $c (Join-Path $c 'rune-bots'); "
+  + "$plugins = Check $c (Join-Path $c 'plugins'); "
+  + "$doc = Check $own (Join-Path $own 'connections.json'); "
+  + "$js = Check $plugins (Join-Path $plugins 'rune-bots-connections.js'); "
+  + "$pack = (ReadIn) -split \"`n\"; "
+  + "if ($pack[0] -eq '') { "
+  + "foreach ($f in @($js, $doc)) { if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force } } "
+  + "} else { "
+  + "New-Item -ItemType Directory -Force -Path $own, $plugins | Out-Null; "
+  + "Put $doc $pack[0]; Put $js $pack[1] }";
+
+const POSIX_WRITE_CONNECTIONS = "set -eu; umask 077; "
+  + POSIX_PUT
+  + "doc=$CONFIG_DIR/rune-bots/connections.json; js=$CONFIG_DIR/plugins/rune-bots-connections.js; "
+  + "IFS= read -r docB64 || :; IFS= read -r jsB64 || :; "
+  + "if [ -z \"$docB64\" ]; then rm -f \"$js\" \"$doc\"; else "
+  + "mkdir -p \"$CONFIG_DIR/rune-bots\" \"$CONFIG_DIR/plugins\"; "
+  + "put \"$doc\" \"$docB64\"; put \"$js\" \"$jsB64\"; fi";
 
 async function baseEnv(process, extra) {
   await F.home(process);
@@ -937,6 +963,16 @@ F.removeBotSkill = async function removeBotSkill(process, skillId) {
     return envErr;
   }
   const [err] = await run(process, isWindows ? WIN_REMOVE_SKILL : POSIX_REMOVE_SKILL, env);
+  return err;
+};
+
+F.writeConnections = async function writeConnections(process, document, plugin) {
+  const [env, isWindows, envErr] = await baseEnv(process, {});
+  if (envErr != null) {
+    return envErr;
+  }
+  const pack = document === "" ? "\n" : (await Utf8.base64Async(document)) + "\n" + (await Utf8.base64Async(plugin)) + "\n";
+  const [err] = await runStdin(process, isWindows ? WIN_WRITE_CONNECTIONS : POSIX_WRITE_CONNECTIONS, env, pack);
   return err;
 };
 

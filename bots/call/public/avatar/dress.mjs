@@ -5,7 +5,9 @@
 // A dresser returns [markup, defs]: the body markup and the SVG <defs> it needs. `prefix` namespaces those defs so
 // several avatars can live in one document (an inline SVG shares the page's id namespace).
 
-export const MATERIALS = ["flat", "solid", "glass", "fuzzy", "metal", "plush"];
+import Finish from "./finish.mjs";
+
+export const MATERIALS = ["flat", "solid", "glass", "fuzzy", "metal", "plush", "sticker", "matrix"];
 
 export const PALETTE = [
   "#ff6a1a",
@@ -123,7 +125,7 @@ function dresser(material) {
 export const dressers = {};
 // Plush is not a dressing of the slices: botavatar.mjs draws it with plush.mjs.
 for (const materialName of MATERIALS.filter((name) => name !== "plush")) {
-  dressers[materialName] = dresser(materialName);
+  dressers[materialName] = Finish.STYLES.includes(materialName) ? Finish.dresser(materialName) : dresser(materialName);
 }
 
 // The dresser for a material name, falling back to flat (as avatar.js does).

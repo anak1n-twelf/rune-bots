@@ -16,6 +16,7 @@ test("exports exactly the documented constants and functions", () => {
 		"model",
 		"permission",
 		"skills",
+		"connections",
 		"main",
 		"knowledge",
 		"handoff",

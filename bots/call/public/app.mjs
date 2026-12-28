@@ -479,9 +479,13 @@ client.addEventListener('approval', (e) => {
   $('log').append(item);
   approvalCards.set(q.id, { item, status, buttons: [allow, reject], settled: false });
   const decide = async (decision) => {
+    const card = approvalCards.get(q.id);
+    if (!card || card.settled) return;
+    card.settled = true; // claimed now: a spoken answer cannot pick this card while the decision is in flight
     for (const b of [allow, reject]) b.disabled = true;
     const ok = await client.decide(q.id, decision).catch(() => false);
-    settleCard(q.id, !ok ? 'No longer waiting' : decision === 'once' ? 'Allowed' : 'Rejected');
+    card.status.textContent = !ok ? 'No longer waiting' : decision === 'once' ? 'Allowed' : 'Rejected';
+    approvalCards.delete(q.id);
   };
   allow.addEventListener('click', () => decide('once'));
   reject.addEventListener('click', () => decide('reject'));
@@ -490,9 +494,9 @@ client.addEventListener('approval', (e) => {
 });
 client.addEventListener('approvals', (e) => {
   const pending = new Set(e.detail || []);
-  for (const id of approvalCards.keys()) if (!pending.has(id)) settleCard(id, 'Expired');
+  for (const id of [...approvalCards.keys()]) if (!pending.has(id)) { settleCard(id, 'Expired'); approvalCards.delete(id); }
 });
-client.addEventListener('state', (e) => { if (e.detail === 'idle') for (const id of approvalCards.keys()) settleCard(id, 'Call ended'); });
+client.addEventListener('state', (e) => { if (e.detail === 'idle') for (const id of [...approvalCards.keys()]) { settleCard(id, 'Call ended'); approvalCards.delete(id); } });
 // Hanging up closes the call tab (the plugin opens it only for the call). A start that never connected keeps the tab,
 // so its error stays readable. window.close() is a no-op where the browser refuses it.
 let callStarted = false;

@@ -12,12 +12,20 @@ const Utf8 = require("./utf8");
 
 const ui = require("@opencode/ui");
 const Model = require("./model");
-const Chat = require("./chat");
 const Sprite = require("./sprite");
+const Radar = require("./radar");
 const Avatar = require("./avatar");
 const Bloub = require("./bloub");
 const Panel = require("./panel");
 const Workspace = require("./workspace");
+const Lists = require("./lists")({
+  deps: () => deps,
+  preview: () => preview,
+  tile: (view, bot, size, order, master, resting) => (resting ? restingTile : botTile)(view, bot, size, order, master, true),
+  act: (fn) => act(fn),
+  needsYou: (state) => needsYou(state),
+  isBusy: (state) => isBusy(state),
+});
 
 const V = {};
 
@@ -153,7 +161,8 @@ function hoverCells(botId) {
   return ui.col({ key: "cells", pin: { left: 0, right: 0, top: 0, bottom: 0 } }, rows);
 }
 
-function botTile(view, bot, size, order, master) {
+// `passive` is the face inside a named row (lists.js): the row takes the press, the focus and the tooltip.
+function botTile(view, bot, size, order, master, passive) {
   if (preview) {
     return stillTile(bot, size, master);
   }
@@ -165,12 +174,12 @@ function botTile(view, bot, size, order, master) {
   const version = [
     bot.name, avatarId, material, color, state,
     gaze ? gaze.x.toFixed(2) + "," + gaze.y.toFixed(2) + "," + gaze.weight.toFixed(1) : "-",
-    size, master === true, follow, deps.envVersion(), deps.animVersion(),
+    size, master === true, passive === true, follow, deps.envVersion(), deps.animVersion(),
   ].join("|");
-  return Sprite.memo(view, "tile:" + bot.id, version, () => botTileBody(view, bot, size, order, master, state, age, blend, gaze, follow));
+  return Sprite.memo(view, "tile:" + bot.id, version, () => botTileBody(view, bot, size, order, master, state, age, blend, gaze, follow, passive === true));
 }
 
-function botTileBody(view, bot, size, order, master, state, age, blend, gaze, follow) {
+function botTileBody(view, bot, size, order, master, state, age, blend, gaze, follow, passive) {
   const press = () => {
     deps.pressBot(bot);
   };
@@ -194,21 +203,11 @@ function botTileBody(view, bot, size, order, master, state, age, blend, gaze, fo
     label: bot.name,
   });
   const children = [sprite];
-  // The avatar's own working pose is intentionally subtle; a pulsing dot makes busy
-  // visible at sidebar sizes without changing the vendored Open Bot Avatar motion.
+  // The avatar's own working pose is intentionally subtle: OpenCode's activity spinner makes busy visible at sidebar
+  // sizes without changing the vendored Open Bot Avatar motion.
   if (state === "thinking" || state === "working") {
-    const dot = size >= 60 ? 8 : size <= 32 ? 5 : 6;
-    const pulse = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(clockNow() * 5.5));
-    children.push(ui.box({
-      key: "busy",
-      pin: { bottom: 0, right: 0 },
-      w: dot,
-      h: dot,
-      radius: dot / 2,
-      fill: state === "thinking" ? "status-warning" : "accent",
-      opacity: pulse,
-      help: deps.t("status." + state),
-    }));
+    const spinner = size >= 60 ? 18 : size < 28 ? 10 : size <= 32 ? 12 : 16;
+    children.push(Radar.node({ key: "busy", pin: { bottom: 0, right: 0 }, help: deps.t("status." + state) }, spinner, clockNow()));
   }
   if (follow) {
     children.push(view.Memo("cells:" + bot.id, "", () => hoverCells(bot.id)));
@@ -224,7 +223,7 @@ function botTileBody(view, bot, size, order, master, state, age, blend, gaze, fo
       h: badge,
       align: "center",
       justify: "center",
-      onPress: press,
+      onPress: passive ? undefined : press,
       help: deps.t("team.main"),
       label: deps.t("team.main"),
     }, [ui.icon("star", { size: badge - 3, color: "text-strong" })]));
@@ -238,12 +237,12 @@ function botTileBody(view, bot, size, order, master, state, age, blend, gaze, fo
     key: bot.id,
     w: box,
     h: box,
-    help: bot.name,
+    help: passive ? undefined : bot.name,
     label: bot.name,
-    role: "button",
-    focusable: true,
-    onPress: press,
-    onHover: (event) => {
+    role: passive ? undefined : "button",
+    focusable: !passive,
+    onPress: passive ? undefined : press,
+    onHover: passive ? undefined : (event) => {
       if (!event.entered) {
         deps.setHover(null);
       } else if (!follow) {
@@ -251,6 +250,22 @@ function botTileBody(view, bot, size, order, master, state, age, blend, gaze, fo
       }
     },
   }, children);
+}
+
+// A face in a list of names: a still picture while its bot rests, the live tile when it works, waits, has just finished
+// or the pointer is on its row. A long list animated whole would go past the images Rune keeps alive for a plugin.
+// It would also cost a frame per bot, all the time.
+function restingTile(view, bot, size, order, master) {
+  if (preview) {
+    return stillTile(bot, size, master);
+  }
+  const [state, , blend] = deps.animation(bot);
+  if (state !== "idle" || blend != null || deps.hovered() === bot.id) {
+    return botTile(view, bot, size, order, master, true);
+  }
+  const [avatarId, color] = avatarAndColor(bot);
+  const version = [bot.name, avatarId, bot.material, color, size, master === true, deps.envVersion()].join("|");
+  return Sprite.memo(view, "rest:" + bot.id, version, () => stillTile(bot, size, master));
 }
 
 /** A tile for the Settings preview: the same box and star, a still avatar, and nothing to press or hover. */
@@ -269,7 +284,7 @@ function stillTile(bot, size, master) {
 }
 
 function sidebar(view, _props) {
-  return Sprite.memo(view, "sidebar", deps.version() + "|" + deps.animVersion(), () => sidebarBody(view));
+  return Sprite.memo(view, "sidebar", [deps.version(), deps.animVersion(), deps.routedSession() ?? ""].join("|"), () => sidebarBody(view));
 }
 
 // The eyes follow the pointer across the whole bots section, not only on a tile: one grid behind everything,
@@ -438,7 +453,9 @@ function layoutBody(view, list, layout, size, gap, order, fallbackMain) {
   });
   // Every layout keeps exactly one way into All bots (the chevron, or the grid's last cell), whatever is pinned: that
   // list is where bots are unpinned and created.
-  if (layout === "grid") {
+  if (Lists.ids.includes(layout)) {
+    return Lists[layout](view, list, size, order, isMaster, isPinned, openFleet);
+  } else if (layout === "grid") {
     return gridBody(view, list, size, gap, order, isMaster, isPinned, openFleet);
   } else if (layout === "pack") {
     return packBody(view, list, size, gap, order, isMaster, isPinned, allChip);
@@ -480,6 +497,9 @@ function previewFleet() {
       name: deps.t("settings.preview.sample", { n: i + 1 }),
       avatarId: PREVIEW_AVATARS[i % PREVIEW_AVATARS.length],
       material: "solid",
+      description: deps.t("settings.preview.line"),
+      // One that waits and one at work, so the layouts that show states have some to show.
+      previewState: i === 2 ? "waiting" : i === 3 ? "working" : undefined,
       pinned: pin ? true : undefined,
     });
     i += 1;
@@ -512,10 +532,10 @@ function layoutPreviewBody(view, layout) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Many bots: four ways to share a narrow sidebar, chosen in Settings (`sidebarLayout`).
+// Many bots: the ways to share a narrow sidebar, chosen in Settings (`sidebarLayout`). The ones with names are in lists.js.
 
 // "strip" (one sideways row) was dropped in 0.5.2: it cut bots off at the edge. A saved "strip" falls back to the default.
-const LAYOUTS = ["awake", "grid", "pack", "teams"];
+const LAYOUTS = [...Lists.ids, "awake", "grid", "pack", "teams"];
 // The grid: at most GRID_COLS by GRID_ROWS cells of tiles a little smaller than the row's; past that the last cell is a
 // "+N" that opens the full list.
 const GRID_COLS = 3;
@@ -1099,6 +1119,13 @@ function gallery() {
     }
     rows.push(ui.row({ key: "plush" + String(i + 1), gap: 2 }, items));
   }
+  // The Sticker and Matrix finishes, one row each.
+  for (const style of ["sticker", "matrix"]) {
+    rows.push(ui.row({ key: style, gap: 2 }, Bloub.SHAPES.slice(-8).map((shape, i) => {
+      const id = Bloub.id(shape, Bloub.EXPRESSIONS[i % Bloub.EXPRESSIONS.length], style);
+      return Sprite.node({ key: id, avatar: id, material: "flat", color: Avatar.defaultColor(id), state: "idle", age: 0, size: 36, t: 0, still: true, label: Avatar.name(id), help: Avatar.name(id) });
+    })));
+  }
   return ui.col({ gap: 2 }, rows);
 }
 
@@ -1119,8 +1146,6 @@ const callUi = { loading: false, loaded: false, error: null, settings: null, key
 // OpenCode model talking. ElevenLabs and OpenAI only have their own model talking for now.
 const CALL_VOICE_PROVIDERS = ["fish", "elevenlabs", "openai", "grok"];
 const callVoiceOf = (provider) => (provider === "opencode" || provider === "opencode-local" ? "fish" : provider);
-const callTalkerOf = (provider) => (provider === "opencode-local" || provider === "opencode" ? "opencode-local" : "provider");
-const callProviderOf = (voice, talker) => (voice === "fish" && talker === "opencode-local" ? "opencode-local" : voice);
 
 // The providers whose agent rows load on their own when a bot's call settings open. Only handlers call this: a render
 // never starts a request.
@@ -1931,12 +1956,31 @@ function settingsBody(view) {
         },
       })),
     ]),
+    // BloodPi is a separate project: its switch shows only where it has been set, so nobody else sees it.
+    ...(prefs.bloodpi !== undefined ? [ui.settingsList({ title: deps.t("bloodpi.title") }, [
+      ui.settingsRow({ id: "bloodpi", title: deps.t("bloodpi.send"), description: deps.t("bloodpi.description") }, ui.switch({
+        key: "bloodpi",
+        checked: prefs.bloodpi === true,
+        label: deps.t("bloodpi.send"),
+        onChange: (event) => {
+          const on = event.checked === true;
+          deps.setPref("bloodpi", on);
+          if (deps.bloodpiChanged) {
+            deps.bloodpiChanged(on);
+          }
+        },
+      })),
+    ])] : []),
     ui.settingsList({ title: deps.t("settings.avatars") }, [
       ui.settingsRow({ id: "gallery", title: deps.t("settings.avatars"), description: deps.t("settings.avatars.description") }, Sprite.memo(view, "settings:gallery", String(deps.envVersion()), gallery)),
     ]),
     ...callSections(),
   ]);
 }
+
+V.forgetBot = function (id) {
+  Panel.forgetBot(id);
+};
 
 V.new = function (nextDeps) {
   deps = nextDeps;
@@ -1947,6 +1991,7 @@ V.new = function (nextDeps) {
     composerBefore,
     newDialog,
     fleet,
+    connectDialog: Panel.connectDialog,
     panel: (view, props) => {
       const bot = deps.selectedBot();
       if (bot == null) {

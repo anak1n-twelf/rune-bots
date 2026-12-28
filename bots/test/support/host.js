@@ -9,6 +9,26 @@ const ROOT = path.resolve(__dirname, "../..");
 const realLoad = Module._load;
 let host;
 
+// Each host installs its own Date.now. Disposing one restores the clock it replaced, skipping any replaced
+// clock that has itself been disposed already, so two live hosts never leave the patched clock behind.
+const clockPrevious = new WeakMap();
+const clockDisposed = new WeakSet();
+function installClock(clock) {
+  clockPrevious.set(clock, Date.now);
+  Date.now = clock;
+}
+function restoreClock(clock) {
+  clockDisposed.add(clock);
+  if (Date.now !== clock) {
+    return;
+  }
+  let previous = clockPrevious.get(clock);
+  while (typeof previous === "function" && clockPrevious.has(previous) && clockDisposed.has(previous)) {
+    previous = clockPrevious.get(previous);
+  }
+  Date.now = previous;
+}
+
 const isNode = (value) => value != null && typeof value === "object" && typeof value.type === "string" && Array.isArray(value.children);
 const ui = new Proxy({}, {
   get: (_, type) => (...args) => {
@@ -62,9 +82,9 @@ function find(node, test) {
 
 /** options: { bots?, prefs?, sessions?: { [id]: session }, secrets?: object | null, automations?, storeLists? } */
 function createHost(options = {}) {
-  const realNow = Date.now;
   let now = 1.8e12;
-  Date.now = () => now;
+  const clockNow = () => now;
+  installClock(clockNow);
   let queue = [];
   const events = [];
   const contributions = {};
@@ -91,6 +111,8 @@ function createHost(options = {}) {
     messages: options.messages ?? {},
     writtenBots: [],
     secrets: options.secrets === undefined ? {} : options.secrets,
+    secretsRefuse: options.secretsRefuse === true,
+    secretRefused: 0,
     images: new Map(),
     /** Called before a request answers: `(method, path) => answer | undefined`. */
     onRequest: undefined,
@@ -168,7 +190,7 @@ function createHost(options = {}) {
     count: (part) => h.requests.filter((request) => request.includes(part)).length,
     dispose() {
       services.disposing.Fire();
-      Date.now = realNow;
+      restoreClock(clockNow);
     },
   };
   host = h;
@@ -325,6 +347,7 @@ function createHost(options = {}) {
       GetAsync: async (key) => h.secrets[key] ?? null,
       SetAsync: async (key, value) => {
         if (h.secretsRefuse) {
+          h.secretRefused += 1;
           return false;
         }
         h.secrets[key] = value;

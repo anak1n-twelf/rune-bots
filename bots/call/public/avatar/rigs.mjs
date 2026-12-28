@@ -67,6 +67,3 @@ export function defaultColor(avatarId) {
   return rig(avatarId).color;
 }
 
-export function rigName(avatarId) {
-  return rig(avatarId).name;
-}
