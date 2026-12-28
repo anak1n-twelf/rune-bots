@@ -77,6 +77,21 @@ C.CATALOG = [
     ],
   },
   {
+    // From agentmail-mcp's manifest (readOnlyHint), on 2026-12-28. `blocked`: its vault, browsers and sign-ups at other
+    // services, which are far more than mail.
+    id: "agentmail", label: "AgentMail", url: "https://mcp.agentmail.to/mcp",
+    reads: [
+      "list_inboxes", "search_inboxes", "get_inbox", "list_threads", "search_threads", "get_thread",
+      "get_attachment", "list_messages", "search_messages", "get_message", "list_drafts", "get_draft", "list_events",
+      "get_agenda", "get_event", "get_calendar", "list_list_entries", "get_list_entry", "list_organizations",
+    ],
+    blocked: [
+      "list_apps", "search_apps", "get_app", "list_accounts", "connect_app", "authorize_inbox", "list_credentials",
+      "get_credential", "create_credential", "proxy_with_credential", "list_browsers", "get_browser",
+      "create_browser", "update_browser", "select_organization",
+    ],
+  },
+  {
     // From Nightmail's docs/mcp-coverage.md, on 2026-12-28. codemode=false lists each operation as its own tool, which
     // the levels need. `blocked`: whatever makes or reveals a credential.
     id: "nightmail", label: "Nightmail", url: "https://nightmail.dev/mcp?codemode=false",
@@ -164,7 +179,7 @@ C.CATALOG = [
 
 // How the gallery sorts them. Every service is in exactly one group; each group starts with the ones people ask for most.
 C.GROUPS = {
-  communication: ["gmail", "slack", "nightmail", "intercom"],
+  communication: ["gmail", "slack", "agentmail", "nightmail", "intercom"],
   productivity: ["calendar", "drive", "docs", "sheets", "notion", "atlassian", "todoist", "clickup", "monday", "airtable", "miro", "dropbox", "calcom", "granola", "fireflies", "circleback"],
   design: ["figma", "canva", "higgsfield", "elevenlabs", "mobbin", "gamma", "webflow", "wix", "cloudinary"],
   developer: ["github", "linear", "vercel", "supabase", "cloudflare", "sentry", "datadog", "gitlab", "netlify", "neon", "prisma", "railway", "replicate", "huggingface", "buildkite"],

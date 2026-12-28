@@ -36,8 +36,8 @@ test("a tool counts as reading only when the vendor or its name says so", () => 
   assert.ok(github.includes("pull_request_read") && !github.includes("mark_all_notifications_read"));
 });
 
-test("Nightmail never hands a bot credentials, browsers or sign-ups", () => {
-  for (const id of ["nightmail"]) {
+test("the mail services never hand a bot credentials, browsers or sign-ups", () => {
+  for (const id of ["agentmail", "nightmail"]) {
     const service = Connections.byId(id);
     assert.ok(service.blocked.length > 0 && service.blocked.every((tool) => !service.reads.includes(tool)), id);
     for (const level of ["read", "ask", "full"]) {
@@ -47,6 +47,7 @@ test("Nightmail never hands a bot credentials, browsers or sign-ups", () => {
       }
     }
   }
+  assert.ok(Connections.byId("agentmail").reads.includes("get_message") && !Connections.byId("agentmail").reads.includes("send_message"));
   assert.ok(Connections.byId("nightmail").reads.includes("waitForMessage") && !Connections.byId("nightmail").reads.includes("sendEmail"));
 });
 

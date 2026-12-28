@@ -536,6 +536,7 @@
   "connections.about.slack": "Buscar, leer y enviar mensajes.",
   "connections.about.github": "Repositorios, incidencias y pull requests.",
   "connections.about.notion": "Buscar, leer y escribir páginas.",
+  "connections.about.agentmail": "Buzones de correo hechos para agentes.",
   "connections.about.nightmail": "Correo con buzones para agentes.",
   "connections.about.linear": "Incidencias, proyectos y comentarios.",
   "connections.about.composio": "Muchas más apps con tu cuenta de Composio.",

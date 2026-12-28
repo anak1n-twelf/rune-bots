@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.15.2 - 2026-12-28
+
+- **AgentMail in Connections:** inboxes and calendars made for agents, now 60 services. You only sign in; it needs no app keys. Its credential vault, browsers and sign-ups at other services stay off for every bot, Full access included.
+
 ## 0.15.1 - 2026-12-28
 
 - **Nightmail in Connections:** email with inboxes for agents, now 59 services. You only sign in; it needs no app keys.

@@ -57,7 +57,7 @@ including **Plush**: fur in any color, with felt eyes that follow the pointer. T
 
 ### Connections: your accounts, bot by bot
 
-Each bot has a **Connections** tab, and **Connect apps** opens a gallery of 59 services: Gmail, Google Calendar, Drive,
+Each bot has a **Connections** tab, and **Connect apps** opens a gallery of 60 services: Gmail, Google Calendar, Drive,
 Slack, Notion, GitHub, Figma and more. They are the vendors' own MCP servers, and OpenCode does the sign-in and keeps
 it. For each bot you choose **No access**, **Read only**, **Ask before changes** or **Full access**. Google, Slack and
 GitHub need an app key of your own. See [Privacy](bots/PRIVACY.md) for what is stored and where.

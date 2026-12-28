@@ -82,7 +82,7 @@ owners, used only to name each service; no affiliation or endorsement is implied
 
 - **svgl** by Pablo Hdez, https://github.com/pheralb/svgl (MIT, `assets/logos/LICENSE`): ahrefs, apollo, atlassian, attio, calcom, calendar, canva, clickup, cloudflare, cloudinary, datadog, drive, dropbox, figma, github, gitlab, gmail, granola, huggingface, linear, neon, netlify, notion, posthog, prisma, railway, replicate, sentry, sheets, slack, supabase, todoist, vercel, webflow.
 - **Simple Icons**, https://simpleicons.org (CC0-1.0): airtable, buildkite, clickhouse, docs, intercom, miro, mixpanel, wix, zapier.
-- The service's own site icon: nightmail, amplitude, circleback, clay, close, composio, elevenlabs, fireflies, gamma, hex, higgsfield, highlevel, klaviyo, mobbin, monday, semrush.
+- The service's own site icon: agentmail, nightmail, amplitude, circleback, clay, close, composio, elevenlabs, fireflies, gamma, hex, higgsfield, highlevel, klaviyo, mobbin, monday, semrush.
 
 ## OpenCode Rune
 

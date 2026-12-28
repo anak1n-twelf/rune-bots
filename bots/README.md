@@ -59,7 +59,7 @@ OpenCode reloads it.
 
 ### Your accounts, on your terms
 
-Open a bot's **Connections** tab and press **Connect apps** for a gallery of 59 services with search and categories:
+Open a bot's **Connections** tab and press **Connect apps** for a gallery of 60 services with search and categories:
 Gmail, Google Calendar, Drive, Docs, Sheets, Slack, Notion, GitHub, Linear, Figma, Canva, Vercel, Supabase and more. Bots
 adds the vendor's own MCP server to OpenCode, and OpenCode does the sign-in in your browser.
 
