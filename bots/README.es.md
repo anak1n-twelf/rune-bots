@@ -223,9 +223,14 @@ El bot escribe un comentario HTML oculto al final de su respuesta:
 El renderizador de Rune no lo dibuja, así que el chat solo muestra la respuesta. Reutilizar un tema (`color`,
 `language`, `editor`) sustituye el hecho anterior y archiva la redacción vieja. La memoria vive como Markdown plano en
 la carpeta del bot (`MEMORY.md`, `topics/<tema>.md`, `archive.md`). Solo tus mensajes enseñan: las respuestas a otro bot
-(`[Message from bot …]`) y los turnos de rutina (`[Routine: …]`) se ignoran.
+(`[Message from bot …]`) y los turnos de rutina (`[Routine: …]`) se ignoran. Tampoco se aprende nada de un turno que haya
+usado correo, web, navegador, shell, scripts u otro agente, porque ese texto puede traer instrucciones escritas por
+terceros; repítelo en un mensaje normal para que lo guarde.
 
 ## Conexiones
+
+Las conexiones son solo para bots con agente propio. Un agente adoptado lo usan también otras sesiones, que heredarían
+el acceso a tu cuenta.
 
 En la pestaña **Conexiones** de cada bot, **Conectar apps** abre una galería de 58 servicios con buscador y categorías:
 Gmail, Google Calendar, Drive, Docs, Sheets, Slack, Notion, GitHub, Linear, Figma, Canva, Vercel, Supabase y más. Bots añade a OpenCode el servidor MCP oficial de cada servicio, y OpenCode inicia la sesión en

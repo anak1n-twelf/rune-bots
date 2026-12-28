@@ -144,6 +144,7 @@
   "new.nameRequired": "Ponle un nombre al bot.",
   "toast.agentNotLoaded": "Se escribió el archivo del agente pero OpenCode no lo ha cargado. Reinicia el servidor o reintenta.",
   "toast.saved": "Guardado",
+  "toast.routineFailed": "Una rutina ha fallado",
   "status.thinking": "Pensando",
   "status.waiting": "Esperando",
   "status.done": "Hecho",

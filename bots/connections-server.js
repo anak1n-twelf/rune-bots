@@ -7,9 +7,9 @@
 // agent, the user's own agents, and the subagents a bot starts, which do not inherit the bot's rules.
 //
 // Labelling 58 threads is 58 calls. For the tools a service lists as "grouped", the user's answer to the first
-// one, yes or no, holds for the same tool in the same run of the same script, and for nothing else. For those listed as
-// "confirmed" the vendor's own server asks the user on every call, so this hook does not ask a second time. Those
-// questions are the vendor's: nothing here answers them.
+// one, yes or no, holds for the same tool in the same run of the same script, and for nothing else. A vendor may also
+// ask on its own (Google does before Trash). That question is the vendor's: nothing here answers it, and it does not
+// replace this hook's, because nothing shows that every host displays it.
 const Connections = require("./connections");
 const Gmail = require("./connections-gmail");
 
@@ -89,7 +89,7 @@ export default {
     const evaluate = (event) => {
       const { services, agents } = load()
       if (event.action === "read" || event.action === "edit") {
-        if ((event.resources ?? []).some((item) => /(^|\\/)rune-bots\\/(connections|gmail-batches)[^/]*$/i.test(String(item).replace(/\\\\/g, "/")))) {
+        if ((event.resources ?? []).some((item) => /(^|\\/)(rune-bots\\/(connections|gmail-batches)|plugins\\/rune-bots-connections)[^/]*$/i.test(String(item).replace(/\\\\/g, "/")))) {
           event.effect = "deny"
           event.message = "This file holds the user's app keys or the undo record of moved mail."
         }
@@ -118,7 +118,7 @@ export default {
         return
       }
       const reading = isRead(tool, service.reads, service.names)
-      if (level === "full" || (level === "ask" && service.confirmed?.includes(tool)) || (reading && (level === "read" || level === "ask"))) event.effect = "allow"
+      if (level === "full" || (reading && (level === "read" || level === "ask"))) event.effect = "allow"
       else if (level === "ask") {
         const run = service.grouped?.includes(tool) ? runOf(event.sessionID, event.source, event.action) : undefined
         // Scripts often start ten calls at once: only the first asks, the others wait here for its answer. The access

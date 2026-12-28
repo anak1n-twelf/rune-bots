@@ -23,8 +23,6 @@ const SLACK_MANIFEST = {
 // services). Without it OpenCode identifies itself and the sign-in page is all there is.
 // `reads`: the vendor's tools marked readOnlyHint, copied from its own tools/list on 2026-12-27. Without a list the
 // name decides (see isRead; `names` are other prefixes the vendor puts before the verb). A tool nobody knows always counts as one that changes things.
-// `confirmed`: Google itself asks the user before every one of these, whatever the settings, and wants no app to answer
-// for them (developers.google.com/workspace/guides/mcp-elicitation). Asking here as well would only ask twice.
 // `grouped`: changes that can be undone and that the vendor only makes one item at a time. One answer covers the rest of
 // the same run of the same tool. Never put here anything that sends, shares or deletes for good.
 C.CATALOG = [
@@ -32,7 +30,6 @@ C.CATALOG = [
     id: "gmail", label: "Gmail", url: "https://gmailmcp.googleapis.com/mcp/v1", client: "google",
     scope: [GOOGLE + "gmail.readonly", GOOGLE + "gmail.compose", GOOGLE + "gmail.modify"].join(" "),
     reads: ["list_drafts", "get_draft", "get_thread", "get_message", "search_threads", "list_labels", "list_filters"],
-    confirmed: ["trash_thread", "trash_message"],
     grouped: ["untrash_thread", "untrash_message", "mark_thread_spam", "mark_message_spam", "unmark_thread_spam", "unmark_message_spam", "label_thread", "label_message", "unlabel_thread", "unlabel_message", "update_message_labels"],
   },
   {
@@ -228,11 +225,15 @@ C.document = function document(enabled, bots, clients) {
         config.oauth.redirect_uri = service.redirect;
       }
     }
-    services.push({ name: C.serverName(service.id), config, reads: service.reads ?? null, names: [service.id, ...(service.names ?? [])], grouped: service.grouped ?? [], confirmed: service.confirmed ?? [] });
+    services.push({ name: C.serverName(service.id), config, reads: service.reads ?? null, names: [service.id, ...(service.names ?? [])], grouped: service.grouped ?? [] });
   }
   const agents = {};
   for (const id of Object.keys(bots).sort()) {
     const bot = bots[id];
+    // An adopted agent is shared with every session that runs it, so a grant to it would not be this bot's alone.
+    if (bot.owned !== true) {
+      continue;
+    }
     const levels = {};
     for (const service of services) {
       const level = C.level(bot, service.name.slice("bots_".length));
@@ -284,10 +285,9 @@ C.promptLines = function promptLines(bot) {
     "Reach these accounts only through these tools. When they cannot do something, do not open the account in a browser, a shell or any other tool on your own: say what the connection cannot do, name the other way, and wait for the user's yes, even if they already asked for the result. One yes covers that one task." + (granted.some((service) => service.id === "gmail") ? " Gmail's tools cannot search Spam, delete forever, or empty Spam or Trash." : ""),
     ...(granted.some((service) => service.grouped != null && C.level(bot, service.id) === "ask") ? ["With the Gmail MCP tools, labels, archiving, spam marks and taking mail out of Trash are approved once per run of a script and per tool; sending is approved one by one. So first tell the user how many items there are and who they are from, then make the whole change in one run, awaiting each call before the next. If the user refuses, stop."] : []),
     ...(granted.some((service) => service.id === "gmail") && C.level(bot, "gmail") !== "read" ? [
-      "To move Gmail threads to Trash or undo that, use `" + C.NATIVE.gmail.trash + "` (up to 75 thread ids per call; if there are more, split them into lists of at most 75 and tell the user how many requests it will take) and `" + C.NATIVE.gmail.restore + "`. They go through Gmail's official REST API with the same connection, so one request covers a whole list. Both show the user a single approval request before changing anything; nothing moves until the user answers. `" + C.NATIVE.gmail.trash + "` shows the user one approval request with the count, the reason you pass, examples, and any starred, important or threads where the user wrote in flagged; the user approves all, approves without the flagged ones, or cancels. `" + C.NATIVE.gmail.restore + "` asks the user to confirm restoring that batch and takes `lang` too.",
-      "Before calling `" + C.NATIVE.gmail.trash + "`: search the mailbox and read the candidates; decide with the user's own instructions and the messages' facts (sender, labels, subject, age, STARRED, IMPORTANT, whether the user has messages in the thread (SENT), attachments, receipts, security, banking, legal or personal mail). Leave out anything doubtful or that the user would not want lost, and tell the user what was left out and why. Skip threads already in Trash. Pass `reason` with the rule you applied (in the user's language) and `lang` with the user's language (\"es\" or \"en\"). The approval covers exactly that list: if the list changes, call it again. Trash is recoverable for 30 days: never delete forever, empty Trash, or put the TRASH label on a thread yourself. If the user asks to undo, call `" + C.NATIVE.gmail.restore + "` (pass `lang` with the user's language).",
-      "When `" + C.NATIVE.gmail.trash + "` returns `needs_review: true`, nothing was moved: show the user EVERY item in its `items` list in a readable list (sender, subject and flags; do not omit or shorten any item), then call the tool again with the same threads and reason so the user can approve. Do not add or drop threads between that review and the approval.",
-      "Use the Gmail MCP tools for reading, sending, drafts, labels and archiving as usual. Never answer or get around Google's own confirmation dialogs on its MCP trash tools (trash_thread, trash_message). If `" + C.NATIVE.gmail.trash + "` cannot run because Gmail's REST API is not enabled in the user's Google Cloud project, say so and let the user decide whether to continue one thread at a time with Google's own confirmations."
+      "To move Gmail threads to Trash or undo that, use `" + C.NATIVE.gmail.trash + "` and `" + C.NATIVE.gmail.restore + "` (one approval per list; their descriptions say how). Read the candidates first and leave out anything doubtful. Never delete forever, empty Trash or add the TRASH label yourself.",
+      "When `" + C.NATIVE.gmail.trash + "` returns `needs_review: true`, nothing was moved: show the user EVERY item in `items`, then call it again with the same threads and reason.",
+      "Never answer or get around Google's own confirmation dialogs on trash_thread and trash_message. If `" + C.NATIVE.gmail.trash + "` cannot run because Gmail's REST API is not enabled, say so and let the user decide."
     ] : []),
     "",
   ];

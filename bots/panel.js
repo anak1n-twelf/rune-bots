@@ -2020,7 +2020,9 @@ function panelBody(view, bot, ed, read) {
       sections.push(skillsSection(view, bot, ed));
     }
   } else if (currentTab === "connections") {
-    sections.push(...ConnectionsView.section(deps, bot));
+    if (bot.owned === true) {
+      sections.push(...ConnectionsView.section(deps, bot));
+    }
   } else if (currentTab === "memory") {
     sections.push(knowledgeSection(view, bot, ed));
     sections.push(memorySection(view, bot, ed));

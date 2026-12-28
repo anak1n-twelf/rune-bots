@@ -477,6 +477,9 @@ function update(fromSession, args) {
   if (bot === undefined) {
     return [undefined, "No bot named '" + String(args.bot ?? "nil") + "'."];
   }
+  if (bot.id === me.id) {
+    return [undefined, "A bot cannot change itself. The user does that in the bot's settings."];
+  }
   if (bot.owned !== true) {
     return [undefined, bot.name + " uses an agent OpenCode manages. The user must press Make editable in its settings first."];
   }

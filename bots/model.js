@@ -369,6 +369,17 @@ M.textOf = function textOf(message) {
   return "";
 };
 
+// Tools that only touch the user's own workspace. A turn that used anything else (mail, web, browser, shell, scripts,
+// another agent) may carry text somebody else wrote, which must not become a memory.
+const LOCAL_TOOLS = ["read", "glob", "grep", "list", "edit", "write", "patch", "apply_patch", "todowrite", "todoread", "question", "skill"];
+M.usedOutsideTools = function usedOutsideTools(message) {
+  if (!isTable(message)) {
+    return false;
+  }
+  return ["content", "parts"].some((field) => isTable(message[field]) && Object.values(message[field]).some(
+    (part) => isTable(part) && part.type === "tool" && !LOCAL_TOOLS.includes(String(part.name ?? part.tool ?? ""))));
+};
+
 M.roleOf = function roleOf(message) {
   if (!isTable(message)) {
     return "";
@@ -918,7 +929,7 @@ M.writePack = function writePack(bot) {
 // The markdown of the agent file OpenCode loads from ~/.config/opencode/agents (OpenCode V2 frontmatter: the body
 // is the system prompt, permissions is an ordered list where the last matching rule wins).
 // `memoryDir` is the bot's folder as the OS writes it (backslashes on Windows, as the server's own rules do).
-M.agentFrontmatter = function agentFrontmatter(bot, memoryDir) {
+M.agentFrontmatter = function agentFrontmatter(bot, memoryDir, main) {
   const lines = ["---"];
   const description = isSet(bot.description) && bot.description !== "" ? bot.description : bot.name;
   lines.push("description: " + quoted(M.oneLine(description)));
@@ -943,6 +954,11 @@ M.agentFrontmatter = function agentFrontmatter(bot, memoryDir) {
   } else {
     rule(lines, "edit", "*", "ask");
     rule(lines, "shell", "*", "ask");
+  }
+  // Changing or creating a bot writes a lasting system prompt, so the user approves each call.
+  if (main) {
+    rule(lines, "rune_bots_update", "*", "ask");
+    rule(lines, "rune_bots_create", "*", "ask");
   }
   if (bot.skillsMode === "selected") {
     rule(lines, "skill", "*", "deny");
@@ -1113,7 +1129,7 @@ M.companionBase = function companionBase(bot) {
 // mode); a companion bot on any other model gets the short companion base instead of the generic
 // fallback prompt, followed by the same generated rules.
 M.agentMarkdown = function agentMarkdown(bot, memoryDir, main, options) {
-  const front = M.agentFrontmatter(bot, memoryDir);
+  const front = M.agentFrontmatter(bot, memoryDir, main);
   const body = M.agentBody(bot, memoryDir, main, options);
   const base = providerPrompt(bot) ?? M.companionBase(bot);
   if (bot.base === "plan") {

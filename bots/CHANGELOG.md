@@ -24,6 +24,15 @@
   - Not available yet for bots that run on a remote server.
 - **A busy bot shows OpenCode's own activity spinner** at the bottom right of its icon, in place of the pulsing dot.
 - **Fix: a read-only bot could hand work to a subagent that can edit.** Subagents are now off for read-only bots.
+- **Security: a connected account belongs to the bot only.** Adopted agents, which other sessions also run, no longer get Connections. Use **Make editable** to turn one into a bot of its own.
+- **Security: on Ask before changes, Bots now asks before moving a Gmail thread to Trash**, even though Google may ask too.
+- **Security: nothing is memorized from a turn that used mail, the web, the browser, the shell, scripts or another agent**, so text somebody else wrote cannot plant a memory.
+- **Security: the main bot cannot change itself**, and you approve each time it changes or creates a bot.
+- Deleting a bot now keeps it when its routines or files cannot be removed, so you can try again.
+- A failed routine shows a notice.
+- A failed agent file write stays pending and is written again once the chat rests.
+- Shorter Gmail instructions in the prompt of each bot that can change mail (about 450 tokens less per turn).
+- Voice calls: `.` and `..` are refused as bot ids, and the key file is written readable only by you (macOS and Linux).
 
 ## 0.14.0 - 2026-12-27
 

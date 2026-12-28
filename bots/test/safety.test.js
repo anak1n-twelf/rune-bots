@@ -52,3 +52,14 @@ test("a bot whose first chat fails is kept, so its files are not left behind", a
   assert.ok(saved[0].sessionId == null);
   assert.ok(h.toasts.some((toast) => toast.variant === "error"));
 });
+
+test("a failed routine is told once", async () => {
+  const h = await openWindow({
+    bots: { a: bot("a", { routineMeta: { r1: { kind: "daily", time: "09:00" } } }) }, prefs: {},
+    automations: [{ id: "r1", name: "Report", lastOutcome: "failed", lastRunAt: 5 }],
+  });
+  await h.run(700, () => {});
+  assert.equal(h.toasts.filter((toast) => toast.variant === "error" && /Report/.test(toast.description ?? "")).length, 1);
+  h.dispose();
+});
+

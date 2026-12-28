@@ -1406,6 +1406,8 @@ module.exports = plugin.defineWindow((ctx) => {
 			server.Invalidate("/api/agent");
 			refreshAgents();
 			if (err != null) {
+				// Keep it pending so the context tick writes it again.
+				promptPending = { ...promptPending, [id]: { pendingSince: 0, reasons: burst } };
 				fail(err);
 			} else if (!quiet) {
 				toast.Show({ title: t("toast.saved"), variant: "success" });
@@ -1562,6 +1564,7 @@ module.exports = plugin.defineWindow((ctx) => {
 					const cursor = bot.memoryCursor ?? "";
 					let newest = cursor;
 					let userTurn = false;
+					let outside = false;
 					for (const message of messages) {
 						const messageId = typeof message === "object" && message !== null ? String(message.id ?? "") : "";
 						const role = Model.roleOf(message);
@@ -1572,7 +1575,10 @@ module.exports = plugin.defineWindow((ctx) => {
 						}
 						if (role === "user") {
 							userTurn = isUserTurn(message);
-						} else if (messageId > cursor && role === "assistant" && userTurn) {
+							outside = false;
+						}
+						outside = outside || (role === "assistant" && Model.usedOutsideTools(message));
+						if (messageId > cursor && role === "assistant" && userTurn && !outside) {
 							for (const fact of Model.rememberTags(Model.textOf(message))) {
 								addMemory(bot.id, fact.text, "automatic", null, fact.topic);
 							}
@@ -1913,14 +1919,15 @@ module.exports = plugin.defineWindow((ctx) => {
 		if (bot == null) {
 			return;
 		}
-		// Routines outlive the record: delete the bot's automations first so they stop firing. Errors are shown but do
-		// not keep the bot from being removed.
+		// Routines outlive the record: delete the bot's automations first so they stop firing. If one cannot be deleted,
+		// or the files cannot be removed, the bot stays so the user can try again.
 		let directory = bot.directory;
 		const sessionId = bot.sessionId;
 		if ((typeof directory !== "string" || directory === "") && sessionId != null) {
 			const session = sessions.Get(sessionId);
 			directory = session != null && typeof session.directory === "string" ? session.directory : null;
 		}
+		let failed = false;
 		const cleanupAutomations = async () => {
 			const [automations, listErr] = await loadAutomations(directory);
 			if (listErr != null) {
@@ -1928,6 +1935,7 @@ module.exports = plugin.defineWindow((ctx) => {
 				const lower = listErr.toLowerCase();
 				if (!(lower.includes("disabled") || lower.includes("403") || lower.includes("404"))) {
 					fail(listErr);
+					failed = true;
 				}
 				return;
 			}
@@ -1947,10 +1955,9 @@ module.exports = plugin.defineWindow((ctx) => {
 							deleted = false;
 							deleteErr = e;
 						}
-						if (!deleted) {
-							fail(errorText(deleteErr));
-						} else if (deleteErr != null) {
-							fail(deleteErr);
+						if (deleteErr != null && !String(errorText(deleteErr)).includes("404")) {
+							failed = true;
+							fail(deleted ? deleteErr : errorText(deleteErr));
 						}
 					}
 				}
@@ -1959,7 +1966,11 @@ module.exports = plugin.defineWindow((ctx) => {
 		try {
 			await cleanupAutomations();
 		} catch (e) {
+			failed = true;
 			fail(errorText(e));
+		}
+		if (failed) {
+			return;
 		}
 		if (bot.owned === true) {
 			// A write still running would put the files back after they are removed; new ones are refused now.
@@ -1972,7 +1983,9 @@ module.exports = plugin.defineWindow((ctx) => {
 				err = errorText(e);
 			}
 			if (err != null) {
+				delete removing[bot.id];
 				fail(err);
+				return;
 			}
 		}
 		const nextBots = { ...getBots() };
@@ -2026,6 +2039,43 @@ module.exports = plugin.defineWindow((ctx) => {
 				await reviewMemories();
 			} catch (e) {
 				// Pcall-style: one bad session must not stop the review loop.
+			}
+		}
+	});
+
+	// A routine that fails only showed in the Routines tab, so nobody knew unless they opened it. Each failed run is
+	// told once. The list is read every five minutes, and only for bots that have routines.
+	const toldFailures = {};
+	async function reportFailedRoutines() {
+		for (const bot of Object.values(getBots())) {
+			const meta = bot.routineMeta ?? {};
+			if (Object.keys(meta).length === 0) {
+				continue;
+			}
+			const [automations, listErr] = await loadAutomations(bot.directory);
+			if (listErr != null) {
+				continue;
+			}
+			for (const automation of automations) {
+				const id = automation?.id;
+				if (typeof id !== "string" || meta[id] == null || automation.lastOutcome !== "failed") {
+					continue;
+				}
+				const run = String(automation.lastRunAt ?? automation.runCount ?? "");
+				if (toldFailures[id] !== run) {
+					toldFailures[id] = run;
+					toast.Show({ title: t("toast.routineFailed"), description: bot.name + ": " + String(automation.name ?? id), variant: "error" });
+				}
+			}
+		}
+	}
+	task.spawn(async () => {
+		while (!disposed) {
+			await task.wait(300);
+			try {
+				await reportFailedRoutines();
+			} catch (e) {
+				// The next check tries again.
 			}
 		}
 	});

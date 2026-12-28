@@ -148,7 +148,7 @@ const ended = new Map(); // sessions that hung up here: their chat (incl. the ca
 let endsCount = 0; // hang-ups so far, in /api/health: the plugin closes the call tab when it grows
 let settingsCount = 0; // saves of the call options, from the page or from Settings
 let lastBot = ''; // whose call the newest hang-up or close was: the plugin closes that bot's tab
-const botIdOf = (v) => (typeof v === 'string' && /^[\w.-]{1,120}$/.test(v) ? v : '');
+const botIdOf = (v) => (typeof v === 'string' && /^(?!\.{1,2}$)[\w.-]{1,120}$/.test(v) ? v : '');
 // The plugin half reads these lines from our stdout (lib/feeds.mjs).
 function announce() {
   if (isMain) process.stdout.write(eventLine({ ends: endsCount, closes: closeCount, callLogs: callLogs.last, liveAnswers: liveAnswers.last, settings: settingsCount, bot: lastBot }));
@@ -174,7 +174,7 @@ function recordCall(body) {
   };
   // Save verbatim transcript under ~/.config/opencode/bots/<botId>/calls/ (same home as MEMORY.md)
   // so the chat prompt stays a single clean line instead of dumping a raw transcript wall.
-  if (entry.botId && /^[\w.-]{1,80}$/.test(entry.botId) && transcript.length > 0) {
+  if (entry.botId && /^(?!\.{1,2}$)[\w.-]{1,80}$/.test(entry.botId) && transcript.length > 0) {
     try {
       const callsDir = path.join(homedir(), '.config', 'opencode', 'bots', entry.botId, 'calls');
       mkdirSync(callsDir, { recursive: true });
@@ -284,7 +284,7 @@ function stopPreview() {
 async function voicePreview({ provider, voiceId, botId } = {}) {
   if (provider !== 'fish' && provider !== 'elevenlabs' && provider !== 'openai') return [400, { ok: false, reason: 'unknown provider' }];
   if (voiceId !== undefined && voiceId !== '' && (typeof voiceId !== 'string' || !(/^[0-9a-f]{32}$/.test(voiceId) || (provider === 'openai' && voiceId === 'openai-luciernaga')))) return [400, { ok: false, reason: 'bad voice' }];
-  if (botId !== undefined && (typeof botId !== 'string' || !/^[\w.-]{1,80}$/.test(botId))) return [400, { ok: false, reason: 'bad bot' }];
+  if (botId !== undefined && (typeof botId !== 'string' || !/^(?!\.{1,2}$)[\w.-]{1,80}$/.test(botId))) return [400, { ok: false, reason: 'bad bot' }];
   const id = voiceId || defaultVoiceFor(botId, provider);
   const voice = voiceListFor(provider).find((v) => v.id === id);
   if (!voice) return [400, { ok: false, reason: 'unknown voice' }];

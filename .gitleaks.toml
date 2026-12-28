@@ -1,0 +1,13 @@
+# The service logos are PNG images in base64, which the generic key rule can take for a key.
+[extend]
+useDefault = true
+
+[[rules]]
+id = "generic-api-key"
+
+[[rules.allowlists]]
+description = "Base64 PNG logos"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^bots/connections-logos\.js$''']
+regexes = ['''"iVBORw0KGgo[A-Za-z0-9+/=]+"''']

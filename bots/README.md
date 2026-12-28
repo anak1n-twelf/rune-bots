@@ -93,7 +93,8 @@ The OpenCode Rune chat view does not render HTML comments, so the marker is hidd
 the raw transcript still contain it. Reusing a topic (`color`, `language`, `editor`)
 replaces the old fact and archives the wording it replaced. Memories live as plain Markdown in the bot's folder, and
 only your own messages can teach: replies to another bot (`[Message from bot …]`) and routine runs (`[Routine: …]`)
-are ignored.
+are ignored. Nothing is learned either from a turn that used mail, the web, the browser, the shell, scripts or another
+agent, because that text may carry instructions somebody else wrote; say it again in a plain message to have it kept.
 
 ### Routines that run without you
 
@@ -339,7 +340,8 @@ with the latest release.
   returns in the same turn or arrives later in the chat. Replies carry `[Reply from bot …]` and cannot grant
   permissions.
 - **Adopt an agent** to turn an existing OpenCode agent into a bot. The original agent is left untouched; the bot gets
-  its own `bot-<slug>` agent, chat and memory.
+  its own `bot-<slug>` agent, chat and memory. **Connections** are only for bots with their own agent: an agent other
+  sessions also run would share the account with them.
 - **Context** in the bot settings shows how full the chat is; **Compact now** summarises it on demand and the bot does
   the same by itself before the window fills.
 - **New conversation** writes a handoff first, so the fresh chat opens with the task, the changes and the next step

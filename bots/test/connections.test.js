@@ -377,11 +377,11 @@ test("ten calls started at once ask one question, and a question that vanishes i
   half.cleanup();
 });
 
-test("Google's own question before Trash is not doubled, and never overrides the access", async () => {
+test("Trash asks the user on Ask, and Google's own question never overrides the access", async () => {
   const levels = { r: "read", k: "ask", f: "full" };
   const half = await serverHalf(Connections.document(["gmail"], Object.fromEntries(Object.keys(levels).map((id) => [id, bot(id, { connections: { gmail: levels[id] } })])), KEYS));
   const trash = (agent) => half.ask(agent, "bots_gmail_trash_thread");
-  assert.deepEqual([trash("k"), trash("f"), trash("r"), trash("build")], ["allow", "allow", "deny", "deny"]);
+  assert.deepEqual([trash("k"), trash("f"), trash("r"), trash("build")], ["ask", "allow", "deny", "deny"]);
   assert.equal(half.ask("k", "bots_gmail_send_message"), "ask");
   assert.equal(half.ask("k", "bots_gmail_apply_sensitive_thread_label"), "ask");
   const lines = Connections.promptLines(bot("a", { connections: { gmail: "ask" } })).join("\n");
@@ -1058,8 +1058,8 @@ test("Gmail request: a thread that got a star while the question was open is lef
   assert.equal(out.left_out_because_they_changed, 1);
 });
 
-test("the main bot cannot widen a connection by changing the permission, not even its own", async () => {
-  for (const target of ["main", "b"]) {
+test("the main bot cannot widen a connection by changing the permission, and cannot change itself", async () => {
+  for (const target of ["b"]) {
     const h = await openWindow({
       bots: { main: bot("main", { permission: "readonly", connections: { gmail: "full" } }), b: bot("b", { permission: "readonly", connections: { gmail: "full" } }) },
       prefs: { selected: "main", mainBot: "main" }, sessions: { ses_main: { id: "ses_main" }, ses_b: { id: "ses_b" } },
@@ -1070,4 +1070,35 @@ test("the main bot cannot widen a connection by changing the permission, not eve
     assert.deepEqual(h.store("bots")[target].connections, { gmail: "read" }, target);
     h.dispose();
   }
+});
+
+test("the main bot cannot change itself", async () => {
+  const h = await openWindow({
+    bots: { main: bot("main", { permission: "readonly" }) },
+    prefs: { selected: "main", mainBot: "main" }, sessions: { ses_main: { id: "ses_main" } },
+  });
+  const tool = h.spec("tool", "bots_update");
+  await assert.rejects(async () => (tool.call ?? tool.run ?? tool.onCall)({ bot: "main", permission: "ask" }, { sessionId: "ses_main" }), /cannot change itself/);
+  assert.equal(h.store("bots").main.permission, "readonly");
+  h.dispose();
+});
+
+test("an adopted agent gets no grant, because every session running it would share it", () => {
+  const document = Connections.document(["gmail"], {
+    mine: bot("mine", { connections: { gmail: "full" } }),
+    build: bot("build", { owned: false, connections: { gmail: "full" } }),
+  }, KEYS);
+  assert.deepEqual(Object.keys(document.agents), ["mine"]);
+});
+
+test("a turn that read outside content is told apart from one that only used the workspace", () => {
+  const used = (name) => Model.usedOutsideTools({ type: "assistant", content: [{ type: "tool", name }] });
+  assert.deepEqual(["execute", "webfetch", "shell", "bots_gmail_get_thread"].map(used), [true, true, true, true]);
+  assert.deepEqual(["read", "grep", "edit"].map(used), [false, false, false]);
+  assert.equal(Model.usedOutsideTools({ type: "assistant", content: [{ type: "text", text: "hi" }] }), false);
+});
+
+test("only the main bot's file asks before it changes or creates a bot", () => {
+  const rules = (main) => Model.agentFrontmatter(bot("m"), "C:\\mem", main).includes("rune_bots_update");
+  assert.deepEqual([rules(true), rules(false)], [true, false]);
 });

@@ -10,7 +10,7 @@ const MODEL = /^[\w.\/:@-]{0,200}$/;
 
 function writeAtomic(file, text) {
   const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, text);
+  writeFileSync(tmp, text, { mode: 0o600 }); // it may hold provider keys
   renameSync(tmp, file);
 }
 
