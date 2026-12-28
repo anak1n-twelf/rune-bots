@@ -232,7 +232,7 @@ terceros; repítelo en un mensaje normal para que lo guarde.
 Las conexiones son solo para bots con agente propio. Un agente adoptado lo usan también otras sesiones, que heredarían
 el acceso a tu cuenta.
 
-En la pestaña **Conexiones** de cada bot, **Conectar apps** abre una galería de 58 servicios con buscador y categorías:
+En la pestaña **Conexiones** de cada bot, **Conectar apps** abre una galería de 59 servicios con buscador y categorías:
 Gmail, Google Calendar, Drive, Docs, Sheets, Slack, Notion, GitHub, Linear, Figma, Canva, Vercel, Supabase y más. Bots añade a OpenCode el servidor MCP oficial de cada servicio, y OpenCode inicia la sesión en
 tu navegador.
 

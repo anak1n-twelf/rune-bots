@@ -76,6 +76,39 @@ C.CATALOG = [
       "search_pull_requests", "search_repositories", "search_users", "ui_get",
     ],
   },
+  {
+    // From Nightmail's docs/mcp-coverage.md, on 2026-12-28. codemode=false lists each operation as its own tool, which
+    // the levels need. `blocked`: whatever makes or reveals a credential.
+    id: "nightmail", label: "Nightmail", url: "https://nightmail.dev/mcp?codemode=false",
+    reads: [
+      "getAttachment", "getAttachmentContent", "getBilling", "getBillingPayment", "getBillingUsage", "getCampaign",
+      "getCampaignContentGuide", "getCampaignState", "getCampaignStats", "getCampaignTemplate", "getContact",
+      "getContactImport", "getContactList", "getCurrentIdentity", "getDomain", "getEmail", "getEmailContent",
+      "getEmailDetail", "getEndpoint", "getEndpointReplyForwarding", "getFlow", "getFlowEnrollment", "getFlowSchema",
+      "getFlowStats", "getFlowVersion", "getFlowVersionEmail", "getInboundAddress", "getInboundAttachment",
+      "getInboundDomain", "getInboundMessage", "getInboundOverview", "getInboundScanPolicy", "getInboundSubdomain",
+      "getInboundThread", "getInboundWebhook", "getInbox", "getInboxAttachment", "getInboxChanges",
+      "getInboxMessage", "getMetrics", "getNewsletter", "getOverviewSetup", "getRoute", "getRouting",
+      "getRoutingAudit", "getRoutingVersion", "getRule", "getRuleTypings", "getRules", "getSegment", "getSender",
+      "getSenderScore", "getSesSettings", "getTemplateAsset", "getTemplateAssetContent", "getUsage", "getWebhook",
+      "getWebhookDelivery", "getWorkspaceSettings", "listActivity", "listAgentTokens", "listApiKeyChanges",
+      "listApiKeys", "listAppPasswords", "listBillingLedger", "listBillingPayments", "listCampaignTemplates",
+      "listCampaigns", "listContactConsentEvents", "listContactImports", "listContactLists", "listContacts",
+      "listDomains", "listEmailEvents", "listEmails", "listEndpoints", "listFlowEnrollments", "listFlows",
+      "listInboundAddresses", "listInboundDomains", "listInboundEndpoints", "listInboundEvents",
+      "listInboundMessages", "listInboundSubdomains", "listInboundThreads", "listInboundWebhookDeliveries",
+      "listInboundWebhooks", "listInboxAppPasswords", "listInboxFolders", "listInboxMessages", "listInboxes",
+      "listListMembers", "listLogs", "listNewsletters", "listReceivingHosts", "listRegions", "listRoutes",
+      "listRoutingVersions", "listRuleRecipes", "listRuleTemplates", "listRuleVersions", "listSegments",
+      "listSenders", "listTopics", "listWebhookDeliveries", "listWebhooks", "listWorkspaceInvitations",
+      "listWorkspaceMembers", "waitForMessage",
+    ],
+    blocked: [
+      "createAgentToken", "revokeAgentToken", "createApiKey", "revokeApiKey", "updateApiKey", "rotateWebhookSecret",
+      "createInboxAppPassword", "revokeInboxAppPassword", "rotateInboundWebhookSecret",
+      "createInboxConnection", "createWebhook", "createInboundWebhook",
+    ],
+  },
   { id: "notion", label: "Notion", url: "https://mcp.notion.com/mcp" },
   { id: "linear", label: "Linear", url: "https://mcp.linear.app/mcp" },
   { id: "composio", label: "Composio", url: "https://connect.composio.dev/mcp" },
@@ -131,7 +164,7 @@ C.CATALOG = [
 
 // How the gallery sorts them. Every service is in exactly one group; each group starts with the ones people ask for most.
 C.GROUPS = {
-  communication: ["gmail", "slack", "intercom"],
+  communication: ["gmail", "slack", "nightmail", "intercom"],
   productivity: ["calendar", "drive", "docs", "sheets", "notion", "atlassian", "todoist", "clickup", "monday", "airtable", "miro", "dropbox", "calcom", "granola", "fireflies", "circleback"],
   design: ["figma", "canva", "higgsfield", "elevenlabs", "mobbin", "gamma", "webflow", "wix", "cloudinary"],
   developer: ["github", "linear", "vercel", "supabase", "cloudflare", "sentry", "datadog", "gitlab", "netlify", "neon", "prisma", "railway", "replicate", "huggingface", "buildkite"],
@@ -225,7 +258,7 @@ C.document = function document(enabled, bots, clients) {
         config.oauth.redirect_uri = service.redirect;
       }
     }
-    services.push({ name: C.serverName(service.id), config, reads: service.reads ?? null, names: [service.id, ...(service.names ?? [])], grouped: service.grouped ?? [] });
+    services.push({ name: C.serverName(service.id), config, reads: service.reads ?? null, names: [service.id, ...(service.names ?? [])], grouped: service.grouped ?? [], blocked: service.blocked ?? [] });
   }
   const agents = {};
   for (const id of Object.keys(bots).sort()) {
@@ -253,12 +286,14 @@ C.document = function document(enabled, bots, clients) {
 C.rules = function rules(bot) {
   const out = [];
   for (const service of C.granted(bot)) {
+    const hidden = (service.blocked ?? []).map((tool) => [C.serverName(service.id) + "_" + tool, "deny"]);
     if (C.level(bot, service.id) === "read" && Array.isArray(service.reads)) {
       out.push([C.serverName(service.id) + "_*", "deny"]);
       for (const tool of service.reads) {
         out.push([C.serverName(service.id) + "_" + tool, "allow"]);
       }
     }
+    out.push(...hidden);
   }
   return out;
 };

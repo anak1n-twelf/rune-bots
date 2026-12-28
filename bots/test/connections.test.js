@@ -36,6 +36,20 @@ test("a tool counts as reading only when the vendor or its name says so", () => 
   assert.ok(github.includes("pull_request_read") && !github.includes("mark_all_notifications_read"));
 });
 
+test("Nightmail never hands a bot credentials, browsers or sign-ups", () => {
+  for (const id of ["nightmail"]) {
+    const service = Connections.byId(id);
+    assert.ok(service.blocked.length > 0 && service.blocked.every((tool) => !service.reads.includes(tool)), id);
+    for (const level of ["read", "ask", "full"]) {
+      const rules = Connections.rules(bot("a", { connections: { [id]: level } }));
+      for (const tool of service.blocked) {
+        assert.deepEqual(rules.filter(([name]) => name === "bots_" + id + "_" + tool).pop(), ["bots_" + id + "_" + tool, "deny"]);
+      }
+    }
+  }
+  assert.ok(Connections.byId("nightmail").reads.includes("waitForMessage") && !Connections.byId("nightmail").reads.includes("sendEmail"));
+});
+
 test("a read-only bot never goes past reading, and nothing is granted by default", () => {
   assert.equal(Connections.level(bot("a"), "gmail"), "off");
   assert.equal(Connections.level(bot("a", { connections: { gmail: "full" }, permission: "readonly" }), "gmail"), "read");
@@ -1101,4 +1115,18 @@ test("a turn that read outside content is told apart from one that only used the
 test("only the main bot's file asks before it changes or creates a bot", () => {
   const rules = (main) => Model.agentFrontmatter(bot("m"), "C:\\mem", main).includes("rune_bots_update");
   assert.deepEqual([rules(true), rules(false)], [true, false]);
+});
+
+test("a blocked tool is refused at every level, Full access included", async () => {
+  const levels = ["read", "ask", "full"];
+  const half = await serverHalf(Connections.document(["nightmail"], Object.fromEntries(levels.map((level) => [level, bot(level, { connections: { nightmail: level } })])), {}));
+  try {
+    for (const tool of ["createApiKey", "createInboxConnection", "createWebhook", "createInboundWebhook"]) {
+      assert.deepEqual(levels.map((level) => half.ask(level, "bots_nightmail_" + tool)), ["deny", "deny", "deny"], tool);
+    }
+    assert.deepEqual(levels.map((level) => half.ask(level, "bots_nightmail_getInboxMessage")), ["allow", "allow", "allow"]);
+    assert.deepEqual(levels.map((level) => half.ask(level, "bots_nightmail_sendEmail")), ["deny", "ask", "allow"]);
+  } finally {
+    half.cleanup();
+  }
 });

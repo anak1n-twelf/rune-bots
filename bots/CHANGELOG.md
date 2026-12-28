@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.15.1 - 2026-12-28
+
+- **Nightmail in Connections:** email with inboxes for agents, now 59 services. You only sign in; it needs no app keys.
+- **Tools that are never given to a bot:** a service can now have tools that stay off at every access level, Full access included. In Nightmail they are the ones that create or change API keys, agent tokens, app passwords, inbox connection keys and webhook secrets.
+
 ## 0.15.0 - 2026-12-28
 
 - **Four sidebar layouts with names**, in Settings › Bots › Sidebar layout:

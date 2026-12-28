@@ -117,6 +117,11 @@ export default {
         }
         return
       }
+      if (service.blocked?.includes(tool)) {
+        event.effect = "deny"
+        event.message = "Bots never gives a bot this tool."
+        return
+      }
       const reading = isRead(tool, service.reads, service.names)
       if (level === "full" || (reading && (level === "read" || level === "ask"))) event.effect = "allow"
       else if (level === "ask") {
