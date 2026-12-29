@@ -60,7 +60,9 @@ function templateColor(value) {
   return typeof value === "string" && /^#[0-9a-fA-F]{6}$/.test(value) ? value : "";
 }
 function templateMaterial(value) {
-  return require("./avatar").MATERIALS.includes(value) ? value : "solid";
+  const Avatar = require("./avatar");
+  const material = typeof value === "string" ? Avatar.material(value) : "solid";
+  return Avatar.MATERIALS.includes(material) ? material : "solid";
 }
 
 // The Open Bot Avatar rigs the plugin carries (MIT, Dominik Scholz); the same ids as oba_rigs.js.

@@ -42,7 +42,7 @@ for (const layout of LAYOUTS) {
     const h = await open(layout, bots);
     const top = find(h.render("slot", "bots", {}), (n) => n.props.key === "top")[0];
     assert.ok(rowOf(top, "b2"));
-    const preview = find(h.render("settings", "bots", {}), (n) => n.props.key === "preview" && n.type === "col")[0];
+    const preview = find(h.render("settings", "bots", { target: "layout" }), (n) => n.props.key === "preview" && n.type === "col")[0];
     assert.ok(find(preview, (n) => String(n.props.key).startsWith("row:")).length >= 4);
     assert.equal(find(preview, (n) => typeof n.props.onPress === "function").length, 0);
     h.dispose();
@@ -82,7 +82,7 @@ test("a long list at rest draws no animation frames; the bot under the pointer d
   h.dispose();
 });
 
-test("status: a waiting bot is under Needs you, ahead of the calm ones", async () => {
+test("status: a waiting bot is in the Needs you list, ahead of the calm ones", async () => {
   const bots = fleetOf(3);
   const sessions = sessionsOf(bots);
   sessions.ses_b2.status = "waiting-question";
@@ -90,7 +90,7 @@ test("status: a waiting bot is under Needs you, ahead of the calm ones", async (
   await settle();
   const tree = h.render("slot", "bots", {});
   const keys = find(tree, (n) => /^(group:|row:)/.test(String(n.props.key))).map((n) => n.props.key);
-  assert.deepEqual(keys, ["group:needs", "row:b2", "group:recent", "row:b0", "row:b1"]);
+  assert.deepEqual(keys, ["row:b2", "group:recent", "row:b0", "row:b1"]);
   h.dispose();
 });
 

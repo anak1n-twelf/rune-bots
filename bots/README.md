@@ -32,18 +32,36 @@ and scheduled routines.
 
 The **Bots** section sits in the left sidebar, above recent sessions, and only needs the **Side tabs** layout. Each
 avatar is one bot: click it to open its chat. They read in a single line of fixed height, so the session list never
-moves, in order of use — the main bot first, then the ones you opened last. When the line is longer than the sidebar a
-chip at its end opens **All bots**, a searchable list of every bot, also in the command palette as *Switch bot*, so a
-fleet of thirty is still one press away. The same avatars are used everywhere, so a bot is recognisable at a glance.
+moves, in order of use: the main bot first, then the ones you opened last. The section's title opens **All bots**, a
+searchable list of every bot, also in the command palette as *Switch bot*, so a fleet of thirty is still one press
+away. The same avatars are used everywhere, so a bot is recognisable at a glance.
 
-**Settings › Bots › Sidebar layout** also has four layouts with names: a **chat list** with each bot's last message and
-time, a **compact list**, **cards with names**, and **by status** (who needs you, who is working, the rest).
+**Settings › Bots › Sidebar › Sidebar layout** has twelve layouts, each for a different need:
+
+| Layout | What it is for |
+| --- | --- |
+| Chat list | Follow conversations: each bot with its last message and time |
+| Compact list | Fit the most bots with their names |
+| By status | See who is working, and the rest |
+| Awake and asleep | The active bots big, and any that writes to you; the rest sleep below |
+| Pile | The same, with the rest in a pile that opens as a compact list |
+| Grid | Find a bot by its place |
+| Starters and bench | Your main bot bigger in the middle, the pinned ones beside it; nobody changes place |
+| Latest chats | Your main bot bigger, beside the last bots you talked to |
+| Teams | Each leader with its squad |
+| Spotlight | One bot first, on its own plate: the open chat, or the one at work |
+| Orbit | The others in a ring around your main bot |
+| Dock | A single line, the least room |
+
+The nine layouts of faces have a **Bot names** switch, and each remembers its own choice. In every
+layout, the bots that need you are listed above the pinned ones, or below if you prefer, with a "!", and each new message shows over its own bot; **New messages**
+turns that into an icon or hides it.
 
 ### In the composer
 
 When the active chat belongs to a bot, a compact strip above the composer shows its avatar, name and live state with
 **Panel** and **Call** buttons, and its session row carries a short name badge. Turn the strip off in **Settings ›
-Bots › Composer** with **Show the bot bar above the composer**. The composer's **+** menu adds **Talk to a bot…** (the
+Bots › Sidebar** with **Show the bot bar above the composer**. The composer's **+** menu adds **Talk to a bot…** (the
 fleet picker) and **Call a bot**, and typing `@bot:` in any composer lists your bots to mention them by name.
 
 ### Settings that match the app
@@ -129,14 +147,14 @@ used / limit tokens and a percentage once a reply reports usage; before that the
 The avatars are **Open Bot Avatar v0.5.2** (MIT) rendered natively: cat, ghost, book, brain, rocket, star, cloud,
 shield, bunny, camera, palette, witch hat, controller, barbell, mug, light bulb, chat, sprout, watering can, bull, egg,
 magnifier and paint brush. Each one has idle, thinking, working, waiting, blocked and done states, with solid, glass,
-metal, flat, fuzzy, plush, sticker and matrix materials, and the animation pauses when the window loses focus.
+metal, flat, plush, sticker and matrix materials, and the animation pauses when the window loses focus.
 
 **Plush** covers any of them in fur, in the bot's color, with felt eyes that blink and follow the pointer. Thinking and
 blocked turn the bot into felt balls and a felt exclamation mark:
 
 ![The six states of a Plush cat](docs/images/plush-states.png)
 
-**Bloub** (MIT, by Jérémy Perret and MeowSora) is the second family: 14 shapes with an expression picker, in **Flat**,
+**Bloub** (MIT, by Jérémy Perret and MeowSora) is the second family: 16 shapes with an expression picker, in **Flat**,
 **Plush**, **Sticker** or **Matrix**. Plush adds six characters: Nexo, Vita, Cloe, Malu, Yoshi and Fred. Changing the style keeps the shape, the
 expression and the color; a character in any other style becomes the shape it is made from.
 
@@ -346,8 +364,10 @@ with the latest release.
   the same by itself before the window fills.
 - **New conversation** writes a handoff first, so the fresh chat opens with the task, the changes and the next step
   instead of an empty page.
-- **Settings › Bots** holds the gallery, the main bot switch, the bots folder, the appearance options and the
-  **Composer** switch for the bot bar above the composer.
+- **Settings › Bots** has four tabs: **Bots** (your bots, new ones and their call voice), **Sidebar** (layout, names, size
+  and the bot bar above the composer), **Calls** (where calls open and the voice services) and **Advanced** (EdgeDock,
+  the bots folder and the remote server). Remove a bot from its row in **Bots** or from its
+  panel, tab **Chat**.
 - **In a bot's composer** the strip above it opens the bot's **Panel** or starts a **Call**; the **+** menu can switch to
   another bot or call one, and `@bot:` mentions any bot by name from any composer.
 

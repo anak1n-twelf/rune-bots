@@ -63,7 +63,8 @@ export function renderBotAvatar({ avatarId, material, color } = {}, { size = DEF
   const t = secondsOf(time);
   const thePose = motionPose({ seed: theRig.seed, time: t, state: stateOf(pose), mood: "neutral", age: t });
   const ink = colorOf(color, theRig);
-  if (material === "plush" && /^#[0-9a-f]{6}$/i.test(ink)) {
+  // "fuzzy" is a material of older versions that Plush replaced.
+  if ((material === "plush" || material === "fuzzy") && /^#[0-9a-f]{6}$/i.test(ink)) {
     return Plush.svg(theRig, thePose, t, sizeOf(size), ink);
   }
   drawn += 1;
@@ -90,8 +91,8 @@ export function mountAvatar(el, bot, { size = DEFAULT_SIZE, animate = true } = {
   let started = false;
   let alive = true;
 
-  // Like rune-bots, each frame is shown as a data: image, not inline SVG: the fuzzy fibre filter only renders
-  // right in its own document (inline, it blew out to white), and ids can't clash with the page.
+  // Like rune-bots, each frame is shown as a data: image, not inline SVG: filters render as they do
+  // in Rune, and ids can't clash with the page.
   const img = document.createElement("img");
   img.alt = "";
   img.width = box;

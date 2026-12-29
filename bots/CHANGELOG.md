@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.16.0 - 2026-12-29
+
+- **Needs you, in every layout:** the bots that wait for you or are blocked are listed on top with their "!", their name and the reason. They go back to their place when you answer. In Settings you choose if the list goes above or below the pinned bots, and if its bots are small or large. The main bot and team leaders also keep their place in the layouts built around them.
+- **New messages show over their own bot:** each bot with one you have not read has a small bubble right over its head with the first words, several at once if need be, until you open the chat. The smallest faces show a speech icon. In Awake and asleep, small bots that write come up with the big ones. Settings > Bots > Sidebar > New messages chooses first words, icon only or hidden.
+- **Six new sidebar layouts:** **Pile** (like Awake and asleep, with the rest in a pile that opens as a compact list), **Starters and bench** (the main bot bigger in the middle, the pinned ones beside it, nobody changes place), **Latest chats** (the main bot bigger, beside the last ones used), **Spotlight** (one bot first on its own plate, the open chat or the one at work), **Orbit** (the others in a ring around the main bot) and **Dock** (a single line).
+- **Bot names, on or off for each layout** of faces. **Cards with names** is now the grid with names; if you used it, it stays as it was.
+- **Fill the big places, on or off** in Awake and asleep (on) and Pile (off): with fewer than three big bots, the last ones used take the free places.
+- **Every layout redrawn:** the section's title opens All bots, always in the same place. The open chat has a plate behind its face. Faces share even columns.
+- **The pack** is gone: whoever used it now has Orbit. **Teams** shows each leader's name with its squad under it, and the bots in **Awake and asleep** sleep with their eyes closed.
+- **Settings › Bots in four tabs:** Bots, Sidebar, Calls and Advanced, instead of one long page. Each voice service is one line that opens to show its keys, EdgeDock's options show while it is on, and Settings search opens the right tab.
+- The avatar gallery left Settings: the avatars are in the picker.
+- Settings says what each layout is for. Its preview draws the witch hat again instead of a cat.
+- **New fur for the Bloub Plush shapes:** drawn with the WebGL plush of Bloub 3, with thicker strands, more volume and truer colors. The six characters keep their look.
+- **Two new Bloub shapes, Spark and Flower**, in Flat, Plush, Sticker and Matrix.
+- **Solid has real volume now**, with light from one side: it was hard to tell from Flat.
+- **Fuzzy is gone:** Rune does not draw its fur, so it looked like Solid. Bots that used it now wear Plush.
+- **Fixed** the avatars to pick going past the edge of a narrow bot panel: they now wrap to its width.
+- **Fixed** faces that could stay blank after changing the layout, the size or an avatar.
+
 ## 0.15.2 - 2026-12-28
 
 - **AgentMail in Connections:** inboxes and calendars made for agents, now 60 services. You only sign in; it needs no app keys. Its credential vault, browsers and sign-ups at other services stay off for every bot, Full access included.

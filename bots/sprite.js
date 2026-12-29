@@ -6,32 +6,39 @@ const Avatar = require("./avatar");
 
 const S = {};
 
-// What each memoized subtree drew when it was last built: its image ids and its animation streams.
-/** @type {Map<string, {images: any[], streams: string[]}>} */
+// What each memoized subtree drew when it was last built: its image ids, how they stood then, and its animation streams.
+/** @type {Map<string, {images: any[], streams: string[], drew: string, turn: number}>} */
 const held = new Map();
 // Memo keys carry bot ids, so deleted bots leave entries behind; past this the map starts over (one extra build each).
 const MAX_HELD = 400;
 let gather = null;
+let turns = 0;
+
+/** Where each image stands: decoded, failed, or not there (yet, or any more). */
+function standing(images) {
+  let out = "";
+  for (const id of images) {
+    const status = Avatar.imageStatus(id);
+    out += status === "loaded" ? "1" : status === "failed" ? "x" : "0";
+  }
+  return out;
+}
 
 // `view.Memo` for a subtree with avatars in it. A memo hit reuses the nodes of the last build, so a build that ran
-// while an image was decoding, or whose image the host evicted since, would keep an empty box: where each image stands
-// is therefore part of the version. It also tells avatar.js which animated sprites are on screen. `key` must be unique
-// across every surface, so it starts with the surface's name.
+// while an image was decoding, or whose image the host evicted since, would keep an empty box: when an image of that
+// build no longer stands as it did then, a new turn makes the version another one. It also tells avatar.js which animated
+// sprites are on screen. `key` must be unique across every surface, so it starts with the surface's name.
 S.memo = function memo(view, key, version, build) {
   const last = held.get(key);
-  let drawn = "";
+  const turn = last !== undefined && standing(last.images) === last.drew ? last.turn : (turns += 1);
   if (last !== undefined) {
-    for (const id of last.images) {
-      const status = Avatar.imageStatus(id);
-      drawn += status === "loaded" ? "1" : status === "failed" ? "x" : "0";
-    }
     for (const streamKey of last.streams) {
       Avatar.touch(streamKey);
     }
   }
-  const node = view.Memo(key, version + "|" + drawn, () => {
+  const node = view.Memo(key, version + "|" + String(turn), () => {
     const outer = gather;
-    const mine = { images: [], streams: [] };
+    const mine = { images: [], streams: [], drew: "", turn };
     gather = mine;
     try {
       return build();
@@ -40,6 +47,7 @@ S.memo = function memo(view, key, version, build) {
       if (held.size >= MAX_HELD) {
         held.clear();
       }
+      mine.drew = standing(mine.images);
       held.set(key, mine);
     }
   });
@@ -65,7 +73,7 @@ S.still = function still(src) {
   return loaded[0];
 };
 
-// `args` (see the Luau Args type): key, avatar, material, color, state, size, t, age, blend, gaze, hover, selected,
+// `args` (see the Luau Args type): key, avatar, material, color, state, mood, size, t, age, blend, gaze, hover, selected,
 // onPress, onHover, label, help, pad, still, owner, zoom. `owner` names an animated sprite (surface and bot, avatar.js
 // stream). `zoom` draws the avatar larger than its box and lets the frame
 // clip the transparent margin around it: keep it at or under 1.2 so no pose or mark is cut.
@@ -79,6 +87,7 @@ function node(args) {
     seed: 0,
     time: args.still ? 0 : args.t,
     state: args.state,
+    mood: args.mood,
     age: args.age,
     gaze,
     blend: args.blend,

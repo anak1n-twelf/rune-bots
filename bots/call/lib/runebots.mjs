@@ -107,7 +107,7 @@ function fromAgents(agentsDir) {
     const id = file.slice(0, -3);
     bots.push(shape(id, {
       name: nameFromId(id), description: fm.description, color: fm.color, model: fm.model,
-      avatarId: 'cat', material: 'fuzzy', pinned: false,
+      avatarId: 'cat', material: 'solid', pinned: false,
     }));
   }
   return bots.sort(pinnedFirst);

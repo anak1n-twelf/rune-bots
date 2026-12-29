@@ -3,7 +3,7 @@ embedded as base64 (the plugin runtime cannot read its own files, and each frame
 
     python textures.py <bloub-checkout-at-e712fad>
 
-Needs Pillow with WebP. The textures are the original 45 WebP files of Bloub, MIT (see assets/bloub/LICENSE).
+Needs Pillow with WebP. The textures are original WebP files of Bloub, MIT (see assets/bloub/LICENSE).
 """
 import base64
 import io
@@ -32,7 +32,8 @@ def main():
     out = {}
     total = 0
     for name in sorted(os.listdir(folder)):
-        if not name.endswith(".webp"):
+        # The shapes wear the coats of coat.mjs; here only the characters and the ball.
+        if not name.endswith(".webp") or name.startswith("shape-"):
             continue
         image = Image.open(os.path.join(folder, name)).convert("RGBA")
         side = BALL if name == "ball.webp" else EYE if "-eye" in name else BODY

@@ -1,10 +1,10 @@
-// Bloub plush avatars: the textured style of Bloub (meowsora/bloub), from commit e712fad, the last one whose plush code
-// and artwork are MIT (later plush work upstream is PolyForm Noncommercial and is not used). The motion comes from
+// Bloub plush avatars: the textured style of Bloub (meowsora/bloub), from commit e712fad (MIT). The motion comes from
 // Bloub's own plush modules, bundled into bloub_core.js; this file writes, as one SVG string per frame, what the
 // upstream React PlushBot + PlushLayer draw. Differences, all for the host's SVG renderer and the plugin runtime:
 // - textures are downscaled copies embedded as data URLs (bloub_plush_assets.js), loaded on first use;
-// - custom-shape bodies are tinted with an feColorMatrix fitted to Bloub's own tint ramp, where upstream repaints
-//   the pixels on a canvas;
+// - the shapes wear the fur of Bloub's later WebGL plush (362393c, MIT again), drawn once over a gray body
+//   (bloub_coat_assets.js, tools/bloub-port/coat.mjs) and dyed here with an feColorMatrix; the characters keep their
+//   painted textures, recolored the same way;
 // - eye slices are drawn with normal blending (upstream uses plus-lighter) and body switches are a cut, no flip.
 //
 // A plush avatar id is "plush:<body>:<face>": <body> is a character (nexo, vita, cloe, malu, yoshi, fred) or a
@@ -33,7 +33,12 @@ const NEUTRAL = Core.EXPRESSION_BY_ID.get("neutral");
 const SHAPE_COLORS = ["#1f7cf2", "#f8a01c", "#8b5cf6", "#14b3a5", "#f2384b", "#1fbf68", "#ec4899", "#ff6a1a", "#a8693f", "#7a7a7a"];
 
 let assets = null;
+let coats = null;
 function asset(file) {
+  if (file.startsWith("shape-")) {
+    coats = coats ?? require("./bloub_coat_assets");
+    return "data:image/webp;base64," + coats[file].data;
+  }
   if (assets === null) {
     assets = require("./bloub_plush_assets");
   }
@@ -225,7 +230,7 @@ P.svg = function svg(id, color, input, size, uid) {
   let layer = '<g opacity="' + frame.bodyAlpha + '">';
   const tinted = !character || recolor;
   if (tinted) {
-    defs.add("tint", tintFilter(u + "tint", ink, character ? CHARACTER_GRAY[character.id] : undefined));
+    defs.add("tint", character ? tintFilter(u + "tint", ink, CHARACTER_GRAY[character.id]) : Tint.coatFilter(u + "tint", ink));
   }
   layer += '<image href="' + asset(bodyFile) + '" x="' + -HALF + '" y="' + -HALF + '" width="' + HALF * 2 + '" height="' + HALF * 2 + '"'
     + (tinted ? ' filter="url(#' + u + 'tint)"' : "") + "/>";

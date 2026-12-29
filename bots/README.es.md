@@ -24,21 +24,39 @@ memoria y rutinas programadas.
 - **Memoria invisible:** el bot aprende de ti y escribe un comentario HTML que el chat nunca muestra.
 - **Panel nativo** de comportamiento, memoria, equipo y rutinas.
 - **Rutinas** como Automations de OpenCode, con *Run now* y una marca oculta que impide que sus turnos enseñen memoria.
-- **23 avatares animados** con seis estados y ocho materiales, y la familia **Bloub** en Plano, Peluche, Pegatina y Matriz.
+- **23 avatares animados** con seis estados y siete materiales, y la familia **Bloub** en Plano, Peluche, Pegatina y Matriz.
 - **Muchos bots, a mano:** una sola línea de altura fija, ordenada por uso, y un chip al final que abre **Todos los
   bots**, una lista con búsqueda para llegar a cualquiera sin mover la lista de sesiones.
 - **Un bot principal** que puede leer y cambiar a los demás con las tools `bots_*`; los bots pueden hablar entre ellos
   con `bots_ask`.
 - **En el composer:** si el chat activo es de un bot, encima del campo aparece una franja compacta con su avatar, nombre
   y estado, botones **Panel** y **Llamar**, y su sesión lleva una insignia con el nombre corto. Desactívala en
-  **Settings › Bots › Composer** con **Mostrar la barra del bot encima del composer**. El menú **+** añade
+  **Settings › Bots › Barra lateral** con **Mostrar la barra del bot encima del composer**. El menú **+** añade
   **Hablar con un bot…** (el selector de flota) y **Llamar a un bot**, y `@bot:` en cualquier composer lista tus bots
   para mencionarlos.
 
 ![El sidebar](docs/images/sidebar.png)
 
-En **Settings › Bots › Diseño de la barra lateral** hay también cuatro diseños con nombres: **lista de chats** (último
-mensaje y hora), **lista compacta**, **tarjetas con nombre** y **por estado** (quién te necesita, quién trabaja y el resto).
+En **Settings › Bots › Barra lateral › Diseño de la barra lateral** hay doce diseños, cada uno para algo distinto:
+
+| Diseño | Para qué sirve |
+| --- | --- |
+| Lista de chats | Seguir conversaciones: cada bot con su último mensaje y la hora |
+| Lista compacta | Ver el máximo de bots con su nombre |
+| Por estado | Saber quién trabaja y el resto |
+| Despiertos y dormidos | Los activos en grande, y el que te escriba; el resto duerme debajo |
+| Montoncito | Lo mismo, con los demás en una pila que se abre como lista compacta |
+| Cuadrícula | Encontrar un bot por su sitio |
+| Titulares y banquillo | Tu bot principal más grande en el centro y los fijados a su lado; nadie cambia de sitio |
+| Últimos chats | Tu bot principal más grande, junto a los últimos con los que hablaste |
+| Equipos | Cada líder con su equipo |
+| Protagonista | Un bot primero, en su recuadro: el del chat abierto o el que trabaja |
+| Órbita | Los demás en un anillo alrededor del principal |
+| Dock | Una sola fila, el que menos ocupa |
+
+Los nueve diseños de caras tienen el interruptor **Nombres de los bots**, y cada uno recuerda su elección. En todos,
+los bots que te necesitan salen en una lista encima de los fijados, o debajo si lo prefieres, con un «!», y cada mensaje nuevo se ve sobre su bot;
+**Mensajes nuevos** lo cambia por un icono o lo oculta.
 
 ## Instalación
 
@@ -281,7 +299,7 @@ y siguen el puntero:
 
 ![Los seis estados de un gato de peluche](docs/images/plush-states.png)
 
-**Bloub** (MIT, de Jérémy Perret y MeowSora) es la segunda familia: 14 formas con selector de expresión, en **Plano**,
+**Bloub** (MIT, de Jérémy Perret y MeowSora) es la segunda familia: 16 formas con selector de expresión, en **Plano**,
 **Peluche**, **Pegatina** o **Matriz**. Peluche añade seis personajes: Nexo, Vita, Cloe, Malu, Yoshi y Fred. Cambiar de estilo conserva la forma, la
 expresión y el color; un personaje en cualquier otro estilo pasa a ser la forma de la que está hecho.
 

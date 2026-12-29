@@ -2857,7 +2857,7 @@ module.exports = plugin.defineWindow((ctx) => {
 					enum: ["build", "plan"],
 					description: "Base prompt it inherits: Build or Plan (default build).",
 				},
-				avatar: { type: "string", description: "Optional avatar id. Open Bot Avatar: cat, ghost, rocket and the like. Flat Bloub: bloub:<shape>:<expression>, such as bloub:ghost:happy. Plush Bloub: plush:<body>:<face>, such as plush:nexo:own or plush:octopus:curious, where <body> is a character (nexo, vita, cloe, malu, yoshi, fred) or a shape and <face> is an expression or own (the character's own face). Sticker and Matrix Bloub: sticker:<shape>:<expression> and matrix:<shape>:<expression>, such as sticker:ghost:happy. Shapes: circle, pebble, squircle, capsule, triangle, hexagon, cloud, droplet, square, diamond, pentagon, ghost, jellyfish, octopus. Expressions: neutral, attentive, surprised, excited, happy, laughing, angry, sad, scared, wary, confused, curious, proud, shy, unimpressed, sleepy." },
+				avatar: { type: "string", description: "Optional avatar id. Open Bot Avatar: cat, ghost, rocket and the like. Flat Bloub: bloub:<shape>:<expression>, such as bloub:ghost:happy. Plush Bloub: plush:<body>:<face>, such as plush:nexo:own or plush:octopus:curious, where <body> is a character (nexo, vita, cloe, malu, yoshi, fred) or a shape and <face> is an expression or own (the character's own face). Sticker and Matrix Bloub: sticker:<shape>:<expression> and matrix:<shape>:<expression>, such as sticker:ghost:happy. Shapes: circle, pebble, squircle, capsule, triangle, hexagon, cloud, droplet, square, diamond, pentagon, ghost, jellyfish, octopus, spark, flower. Expressions: neutral, attentive, surprised, excited, happy, laughing, angry, sad, scared, wary, confused, curious, proud, shy, unimpressed, sleepy." },
 			},
 			required: ["name"],
 			additionalProperties: false,
@@ -2947,8 +2947,16 @@ module.exports = plugin.defineWindow((ctx) => {
 		icon: "brain",
 		entries: [
 			{ id: "bots", title: t("settings.bots") },
+			// view.js opens the tab of the entry being revealed (SETTINGS_TAB_OF).
+			{ id: "material", title: t("settings.material") },
+			{ id: "layout", title: t("settings.layout"), keywords: "sidebar names preview barra lateral diseño nombres" },
+			{ id: "size", title: t("settings.size") },
+			{ id: "follow", title: t("settings.follow") },
+			{ id: "composerBot", title: t("settings.composerBot") },
+			...(Call != null ? [{ id: "callOpenMode", title: t("call.openMode"), keywords: "voice keys phone voz claves llamadas" }] : []),
+			{ id: "root", title: t("workspace.title") },
+			{ id: "remote", title: t("settings.remote.title"), keywords: "vps token ssh tailscale" },
 			...(getPrefs().bloodpi !== undefined ? [{ id: "bloodpi", title: t("bloodpi.send"), keywords: "bloodpi blood pi send enviar raspberry agents agentes" }] : []),
-			{ id: "gallery", title: t("settings.avatars") },
 		],
 		render: view.settings,
 	});

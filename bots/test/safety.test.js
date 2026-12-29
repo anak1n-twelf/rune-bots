@@ -16,6 +16,7 @@ test("a template keeps a plain colour and a known material, and nothing else", (
   for (const material of Avatar.MATERIALS) {
     assert.deepEqual(read({ color: "#F8a01c", material }), ["#F8a01c", material]);
   }
+  assert.deepEqual(read({ color: "#F8a01c", material: "fuzzy" }), ["#F8a01c", "plush"]);
   assert.deepEqual(read({ color: '#fff"/><script>', material: "__proto__" }), ["", "solid"]);
   assert.deepEqual(read({ color: 7, material: null }), ["", "solid"]);
 });

@@ -34,12 +34,12 @@ test("P1: idle bots breathe while visible, and no animation runs without a visib
 
   // No visible avatar: only the settings page renders (its faces are stills). The clock must not fire animation.
   const h2 = await openWindow({ bots: { a: bot("a") }, sessions: { ses_a: { id: "ses_a" } } });
-  h2.render("settings", "bots", {});
-  await h2.run(0.2, () => { h2.render("settings", "bots", {}); });
+  h2.render("settings", "bots", { target: "layout" });
+  await h2.run(0.2, () => { h2.render("settings", "bots", { target: "layout" }); });
   const svgsIdle = h2.svgs;
   const buildsIdle = { ...h2.builds };
   const wakesBefore = h2.wakes;
-  await h2.run(2.4, () => { h2.render("settings", "bots", {}); });
+  await h2.run(2.4, () => { h2.render("settings", "bots", { target: "layout" }); });
   assert.equal(h2.svgs, svgsIdle, "no avatar frame work while no animated avatar is on screen");
   assert.deepEqual(h2.builds, buildsIdle, "no memo rebuilt in Settings while only stills are visible");
   // One look a second at most, instead of the old 12 Hz loop.
@@ -52,11 +52,11 @@ test("P2: Settings memoizes gallery, preview and rows; animation ticks do not re
     bots[id] = bot(id);
   }
   const h = await openWindow({ bots, prefs: { sidebarLayout: "awake", sidebarSize: "medium", followPointer: true } });
-  h.render("settings", "bots", {});
+  h.render("settings", "bots", { target: "layout" });
   await h.run(0.1, () => {});
-  h.render("settings", "bots", {});
+  h.render("settings", "bots", { target: "layout" });
   const nodes = h.nodes;
-  h.render("settings", "bots", {});
+  h.render("settings", "bots", { target: "layout" });
   assert.equal(h.nodes, nodes, "an unchanged Settings render creates no nodes");
 
   // Sidebar animating next to Settings must not create anything in Settings.
@@ -64,7 +64,7 @@ test("P2: Settings memoizes gallery, preview and rows; animation ticks do not re
   await h.run(0.8, () => {
     h.render("slot", "bots", {});
     const before = h.nodes;
-    h.render("settings", "bots", {});
+    h.render("settings", "bots", { target: "layout" });
     settingsNodes += h.nodes - before;
   });
   assert.equal(settingsNodes, 0, "Settings stays cached while the sidebar animates");
@@ -535,7 +535,7 @@ test("call settings load on the Settings route event, never by scheduling work i
     return realSetTimeout(...args);
   };
   try {
-    h.render("settings", "bots", {});
+    h.render("settings", "bots", { target: "callOpenMode" });
   } finally {
     globalThis.setTimeout = realSetTimeout;
   }
@@ -545,7 +545,7 @@ test("call settings load on the Settings route event, never by scheduling work i
   for (let i = 0; i < 8; i++) {
     await settle();
   }
-  const tree = h.render("settings", "bots", {});
+  const tree = h.render("settings", "bots", { target: "callOpenMode" });
   assert.ok(find(tree, (n) => n.type === "settingsList" && String(n.props.title).startsWith("call.keys.title")).length > 0, "call sections loaded after the route event");
 });
 
@@ -560,7 +560,7 @@ test("S1: remote token migrates from prefs to Secrets and the field is secure", 
   assert.equal(h.secrets["bots-remote-token"], "old-secret");
   assert.equal(h.store("prefs").botsRemoteToken, undefined, "plaintext token leaves prefs after the secret is confirmed");
   assert.equal(h.AgentFile.isRemote(), true);
-  const tree = h.render("settings", "bots", {});
+  const tree = h.render("settings", "bots", { target: "remote" });
   const tokenField = first(tree, (n) => n.props != null && n.props.key === "botsRemoteToken");
   assert.ok(tokenField);
   assert.equal(tokenField.props.secure, true, "token field is masked");
@@ -585,7 +585,7 @@ test("S1: migration keeps the prefs token when Secrets refuses or is unavailable
   assert.ok(h2.secretRefused >= 1, "the keyring refused the write");
   assert.equal(h2.secrets["bots-remote-token"], undefined, "nothing was stored");
   assert.equal(h2.store("prefs").botsRemoteToken, "old-secret", "the plaintext token is kept");
-  const tree2 = h2.render("settings", "bots", {});
+  const tree2 = h2.render("settings", "bots", { target: "remote" });
   assert.equal(first(tree2, (n) => n.props != null && n.props.key === "botsRemoteToken").props.secure, true);
   // And with no keyring at all.
   const h3 = await openWindow({
@@ -595,7 +595,7 @@ test("S1: migration keeps the prefs token when Secrets refuses or is unavailable
   });
   await settle();
   assert.equal(h3.store("prefs").botsRemoteToken, "old-secret");
-  const tree3 = h3.render("settings", "bots", {});
+  const tree3 = h3.render("settings", "bots", { target: "remote" });
   assert.equal(first(tree3, (n) => n.props != null && n.props.key === "botsRemoteToken").props.secure, true);
   h.dispose();
   h2.dispose();
@@ -604,7 +604,7 @@ test("S1: migration keeps the prefs token when Secrets refuses or is unavailable
 
 test("S1: saving remote settings stores the token in Secrets, or tells the user when there is no keyring", async () => {
   const h = await openWindow({ bots: {}, prefs: {}, secrets: {} });
-  let tree = h.render("settings", "bots", {});
+  let tree = h.render("settings", "bots", { target: "remote" });
   editorOf(tree, "botsRemoteUrl").SetText("http://127.0.0.1:9000");
   editorOf(tree, "botsRemoteToken").SetText("new-secret");
   await press(tree, "settings.remote.save");
@@ -615,7 +615,7 @@ test("S1: saving remote settings stores the token in Secrets, or tells the user 
   assert.equal(h.store("prefs").botsRemoteToken, undefined);
   assert.equal(h.store("prefs").botsRemoteUrl, "http://127.0.0.1:9000");
   // Clearing the URL removes both the preference and the stored secret.
-  tree = h.render("settings", "bots", {});
+  tree = h.render("settings", "bots", { target: "remote" });
   editorOf(tree, "botsRemoteUrl").SetText("");
   editorOf(tree, "botsRemoteToken").SetText("");
   await press(tree, "settings.remote.save");
@@ -626,7 +626,7 @@ test("S1: saving remote settings stores the token in Secrets, or tells the user 
   assert.equal(h.store("prefs").botsRemoteUrl, undefined);
 
   const h2 = await openWindow({ bots: {}, prefs: {}, secrets: null });
-  let tree2 = h2.render("settings", "bots", {});
+  let tree2 = h2.render("settings", "bots", { target: "remote" });
   editorOf(tree2, "botsRemoteUrl").SetText("http://127.0.0.1:9001");
   editorOf(tree2, "botsRemoteToken").SetText("plain-secret");
   await press(tree2, "settings.remote.save");
@@ -661,7 +661,7 @@ test("EdgeDock shows only where its program is installed", async () => {
     for (let i = 0; i < 4; i++) {
       await settle();
     }
-    const shown = find(h.render("settings", "bots", {}), (n) => n.props.id === "edgeDock").length;
+    const shown = find(h.render("settings", "bots", { target: "edgeDock" }), (n) => n.props.id === "edgeDock").length;
     h.dispose();
     return { shown, started, asked };
   };

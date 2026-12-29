@@ -12,3 +12,13 @@ export {
   lidMask, restCapsule, unsquash, NO_DOTS, morphOf,
 } from './src/plush/motion.js'
 export { padPieces, padExtent } from './src/plush/slices.js'
+
+import extra from './extra-shapes.json'
+import { SHAPES as shapes, SHAPE_BY_ID as shapeById } from './src/core/shapes.js'
+
+// Shapes upstream added later (extra-shapes.json), last so the colors by position of the others stay.
+for (const id of ['spark', 'flower'] as const) {
+  const shape = { id, radii: extra[id] }
+  ;(shapes as any[]).push(shape)
+  ;(shapeById as Map<string, any>).set(id, shape)
+}

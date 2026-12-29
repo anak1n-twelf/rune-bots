@@ -32,7 +32,8 @@ a memory and scheduled routines. It is a thin layer: no second agent runtime, no
 
 The **Bots** section sits in the left sidebar, above recent sessions, and only needs the **Side tabs** layout. Click a
 bot to open its chat; the gear opens its settings. The avatars are the same everywhere, so a bot is recognisable at a
-glance.
+glance. Twelve layouts share the room when there are many bots. In **Awake and asleep** and **Pile**, a new message shows
+in a bubble over its bot, and a small bot that needs you comes up on its own line.
 
 ### One continuous chat
 
@@ -89,8 +90,9 @@ and limit tokens with a percentage once a reply reports usage; before that the s
 
 ![Settings › Bots](bots/docs/images/settings.png)
 
-**Settings › Bots** holds the bot list with its memory count, **Create bot**, the bots folder (each bot gets a project
-folder) and the sidebar appearance: size, pointer-following eyes and the default material.
+**Settings › Bots** has four tabs: **Bots** (your bots, **Create bot** and the default material), **Sidebar** (layout with a
+preview, names, size and pointer-following eyes), **Calls** (where calls open and the voice services) and **Advanced**
+(the bots folder, where each bot gets a project folder, and the remote server).
 
 ## Install
 

@@ -7,7 +7,7 @@
 
 import Finish from "./finish.mjs";
 
-export const MATERIALS = ["flat", "solid", "glass", "fuzzy", "metal", "plush", "sticker", "matrix"];
+export const MATERIALS = ["flat", "solid", "glass", "metal", "plush", "sticker", "matrix"];
 
 export const PALETTE = [
   "#ff6a1a",
@@ -57,17 +57,6 @@ export function mix(hex, other, amount) {
     + hex2(clamp(Math.floor(b1 + (b2 - b1) * amount + 0.5), 0, 255));
 }
 
-// Back slices darker, front slices lighter: the volume Open Bot Avatar infers, made visible.
-function shaded(uses, color, dark, light, levels) {
-  const out = [];
-  for (let index = 0; index < uses.length; index++) {
-    const t = levels[index] ?? 1;
-    const fill = mix(mix(color, "#000000", dark * (1 - t)), "#ffffff", light * t);
-    out.push('<g fill="' + fill + '">' + uses[index] + "</g>");
-  }
-  return out.join("");
-}
-
 function withAttrs(use, attrs) {
   return use.slice(0, -2) + " " + attrs + "/>";
 }
@@ -82,7 +71,16 @@ function dresser(material) {
       return out.join("");
     };
     if (material === "solid") {
-      return [shaded(uses, color, 0.22, 0.1, levels), ""];
+      // Lit from the upper left: each slice keeps its depth (the back ones darker), under one light for the whole body.
+      const defs = '<radialGradient id="' + prefix + 'so" gradientUnits="userSpaceOnUse" cx="36" cy="26" r="78">'
+        + '<stop offset="0" stop-color="' + mix(color, "#ffffff", 0.34) + '"/>'
+        + '<stop offset="0.42" stop-color="' + color + '"/>'
+        + '<stop offset="1" stop-color="' + mix(color, "#000000", 0.42) + '"/></radialGradient>';
+      const front = '<g fill="url(#' + prefix + 'so)">';
+      return [uses.map((use, index) => {
+        const t = levels[index] ?? 1;
+        return front + use + "</g>" + (t < 1 ? '<g fill="#000000" fill-opacity="' + Math.round(26 * (1 - t)) / 100 + '">' + use + "</g>" : "");
+      }).join(""), defs];
     } else if (material === "glass") {
       // Clear tinted glass: thin translucent layers build the volume, the front pane carries a light rim, a soft
       // sheen from the upper left and a caustic glow low on the body.
@@ -104,19 +102,6 @@ function dresser(material) {
         + '<stop offset="0.74" stop-color="' + mix(color, "#ffffff", 0.38) + '"/>'
         + '<stop offset="1" stop-color="' + mix(color, "#000000", 0.35) + '"/></linearGradient>';
       return ['<g fill="url(#' + prefix + 'mt)">' + uses.join("") + "</g>", defs];
-    } else if (material === "fuzzy") {
-      // Plush: the shaded body with its edges broken into tufts by a turbulence displacement, and a fine fibre
-      // texture over it.
-      const defs = '<filter id="' + prefix + 'fz" x="-10%" y="-10%" width="120%" height="120%">'
-        + '<feTurbulence type="fractalNoise" baseFrequency="0.55" numOctaves="2" seed="7" result="n"/>'
-        + '<feDisplacementMap in="SourceGraphic" in2="n" scale="3.2" xChannelSelector="R" yChannelSelector="G"/></filter>'
-        + '<filter id="' + prefix + 'fzt" x="0" y="0" width="100%" height="100%">'
-        + '<feTurbulence type="fractalNoise" baseFrequency="1.6" numOctaves="2" seed="3"/>'
-        + '<feColorMatrix type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 -2.2 1.35"/>'
-        + '<feComposite in2="SourceAlpha" operator="in"/></filter>';
-      let markup = '<g filter="url(#' + prefix + 'fz)">' + shaded(uses, color, 0.28, 0.12, levels) + "</g>";
-      markup += '<g filter="url(#' + prefix + 'fzt)" opacity="0.32">' + each('fill="#000"') + "</g>";
-      return [markup, defs];
     }
     return ['<g fill="' + color + '">' + uses.join("") + "</g>", ""];
   };

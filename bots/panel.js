@@ -216,11 +216,16 @@ function familyTabs(picker) {
       }),
     );
   }
-  return ui.row({ key: "families", gap: 4 }, items);
+  return ui.row({ key: "families", w: "full", gap: 4, wrap: true }, items);
+}
+
+// The avatars to pick from, as many to a line as the panel has room for: it can be narrower than any fixed row.
+function tiles(items) {
+  return ui.row({ key: "tiles", w: "full", gap: 2, wrap: true }, items);
 }
 
 // Bloub tab: the shapes wearing the chosen expression, then the expressions. Plush adds the six characters before the
-// 14 shapes, and "own" (a character's own face) before the 16 expressions. A face change keeps the bot's color
+// 16 shapes, and "own" (a character's own face) before the 16 expressions. A face change keeps the bot's color
 // (onPick's second argument); another shape takes its own default color, as in Open Bot Avatar.
 function bloubPicker(current, style, color, onPick) {
   const plush = style === "plush";
@@ -233,35 +238,28 @@ function bloubPicker(current, style, color, onPick) {
     body = plush ? parts.body : parts.shape;
     face = plush ? parts.face : parts.expression;
   }
-  const rows = [];
-  for (let i = 0; i < bodies.length; i += 7) {
-    const items = [];
-    for (let j = i; j < Math.min(i + 7, bodies.length); j++) {
-      const id = make(bodies[j], face);
-      const selected = bodies[j] === body;
-      items.push(
-        Sprite.node({
-          key: bodies[j],
-          avatar: id,
-          material: "flat",
-          color: selected ? color : Avatar.defaultColor(id),
-          state: "idle",
-          size: 34,
-          t: 0,
-          age: 0,
-          still: true,
-          selected,
-          label: Avatar.name(id),
-          help: Avatar.name(id),
-          onPress: () => {
-            // Same as Open Bot Avatar: another shape comes in its own color; the current one keeps the bot's.
-            onPick(id, selected);
-          },
-        }),
-      );
-    }
-    rows.push(ui.row({ key: "row" + i, gap: 2 }, items));
-  }
+  const items = bodies.map((shape) => {
+    const id = make(shape, face);
+    const selected = shape === body;
+    return Sprite.node({
+      key: shape,
+      avatar: id,
+      material: "flat",
+      color: selected ? color : Avatar.defaultColor(id),
+      state: "idle",
+      size: 34,
+      t: 0,
+      age: 0,
+      still: true,
+      selected,
+      label: Avatar.name(id),
+      help: Avatar.name(id),
+      onPress: () => {
+        // Same as Open Bot Avatar: another shape comes in its own color; the current one keeps the bot's.
+        onPick(id, selected);
+      },
+    });
+  });
   const faces = [];
   for (const next of plush ? Bloub.Plush.FACES : Bloub.EXPRESSIONS) {
     faces.push(
@@ -277,8 +275,8 @@ function bloubPicker(current, style, color, onPick) {
       }),
     );
   }
-  return ui.col({ key: "bloub-" + style, gap: 8 }, [
-    ui.col({ gap: 2 }, rows),
+  return ui.col({ key: "bloub-" + style, w: "full", gap: 8 }, [
+    tiles(items),
     ui.text(deps.t("avatar.expression"), { size: 12, color: "text-weak" }),
     ui.row({ gap: 4, wrap: true }, faces),
   ]);
@@ -294,40 +292,27 @@ function avatarGrid(view, scope, current, material, color, onPick) {
 }
 
 function gridBody(picker, style, current, material, color, onPick) {
-  {
-    if (picker.family === "bloub") {
-      return ui.col({ gap: 8 }, [familyTabs(picker), bloubPicker(current, style, color, onPick)]);
-    }
-    const rows = [];
-    const count = Model.AVATARS.length;
-    for (let i = 0; i < count; i += 6) {
-      const items = [];
-      for (let j = i; j < Math.min(i + 6, count); j++) {
-        const id = Model.AVATARS[j];
-        items.push(
-          Sprite.node({
-            key: id,
-            avatar: id,
-            material,
-            color: id === current ? color : Avatar.defaultColor(id),
-            state: "idle",
-            size: 34,
-            t: 0,
-            age: 0,
-            still: true,
-            selected: id === current,
-            label: Avatar.name(id),
-            help: Avatar.name(id),
-            onPress: () => {
-              onPick(id);
-            },
-          }),
-        );
-      }
-      rows.push(ui.row({ key: "row" + i, gap: 2 }, items));
-    }
-    return ui.col({ gap: 8 }, [familyTabs(picker), ui.col({ key: "oba", gap: 2 }, rows)]);
+  if (picker.family === "bloub") {
+    return ui.col({ w: "full", gap: 8 }, [familyTabs(picker), bloubPicker(current, style, color, onPick)]);
   }
+  const items = Array.from(Model.AVATARS, (id) => Sprite.node({
+    key: id,
+    avatar: id,
+    material,
+    color: id === current ? color : Avatar.defaultColor(id),
+    state: "idle",
+    size: 34,
+    t: 0,
+    age: 0,
+    still: true,
+    selected: id === current,
+    label: Avatar.name(id),
+    help: Avatar.name(id),
+    onPress: () => {
+      onPick(id);
+    },
+  }));
+  return ui.col({ w: "full", gap: 8 }, [familyTabs(picker), tiles(items)]);
 }
 
 // A multiline field only takes a press on its own text: the host draws the editor at its content height inside the
@@ -474,7 +459,7 @@ function headerBody(view, bot) {
       key: "preview",
       owner: "panel:" + bot.id,
       avatar: bot.avatarId,
-      material: bot.material ?? "solid",
+      material: Avatar.material(bot.material),
       color: bot.color,
       state,
       age,
@@ -498,7 +483,7 @@ function headerBody(view, bot) {
 }
 
 function profile(view, bot, ed) {
-  const material = bot.material ?? "solid";
+  const material = Avatar.material(bot.material);
   const forced = previewState.get(bot.id);
   const previewOptions = [{ value: "", label: deps.t("state.live") }];
   for (const state of Motion.STATES) {

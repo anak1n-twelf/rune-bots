@@ -15,7 +15,6 @@ const Model = require("./model");
 const Sprite = require("./sprite");
 const Radar = require("./radar");
 const Avatar = require("./avatar");
-const Bloub = require("./bloub");
 const Panel = require("./panel");
 const Workspace = require("./workspace");
 const Lists = require("./lists")({
@@ -25,6 +24,12 @@ const Lists = require("./lists")({
   act: (fn) => act(fn),
   needsYou: (state) => needsYou(state),
   isBusy: (state) => isBusy(state),
+  mark: (state, size) => needsMark(state, size),
+  news: (bot) => newsOf(bot),
+  bubble: (bot, room) => bubble(bot, room),
+  tail: () => tail(),
+  newsMark: (bot, size) => newsMark(bot, size),
+  spokenRow: (bot, face, node) => spokenRow(bot, face, node),
 });
 
 const V = {};
@@ -164,7 +169,7 @@ function hoverCells(botId) {
 // `passive` is the face inside a named row (lists.js): the row takes the press, the focus and the tooltip.
 function botTile(view, bot, size, order, master, passive) {
   if (preview) {
-    return stillTile(bot, size, master);
+    return stillTile(bot, size, master, passive);
   }
   const [state, age, blend] = deps.animation(bot);
   const [avatarId, color] = avatarAndColor(bot);
@@ -174,9 +179,29 @@ function botTile(view, bot, size, order, master, passive) {
   const version = [
     bot.name, avatarId, material, color, state,
     gaze ? gaze.x.toFixed(2) + "," + gaze.y.toFixed(2) + "," + gaze.weight.toFixed(1) : "-",
-    size, master === true, passive === true, follow, deps.envVersion(), deps.animVersion(),
+    size, master === true, passive === true, selected(bot), follow, deps.envVersion(), deps.animVersion(),
   ].join("|");
   return Sprite.memo(view, "tile:" + bot.id, version, () => botTileBody(view, bot, size, order, master, state, age, blend, gaze, follow, passive === true));
+}
+
+/** Whether this bot's chat is the one open. */
+function selected(bot) {
+  return !preview && bot.sessionId != null && deps.routedSession() === bot.sessionId;
+}
+
+/** The "!" of a bot that waits for the user: a thick bar and its dot, drawn as shapes so it is as bold in any font. */
+function needsBadge(state, size, pin) {
+  const w = size >= 60 ? 6 : size >= 40 ? 5 : size >= 28 ? 4 : 3;
+  const color = state === "blocked" ? "status-danger" : "status-warning";
+  return ui.col({ key: "needs", pin, w, gap: size >= 40 ? 2 : 1, align: "center", help: deps.t("status." + state), label: deps.t("status." + state) }, [
+    ui.box({ key: "bar", w, h: Math.round(w * 2.2), radius: w / 2, fill: color }),
+    ui.box({ key: "point", w, h: w, radius: w / 2, fill: color }),
+  ]);
+}
+
+/** That "!" at the top right of a face, beside the head. In a named row the state is written instead. */
+function needsMark(state, size) {
+  return needsYou(state) ? [needsBadge(state, size, { top: 0, right: size >= 40 ? -1 : -2 })] : [];
 }
 
 function botTileBody(view, bot, size, order, master, state, age, blend, gaze, follow, passive) {
@@ -209,12 +234,16 @@ function botTileBody(view, bot, size, order, master, state, age, blend, gaze, fo
     const spinner = size >= 60 ? 18 : size < 28 ? 10 : size <= 32 ? 12 : 16;
     children.push(Radar.node({ key: "busy", pin: { bottom: 0, right: 0 }, help: deps.t("status." + state) }, spinner, clockNow()));
   }
+  if (!passive) {
+    children.push(...needsMark(state, size));
+  }
   if (follow) {
     children.push(view.Memo("cells:" + bot.id, "", () => hoverCells(bot.id)));
   }
   // The master bot carries a small star at the tile's top-right, the one mark the sidebar adds. It is pinned (it takes
   // no layout space) and repeats the tile's press, so the corner is still part of the bot.
-  if (master) {
+  // While it waits, the "!" takes that corner.
+  if (master && !needsYou(state)) {
     const badge = size >= 60 ? 14 : size <= 32 ? 10 : 12;
     children.push(ui.box({
       key: "master",
@@ -228,7 +257,7 @@ function botTileBody(view, bot, size, order, master, state, age, blend, gaze, fo
       label: deps.t("team.main"),
     }, [ui.icon("star", { size: badge - 3, color: "text-strong" })]));
   }
-  // No fill, no border and no hover plate: the avatar itself is the row and floats on the sidebar. The pointer's
+  // No border and no hover plate: the avatar itself is the row and floats on the sidebar; only the open chat has a plate. The pointer's
   // feedback is the gaze (the eyes follow it) and the tooltip.
   // Fixed to the sprite's own box: the hover grid reaches past it (a negative pin), and an auto-sized frame would
   // grow to the grid and leave a hole in the row around each bot.
@@ -237,6 +266,8 @@ function botTileBody(view, bot, size, order, master, state, age, blend, gaze, fo
     key: bot.id,
     w: box,
     h: box,
+    radius: 10,
+    fill: !passive && selected(bot) ? "surface-selected" : undefined,
     help: passive ? undefined : bot.name,
     label: bot.name,
     role: passive ? undefined : "button",
@@ -257,7 +288,7 @@ function botTileBody(view, bot, size, order, master, state, age, blend, gaze, fo
 // It would also cost a frame per bot, all the time.
 function restingTile(view, bot, size, order, master) {
   if (preview) {
-    return stillTile(bot, size, master);
+    return stillTile(bot, size, master, true);
   }
   const [state, , blend] = deps.animation(bot);
   if (state !== "idle" || blend != null || deps.hovered() === bot.id) {
@@ -265,20 +296,23 @@ function restingTile(view, bot, size, order, master) {
   }
   const [avatarId, color] = avatarAndColor(bot);
   const version = [bot.name, avatarId, bot.material, color, size, master === true, deps.envVersion()].join("|");
-  return Sprite.memo(view, "rest:" + bot.id, version, () => stillTile(bot, size, master));
+  return Sprite.memo(view, "rest:" + bot.id, version, () => stillTile(bot, size, master, true));
 }
 
 /** A tile for the Settings preview: the same box and star, a still avatar, and nothing to press or hover. */
-function stillTile(bot, size, master) {
+function stillTile(bot, size, master, passive) {
   const [avatarId, color] = avatarAndColor(bot);
   const children = [
     Sprite.node({ key: "sprite", avatar: avatarId, material: bot.material ?? "solid", color, state: "idle", age: 0, size, t: 0, still: true, pad: 2, zoom: 1.1, label: bot.name }),
   ];
-  if (master) {
+  if (master && !needsYou(bot.previewState ?? "idle")) {
     const badge = size >= 60 ? 14 : size <= 32 ? 10 : 12;
     children.push(ui.box({ key: "master", pin: { top: 0, right: 0 }, w: badge, h: badge, align: "center", justify: "center" }, [
       ui.icon("star", { size: badge - 3, color: "text-strong" }),
     ]));
+  }
+  if (passive === false || passive === undefined) {
+    children.push(...needsMark(bot.previewState ?? "idle", size));
   }
   return ui.frame({ key: bot.id, w: size + 4, h: size + 4, help: bot.name, label: bot.name }, children);
 }
@@ -317,7 +351,6 @@ function sidebarBody(view) {
   const list = sortedBots();
   const prefs = deps.getPrefs();
   const size = SIZES[prefs.sidebarSize ?? "medium"] ?? SIZES.medium;
-  const gap = size >= 60 ? 6 : 4;
   const dialog = deps.ctx.GetService("Dialog");
   const order = [];
   for (const bot of list) {
@@ -339,15 +372,13 @@ function sidebarBody(view) {
       },
     }));
   }
-  const layout = LAYOUTS.includes(prefs.sidebarLayout) ? prefs.sidebarLayout : DEFAULT_LAYOUT;
   const body = list.length === 0
-    ? [ui.row({ key: "strip", w: "full", gap: 4, px: 6, pt: 2, align: "center" }, tiles)]
-    : layoutBody(view, list, layout, size, gap, order, fallbackMain);
+    ? [ui.text(deps.t("sidebar.title"), { key: "title", size: 11, weight: "semibold", color: "text-weaker", px: 10, pt: 4 }), ui.row({ key: "strip", w: "full", gap: 4, px: 6, pt: 2, align: "center" }, tiles)]
+    : layoutBody(view, list, layoutOf(prefs), size, order, fallbackMain);
   return ui.col({ key: "bots", w: "full", gap: 0 }, [
     prefs.followPointer !== false
       ? view.Memo("band", "", bandCells)
       : ui.box({ key: "band", w: 0, h: 0 }),
-    ui.text(deps.t("sidebar.title"), { key: "title", size: 11, weight: "semibold", color: "text-weaker", px: 10, pt: 4 }),
     ...body,
   ]);
 }
@@ -436,34 +467,44 @@ function composerStrip(bot) {
 }
 
 /** The bots section's rows for one layout. Shared by the sidebar and by the preview in Settings (`preview` set). */
-function layoutBody(view, list, layout, size, gap, order, fallbackMain) {
+function layoutBody(view, list, [layout, names], size, order, fallbackMain) {
   const isMaster = (bot) => (!preview && deps.isMain(bot)) || (fallbackMain !== null && bot.id === fallbackMain);
   const isPinned = (bot) => bot.pinned === true;
+  // Every layout starts with Lists.header, the one way into All bots: that list is where bots are unpinned and created.
   const openFleet = act(() => {
     deps.ctx.GetService("Dialog").Open("fleet");
   });
-  const allChip = () => ui.iconButton({
-    key: "all",
-    icon: "chevron-right",
-    label: deps.t("fleet.title"),
-    help: deps.t("fleet.title"),
-    variant: "ghost",
-    size: "small",
-    onPress: openFleet,
-  });
-  // Every layout keeps exactly one way into All bots (the chevron, or the grid's last cell), whatever is pinned: that
-  // list is where bots are unpinned and created.
-  if (Lists.ids.includes(layout)) {
-    return Lists[layout](view, list, size, order, isMaster, isPinned, openFleet);
-  } else if (layout === "grid") {
-    return gridBody(view, list, size, gap, order, isMaster, isPinned, openFleet);
-  } else if (layout === "pack") {
-    return packBody(view, list, size, gap, order, isMaster, isPinned, allChip);
-  } else if (layout === "teams") {
-    return teamsBody(view, list, size, gap, order, isMaster, isPinned, allChip);
-  }
-  return awakeBody(view, list, size, gap, order, isMaster, isPinned, allChip);
+  // Who needs the user is listed first, in every layout. It leaves its place below until it is answered, except a bot the
+  // layout is built around.
+  const needy = list.filter((bot) => needsYou(stateOf(bot)));
+  const stays = (bot) => (ANCHORED.includes(layout) && isMaster(bot)) || (layout === "teams" && list.some((other) => other.leader === bot.id));
+  const rest = list.filter((bot) => !needy.includes(bot) || stays(bot));
+  const draw = Lists.ids.includes(layout) ? Lists[layout] : layout === "grid" && names ? Lists.cards : FACES[layout];
+  const face = Math.round(size * (needsSize() === "large" ? 1 : NEEDS_FACE));
+  // A bot drawn twice moves only in its own place: its two faces would share one animation.
+  const tile = (bot) => (stays(bot) ? stillTile(bot, face, false, true) : botTile(view, bot, face, order, isMaster(bot), true));
+  const area = needy.length === 0 ? [] : [Lists.needs(needy, face, tile)];
+  // Under the big ones only the layout knows where they end, so it places the list itself.
+  const below = needsPlace() === "below" && rest.length > 0;
+  const [header, ...rows] = rest.length === 0 ? [Lists.header(0, openFleet)] : draw(view, rest, size, order, isMaster, isPinned, openFleet, names, below ? area : []);
+  return [header, ...(below ? [] : area), ...rows];
 }
+
+/** The list of who needs the user: the size of its faces, and its place above or below the main and the pinned bots. */
+const NEEDS_SIZES = ["small", "large"];
+const NEEDS_PLACES = ["above", "below"];
+function needsSize() {
+  const saved = deps.getPrefs().sidebarNeedsSize;
+  return NEEDS_SIZES.includes(saved) ? saved : NEEDS_SIZES[0];
+}
+function needsPlace() {
+  const saved = deps.getPrefs().sidebarNeedsPlace;
+  return NEEDS_PLACES.includes(saved) ? saved : NEEDS_PLACES[0];
+}
+
+// The layouts with the main bot in the middle of everything, and a small face in the list of who needs the user, next to the size of the bots.
+const ANCHORED = ["starters", "recent", "teams", "orbit"];
+const NEEDS_FACE = 2 / 3;
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The preview in Settings: the chosen layout drawn with the user's bots, topped up with sample ones to a fleet of
@@ -471,7 +512,7 @@ function layoutBody(view, list, layout, size, gap, order, fallbackMain) {
 // at it never opens a chat or makes a session.
 
 const PREVIEW_FLEET = 12;
-const PREVIEW_AVATARS = ["ghost", "rocket", "bunny", "brain", "star", "cloud", "mug", "sprout", "shield", "witch_hat", "controller", "cat"];
+const PREVIEW_AVATARS = ["ghost", "rocket", "bunny", "brain", "star", "cloud", "mug", "sprout", "shield", "witch-hat", "controller", "cat"];
 let preview = false;
 
 /** A handler, or nothing while drawing the preview. */
@@ -501,32 +542,32 @@ function previewFleet() {
       // One that waits and one at work, so the layouts that show states have some to show.
       previewState: i === 2 ? "waiting" : i === 3 ? "working" : undefined,
       pinned: pin ? true : undefined,
+      // And some with a message not seen yet.
+      previewNews: i === 0 || i === 4 || i === 6 ? { text: deps.t("settings.preview.line"), at: -i } : undefined,
     });
     i += 1;
   }
   return [list, (main ?? list[0]).id];
 }
 
-function layoutPreview(view, layout) {
-  const version = [layout, deps.changed.Version(), deps.dataVersion(), deps.envVersion()].join("|");
-  return Sprite.memo(view, "settings:preview", version, () => layoutPreviewBody(view, layout));
+function layoutPreview(view, chosen) {
+  const version = [...chosen, newsMode(), needsSize(), needsPlace(), fills(chosen[0]), deps.changed.Version(), deps.dataVersion(), deps.envVersion()].join("|");
+  return Sprite.memo(view, "settings:preview", version, () => layoutPreviewBody(view, chosen));
 }
 
-function layoutPreviewBody(view, layout) {
+function layoutPreviewBody(view, chosen) {
   const prefs = deps.getPrefs();
   const size = SIZES[prefs.sidebarSize ?? "medium"] ?? SIZES.medium;
-  const gap = size >= 60 ? 6 : 4;
   const [list, mainId] = previewFleet();
   const order = list.map((bot) => bot.id);
   preview = true;
   let body;
   try {
-    body = layoutBody(view, list, layout, size, gap, order, mainId);
+    body = layoutBody(view, list, chosen, size, order, mainId);
   } finally {
     preview = false;
   }
   return ui.col({ key: "preview", w: 232, gap: 0, pb: 8, radius: 10, fill: "surface-2", border: "border-weak" }, [
-    ui.text(deps.t("sidebar.title"), { key: "title", size: 11, weight: "semibold", color: "text-weaker", px: 10, pt: 6 }),
     ...body,
   ]);
 }
@@ -535,10 +576,10 @@ function layoutPreviewBody(view, layout) {
 // Many bots: the ways to share a narrow sidebar, chosen in Settings (`sidebarLayout`). The ones with names are in lists.js.
 
 // "strip" (one sideways row) was dropped in 0.5.2: it cut bots off at the edge. A saved "strip" falls back to the default.
-const LAYOUTS = [...Lists.ids, "awake", "grid", "pack", "teams"];
-// The grid: at most GRID_COLS by GRID_ROWS cells of tiles a little smaller than the row's; past that the last cell is a
-// "+N" that opens the full list.
-const GRID_COLS = 3;
+const LAYOUTS = [...Lists.ids, "awake", "pile", "starters", "recent", "grid", "teams", "spotlight", "orbit", "dock"];
+// The layouts of faces, and whether each shows names until the user says otherwise (`sidebarNames`, one answer per layout).
+// The lists always show them.
+const NAMES = { awake: false, pile: false, starters: false, recent: false, grid: false, teams: true, spotlight: true, orbit: true, dock: false };
 const GRID_ROWS = 3;
 // Pinned bots (`bot.pinned`, toggled in the full list or in the bot's panel) are the ones the user wants big: every
 // layout shows them at full size, ahead of the rest.
@@ -546,11 +587,26 @@ const DEFAULT_LAYOUT = "awake";
 // Awake and asleep: how many bots stay full size, and how many sleeping heads the bunk shows before "+N".
 const AWAKE = 3;
 const BUNK_MAX = 14;
-// The pack and the teams: how many faces a closed stack shows.
-const STACK_MAX = 4;
 
-// Panel-local state of the sidebar (not persisted): the pack spread out, the teams opened.
-let packOpen = false;
+// Layouts that are gone, and the one that took their place. "cards" is the grid with names.
+const MOVED = { cards: "grid", pack: "orbit" };
+
+/** The layout in use and whether it shows names. */
+function layoutOf(prefs) {
+  const saved = MOVED[prefs.sidebarLayout] ?? prefs.sidebarLayout;
+  const layout = LAYOUTS.includes(saved) ? saved : DEFAULT_LAYOUT;
+  return [layout, prefs.sidebarNames?.[layout] ?? (prefs.sidebarLayout === "cards" || NAMES[layout] !== false)];
+}
+
+// The layouts that can complete the big ones up to AWAKE with the last bots used, and whether they do until the user says
+// otherwise (`sidebarFill`, one answer per layout).
+const FILLS = { awake: true, pile: false };
+function fills(layout) {
+  return deps.getPrefs().sidebarFill?.[layout] ?? FILLS[layout];
+}
+
+// Panel-local state of the sidebar (not persisted): the pile and the teams opened.
+let pileOpen = false;
 const openTeams = {};
 
 function needsYou(state) {
@@ -563,15 +619,19 @@ function isBusy(state) {
 /** A small face: still and dimmed while it sleeps, awake (animated, full opacity) under the pointer or while busy. */
 function miniFace(view, bot, mini, order, opts) {
   const hovered = !preview && deps.hovered() === bot.id;
-  const [state, age, blend] = preview ? ["idle", 0, undefined] : deps.animation(bot);
-  const awake = hovered || isBusy(state) || needsYou(state) || opts.awake === true;
+  const [state, age, blend] = preview ? [bot.previewState ?? "idle", 0, undefined] : deps.animation(bot);
+  const awake = !preview && (hovered || isBusy(state) || needsYou(state));
   // Asleep it is a still picture: only its look counts.
   if (!awake && !preview) {
     const [avatarId, color] = avatarAndColor(bot);
-    const version = [bot.name, avatarId, bot.material, color, mini, opts.bright === true, deps.envVersion()].join("|");
-    return Sprite.memo(view, "mini:" + (opts.keyPrefix ?? "m:") + bot.id, version, () => faceBody(bot, mini, order, opts, state, age, blend, awake));
+    const version = [bot.name, avatarId, bot.material, color, mini, opts.bright === true, newsOf(bot) !== null, selected(bot), pinText(opts.pin), deps.envVersion()].join("|");
+    return Sprite.memo(view, "mini:" + bot.id, version, () => faceBody(bot, mini, order, opts, state, age, blend, awake));
   }
   return faceBody(bot, mini, order, opts, state, age, blend, awake);
+}
+
+function pinText(pin) {
+  return pin === undefined ? "" : String(pin.left) + "," + String(pin.top);
 }
 
 function faceBody(bot, mini, order, opts, state, age, blend, awake) {
@@ -584,6 +644,8 @@ function faceBody(bot, mini, order, opts, state, age, blend, awake) {
       material: bot.material ?? "solid",
       color,
       state: awake ? state : "idle",
+      // Eyes closed.
+      mood: !awake && opts.asleep === true ? "happy" : undefined,
       age: awake ? age : 0,
       blend: awake ? blend : undefined,
       gaze: awake ? deps.gazeFor(bot, order) : undefined,
@@ -596,13 +658,16 @@ function faceBody(bot, mini, order, opts, state, age, blend, awake) {
     }),
   ];
   if (needsYou(state)) {
-    children.push(ui.box({ key: "needs", pin: { top: 0, right: 0 }, w: 6, h: 6, radius: 3, fill: "status-warning" }));
+    children.push(...needsMark(state, mini));
   }
+  children.push(...newsMark(bot, mini));
   return ui.frame({
-    key: (opts.keyPrefix ?? "m:") + bot.id,
+    key: "m:" + bot.id,
     w: mini + 2,
     h: mini + 2,
-    opacity: awake || opts.bright === true ? 1 : 0.55,
+    radius: 7,
+    fill: selected(bot) && opts.plain !== true ? "surface-selected" : undefined,
+    opacity: awake || opts.bright === true || needsYou(state) || newsOf(bot) !== null ? 1 : 0.55,
     help: bot.name,
     label: bot.name,
     pin: opts.pin,
@@ -621,231 +686,440 @@ function faceBody(bot, mini, order, opts, state, age, blend, awake) {
   }, children);
 }
 
-/** Faces overlapped like a hand of cards, the first on top. Pressing the stack runs `onPress`. */
-function stack(view, bots, mini, owner, key, help, onPress) {
-  const shown = bots.slice(0, STACK_MAX);
-  const version = [mini, help, bots.length, deps.envVersion()];
-  for (const bot of shown) {
-    version.push(bot.id, bot.name, bot.material, ...avatarAndColor(bot));
+/** Rows of equal cells across the whole width, so every row of faces shares the same columns. */
+function slots(key, nodes, cols, px, pt, justify) {
+  const rows = [];
+  for (let i = 0; i < nodes.length; i += cols) {
+    const cells = [];
+    for (let c = 0; c < cols; c++) {
+      cells.push(ui.box({ key: "c" + String(c), grow: 1, w: 0, minW: 0, align: "center", justify }, nodes[i + c] === undefined ? [] : [nodes[i + c]]));
+    }
+    rows.push(ui.row({ key: key + String(i / cols), w: "full", px, pt, align: "end" }, cells));
   }
-  return Sprite.memo(view, (preview ? "preview:" : "") + "stack:" + owner, version.join("|"), () => stackBody(bots, shown, mini, key, help, onPress));
+  return rows;
 }
 
-function stackBody(bots, shown, mini, key, help, onPress) {
-  const step = Math.round(mini * 0.7);
-  const w = mini + 2 + step * Math.max(0, shown.length - 1);
-  const faces = [];
-  // The host paints earlier pinned siblings over later ones, so the first face goes first to sit on top.
-  for (let i = 0; i < shown.length; i++) {
-    const bot = shown[i];
-    const [avatarId, color] = avatarAndColor(bot);
-    faces.push(ui.box({ key: "f:" + bot.id, pin: { left: i * step, top: 0 }, w: mini + 2, h: mini + 2, radius: (mini + 2) / 2, fill: "surface-1" }, [
-      Sprite.node({ key: "sprite", avatar: avatarId, material: bot.material ?? "solid", color, state: "idle", age: 0, size: mini, t: 0, still: true, pad: 1, zoom: 1.1, label: bot.name }),
-    ]));
-  }
-  // A frame, not a box: pinned children sit relative to the nearest frame.
-  const parts = [ui.frame({ key: "faces", w, h: mini + 2 }, faces)];
-  if (bots.length > shown.length) {
-    parts.push(ui.text("+" + String(bots.length - shown.length), { key: "more", size: 11, color: "text-weak", noWrap: true }));
-  }
-  return ui.row({ key, gap: 4, align: "center", radius: 6, hover: preview ? undefined : "surface-hover", px: 2, role: "button", label: help, help, onPress: act(onPress) }, parts);
+function stateOf(bot) {
+  return preview ? bot.previewState ?? "idle" : deps.statusOf(bot);
 }
 
-// Awake and asleep: the main bot, the ones that need you and the ones at work stay full size; the rest sleep in a bunk
-// of small still heads that wake under the pointer. Nothing scrolls and the section's height barely moves: a bot that
-// starts working climbs out of the bunk on its own.
-function awakeBody(view, list, size, gap, order, isMaster, isPinned, allChip) {
+/** Who needs the user first, then who works, then the rest in their order: a small group never hides a bot that waits. */
+function byNeed(bots) {
   const rank = (bot) => {
-    if (isMaster(bot) || isPinned(bot)) {
-      return 0;
-    }
-    const state = preview ? "idle" : deps.statusOf(bot);
-    return needsYou(state) ? 1 : isBusy(state) ? 2 : 3;
+    const state = stateOf(bot);
+    return needsYou(state) ? 0 : isBusy(state) ? 1 : 2;
   };
-  const ranked = list.map((bot, index) => ({ bot, index, rank: rank(bot) }));
-  ranked.sort((a, b) => a.rank - b.rank || a.index - b.index);
-  // Pinned bots never sleep, even past AWAKE; the row wraps when they outnumber its width.
-  const keep = Math.max(AWAKE, ranked.filter((entry) => entry.rank === 0).length);
-  const awake = ranked.slice(0, keep).map((entry) => entry.bot);
-  const awakeIds = new Set(awake.map((bot) => bot.id));
-  const sleepers = list.filter((bot) => !awakeIds.has(bot.id));
-  const awakeTiles = awake.map((bot) => botTile(view, bot, size, order, isMaster(bot)));
-  // With nobody asleep (everyone pinned, or a small fleet) the chevron moves up to the end of the awake row.
-  if (sleepers.length === 0) {
-    awakeTiles.push(allChip());
+  return bots.map((bot, index) => ({ bot, index, rank: rank(bot) })).sort((a, b) => a.rank - b.rank || a.index - b.index).map((entry) => entry.bot);
+}
+
+/** A big face, with its message over it and its name under it when the layout shows names. `room` is the width of its place. */
+function bigFace(view, bot, size, order, master, names, room) {
+  return names ? Lists.card(view, bot, size, order, master, false, { w: "full" }, room) : spoken(bot, size, botTile(view, bot, size, order, master), room);
+}
+
+/** One centred line under a face. */
+function caption(key, text, more) {
+  return ui.row({ key, w: "full", px: 10, justify: "center" }, [
+    ui.box({ key: "b", minW: 0 }, [ui.text(text, { key: "t", size: 11, color: "text-weak", noWrap: true, truncate: true, ...more })]),
+  ]);
+}
+
+/** How a message not seen yet shows: its first words in a bubble, only an icon, or nothing. */
+const NEWS = ["words", "icon", "off"];
+function newsMode() {
+  const saved = deps.getPrefs().sidebarNews;
+  return NEWS.includes(saved) ? saved : NEWS[0];
+}
+
+/** The last message of a bot when the user has not seen it, or null. One that needs the user has its "!" instead. */
+function newsOf(bot) {
+  if (newsMode() === "off" || needsYou(stateOf(bot))) {
+    return null;
   }
-  const rows = [ui.row({ key: "awake", w: "full", gap, px: 6, pt: 2, wrap: true, align: "center" }, awakeTiles)];
-  if (sleepers.length > 0) {
-    const mini = size >= 60 ? 22 : size <= 32 ? 16 : 18;
-    const heads = sleepers.slice(0, BUNK_MAX).map((bot) => miniFace(view, bot, mini, order, {}));
-    if (sleepers.length > BUNK_MAX) {
-      heads.push(ui.text("+" + String(sleepers.length - BUNK_MAX), { key: "more", size: 11, color: "text-weak", noWrap: true }));
+  const line = preview ? bot.previewNews : deps.lastLine(bot);
+  return line != null && (preview || line.unread) ? line : null;
+}
+
+/** The bots with a message not seen yet, the newest first. */
+function writers(bots) {
+  return bots.filter((bot) => newsOf(bot) !== null).sort((a, b) => (newsOf(b).at ?? 0) - (newsOf(a).at ?? 0));
+}
+
+// The width of the section's rows, to share it between columns.
+const ROW_W = 216;
+// A letter at the size of a bubble, in the widest font (monospace), and what the bubble has around its text.
+const LETTER = 6.2;
+const BUBBLE_PAD = 12;
+const BUBBLE_MIN = 5;
+const BUBBLE_MAX = 18;
+
+/** The first whole words that fit in `max` letters: the text of a bubble does not shrink by itself. An emoji counts as two. */
+function brief(text, max) {
+  const wide = (part) => Array.from(part).reduce((sum, char) => sum + (char.codePointAt(0) > 0xffff ? 2 : 1), 0);
+  const all = text.trim().replace(/\s+/g, " ");
+  if (wide(all) <= max) {
+    return all;
+  }
+  let start = "";
+  for (const word of all.split(" ")) {
+    const next = start === "" ? word : start + " " + word;
+    if (wide(next) > max - 1) {
+      break;
     }
-    rows.push(ui.row({ key: "bunk", w: "full", px: 8, pt: 4, pb: 2, gap: 6, align: "center" }, [
-      ui.row({ key: "heads", grow: 1, minW: 0, gap: 3, wrap: true, align: "center" }, heads),
-      allChip(),
-    ]));
+    start = next;
+  }
+  if (start === "") {
+    for (const char of Array.from(all)) {
+      if (wide(start + char) > max - 1) {
+        break;
+      }
+      start += char;
+    }
+  }
+  return start.replace(/[\s.,;:…]+$/, "") + "…";
+}
+
+/** The bubble with the first words of a bot's new message, or null when it has none or they do not fit in `room`. */
+function bubble(bot, room) {
+  const max = Math.min(BUBBLE_MAX, Math.floor((room - BUBBLE_PAD) / LETTER));
+  const news = newsOf(bot);
+  if (news === null || newsMode() !== "words" || max < BUBBLE_MIN) {
+    return null;
+  }
+  return ui.row({
+    key: "bubble", h: 17, px: 5, align: "center", radius: 6, fill: "surface-2", border: "border-weak",
+    role: preview ? undefined : "button", focusable: !preview, label: bot.name + ", " + news.text, help: bot.name + ": " + news.text,
+    onPress: act(() => {
+      deps.pressBot(bot);
+    }),
+  }, [ui.text(brief(news.text, max), { key: "t", size: 10, color: "text-strong", noWrap: true })]);
+}
+
+/** The dot that joins a bubble to the head under it. */
+function tail() {
+  return ui.box({ key: "tail", w: 5, h: 5, radius: 2.5, fill: "accent" });
+}
+
+/** The speech icon on a face with a new message, where no bubble fits or the user wants only icons. At the left: the star and the "!" are at the right. */
+function newsMark(bot, size) {
+  const side = size >= 40 ? 15 : size >= 28 ? 13 : 11;
+  return newsOf(bot) === null ? [] : [ui.box({ key: "news", pin: { top: 0, left: 0 }, w: side, h: side, radius: side / 2, fill: "accent", align: "center", justify: "center" }, [
+    ui.icon("speech-bubble", { key: "i", size: side - 4, color: "bg-base" }),
+  ])];
+}
+
+/** A face with its bubble right over its head, or with the speech icon. */
+function spoken(bot, size, face, room) {
+  if (newsOf(bot) === null) {
+    return face;
+  }
+  const says = bubble(bot, room);
+  return says === null
+    ? ui.frame({ key: "n:" + bot.id, w: size + 4, h: size + 4 }, [face, ...newsMark(bot, size)])
+    : ui.col({ key: "n:" + bot.id, gap: 1, align: "center" }, [says, tail(), face]);
+}
+
+/** A row that starts with a face, with its bubble over that face. */
+function spokenRow(bot, face, node) {
+  const says = bubble(bot, ROW_W);
+  return says === null ? node : ui.col({ key: "n:" + bot.id, w: "full", pt: 2 }, [
+    ui.row({ key: "say", w: "full", pl: 6 }, [says]),
+    ui.row({ key: "at", w: "full", h: 6, pl: 6 + Math.round(face / 2), align: "end" }, [tail()]),
+    node,
+  ]);
+}
+
+// How many small bots with a message come up at once in Awake and asleep; any others keep the icon below.
+const WRITERS_UP = 3;
+
+/** The big ones on top: the main and the pinned ones, then up to `up` small ones that wrote, then others until there are `places`. */
+function castOf(list, isMaster, isPinned, up, places) {
+  const lead = list.filter((bot) => isMaster(bot) || isPinned(bot));
+  const small = byNeed(list.filter((bot) => !lead.includes(bot)));
+  const first = writers(small).slice(0, up);
+  const big = [...lead, ...first, ...small.filter((bot) => !first.includes(bot)).slice(0, Math.max(0, places - lead.length - first.length))];
+  return { big, rest: list.filter((bot) => !big.includes(bot)) };
+}
+
+/** Rows of three big faces. */
+function bigRows(view, bots, size, order, isMaster, names) {
+  return slots("big", bots.map((bot) => bigFace(view, bot, size, order, isMaster(bot), names, ROW_W / 3)), 3, 6, 3);
+}
+
+// Awake and asleep: the main bot, the pinned ones and the ones at work stay full size; under a line the rest sleep,
+// small and with their eyes closed, and wake under the pointer. A bot that starts working or writes climbs out on its own.
+function awakeBody(view, list, size, order, isMaster, isPinned, openAll, names, area) {
+  const { big, rest } = castOf(list, isMaster, isPinned, WRITERS_UP, fills("awake") ? AWAKE : 0);
+  return [
+    Lists.header(rest.length - Math.min(rest.length, BUNK_MAX), openAll),
+    ...bigRows(view, big, size, order, isMaster, names),
+    ...area,
+    ...bunk(view, "sidebar.asleep", rest, size, order, { asleep: true }),
+  ];
+}
+
+// The pile: the big ones, and the rest stacked in one button that opens as a compact list.
+const PILE_FACES = 5;
+const PILE_ROWS = 12;
+function pileBody(view, list, size, order, isMaster, isPinned, openAll, names, area) {
+  const { big, rest } = castOf(list, isMaster, isPinned, 0, fills("pile") ? AWAKE : 0);
+  const open = pileOpen && !preview && rest.length > 0;
+  // Who has something new goes first, the newest at the front with its bubble, so it is not left under the pile.
+  const news = writers(rest);
+  const first = [...news, ...byNeed(rest).filter((bot) => !news.includes(bot))];
+  const kept = first.slice(0, PILE_ROWS);
+  const rows = [
+    Lists.header(open ? rest.length - kept.length : 0, openAll),
+    ...bigRows(view, big, size, order, isMaster, names),
+    ...area,
+  ];
+  if (rest.length === 0) {
+    return rows;
+  }
+  const face = size >= 60 ? 34 : size <= 32 ? 22 : 28;
+  const step = Math.round(face * 0.68);
+  const faces = first.slice(0, PILE_FACES);
+  const help = deps.t(open ? "sidebar.pile.close" : "sidebar.pile.open");
+  const foot = ui.row({
+    key: "toggle", w: "full", h: open ? 24 : face + 10, px: 6, gap: 8, align: "center", radius: 8, hover: preview ? undefined : "surface-hover",
+    role: preview ? undefined : "button", focusable: !preview, label: help, help,
+    onPress: act(() => {
+      pileOpen = !open;
+      deps.changed.Fire();
+    }),
+  }, [
+    open
+      ? ui.text(deps.t("sidebar.others", { n: rest.length }), { key: "t", size: 11, color: "text-weaker", noWrap: true })
+      : ui.frame({ key: "pile", w: step * (faces.length - 1) + face + 4, h: face + 4 }, faces.map((bot, i) =>
+        ui.box({ key: "p:" + bot.id, pin: { left: i * step, top: 0 }, w: face + 4, h: face + 4 }, [
+          restingTile(view, bot, face, order, false),
+          ...(i === 0 && newsMode() === "words" ? [] : newsMark(bot, face)),
+        ]))),
+    ui.box({ key: "gap", grow: 1, minW: 0 }),
+    ...(open ? [] : [ui.text("+" + String(rest.length), { key: "n", size: 12, color: "text-weak", noWrap: true })]),
+    ui.icon(open ? "chevron-down" : "chevron-right", { key: "i", size: 14, color: "text-weaker" }),
+  ]);
+  rows.push(ui.col({ key: "foot", w: "full", px: 6, pt: 6 }, [open ? foot : spokenRow(faces[0], face, foot)]));
+  if (open) {
+    rows.push(ui.col({ key: "list", w: "full", px: 4, gap: 1 }, kept.map((bot) => Lists.nameRow(view, bot, size, order, false))));
   }
   return rows;
 }
 
-// The grid: pinned bots in a full-size row on top, then everyone else in at most GRID_COLS x GRID_ROWS slightly smaller
-// cells, in order of use. The last cell always opens All bots: "+N" when bots are left out, a chevron otherwise (also
-// when every bot is pinned, so the list that unpins them stays one press away). The section never scrolls and never
-// grows past three rows.
-function gridBody(view, list, size, gap, order, isMaster, isPinned, openAll) {
-  const rows = [];
-  const pinned = list.filter(isPinned);
+/** The small faces under a titled line. One that needs the user takes the place of the last ones rather than being left out. */
+function bunk(view, title, bots, size, order, opts) {
+  if (bots.length === 0) {
+    return [];
+  }
+  const kept = byNeed(bots).slice(0, BUNK_MAX);
+  const mini = size >= 60 ? 26 : size <= 32 ? 18 : 22;
+  return [
+    ui.row({ key: "night", w: "full", px: 10, pt: 6, pb: 2, gap: 8, align: "center" }, [
+      ui.text(deps.t(title, { n: bots.length }), { key: "t", size: 11, color: "text-weaker", noWrap: true }),
+      ui.box({ key: "line", grow: 1, h: 1, fill: "border-weak" }),
+    ]),
+    ...slots("bunk", bots.filter((bot) => kept.includes(bot)).map((bot) => miniFace(view, bot, mini, order, opts)), 7, 6, 3),
+  ];
+}
+
+// How much bigger the main bot is in the layouts that are built around it.
+const LEAD = 1.3;
+
+// Starters and bench: the main bot in the middle, bigger, with a starter at each side; the rest on the bench. The pinned
+// ones start, then the oldest. Nobody changes place with use or with work, so each bot is always found where it was.
+function startersBody(view, list, size, order, isMaster, isPinned, openAll, names, area) {
+  const main = list.find(isMaster) ?? list[0];
+  const age = (bot) => bot.createdAt ?? Number.MAX_SAFE_INTEGER;
+  const others = list.filter((bot) => bot !== main).sort((a, b) => age(a) - age(b));
+  const pinned = others.filter(isPinned);
+  const starters = [...pinned, ...others.filter((bot) => !isPinned(bot)).slice(0, Math.max(0, 2 - pinned.length))];
+  const bench = others.filter((bot) => !starters.includes(bot));
+  const lead = Math.round(size * LEAD);
+  const side = (key, bot) => ui.box({ key, grow: 1, w: 0, minW: 0, align: "center", justify: "center" }, bot === undefined ? [] : [bigFace(view, bot, size, order, false, names, (ROW_W - lead - 12) / 2)]);
+  return [
+    Lists.header(bench.length - Math.min(bench.length, BUNK_MAX), openAll),
+    ui.row({ key: "podium", w: "full", px: 6, pt: 2, align: "end" }, [
+      side("left", starters[0]),
+      ui.box({ key: "lead", w: lead + 12, align: "center", justify: "center" }, [bigFace(view, main, lead, order, isMaster(main), names, lead + 12)]),
+      side("right", starters[1]),
+    ]),
+    ...slots("starters", starters.slice(2).map((bot) => bigFace(view, bot, size, order, false, names, ROW_W / 3)), 3, 6, 2, "center"),
+    ...area,
+    ...bunk(view, "sidebar.bench", bench, size, order, { bright: true }),
+  ];
+}
+
+// Latest chats: the main bot at the left, bigger, and beside it the last ones used; the earlier ones wait below.
+const RECENT = 4;
+function recentBody(view, list, size, order, isMaster, isPinned, openAll, names, area) {
+  const main = list.find(isMaster) ?? list[0];
+  const pinned = list.filter((bot) => isPinned(bot) && bot !== main);
+  // `list` comes with the last ones used first (sortBots).
+  const rest = list.filter((bot) => bot !== main && !pinned.includes(bot));
+  const earlier = rest.slice(RECENT);
+  const lead = Math.round(size * LEAD);
+  const face = Math.round(size * 0.7);
+  return [
+    Lists.header(earlier.length - Math.min(earlier.length, BUNK_MAX), openAll),
+    ui.row({ key: "latest", w: "full", px: 6, pt: 2, align: "center" }, [
+      ui.box({ key: "lead", grow: 1, w: 0, minW: 0, align: "center", justify: "center" }, [bigFace(view, main, lead, order, isMaster(main), names, ROW_W / 2)]),
+      ...(rest.length === 0 ? [] : [ui.col({ key: "chats", grow: 1, w: 0, minW: 0 },
+        slots("chats", rest.slice(0, RECENT).map((bot) => bigFace(view, bot, face, order, false, names, ROW_W / 4)), 2, 0, 0, "center"))]),
+    ]),
+    ...slots("pinned", pinned.map((bot) => bigFace(view, bot, size, order, false, names, ROW_W / 3)), Math.min(3, pinned.length), 6, 2, "center"),
+    ...area,
+    ...bunk(view, "sidebar.earlier", earlier, size, order, {}),
+  ];
+}
+
+// The grid: pinned bots in a full-size row on top, then everyone else in equal columns, in order of use. The section
+// never grows past GRID_ROWS rows. With names it is Lists.cards.
+function gridBody(view, list, size, order, isMaster, isPinned, openAll, _names, area) {
+  const cols = size <= 32 ? 4 : 3;
   const loose = list.filter((bot) => !isPinned(bot));
-  const pinnedTiles = pinned.map((bot) => botTile(view, bot, size, order, isMaster(bot)));
-  const cell = Math.round(size * 0.8);
-  const room = GRID_COLS * GRID_ROWS;
-  const shown = loose.length >= room ? loose.slice(0, room - 1) : loose;
-  const cells = shown.map((bot) => botTile(view, bot, cell, order, isMaster(bot)));
-  const more = loose.length - shown.length;
-  const help = deps.t("fleet.title");
-  cells.push(ui.box({
-    key: "more",
-    w: cell + 4,
-    h: cell + 4,
-    radius: 8,
-    fill: more > 0 ? (preview ? "surface-1" : "surface-2") : undefined,
-    hover: preview ? undefined : "surface-hover",
-    align: "center",
-    justify: "center",
-    role: "button",
-    label: help,
-    help,
-    onPress: openAll,
-  }, [more > 0
-    ? ui.text("+" + String(more), { key: "n", size: 12, weight: "semibold", color: "text-weak", noWrap: true })
-    : ui.icon("chevron-right", { key: "n", size: 16, color: "text-weak" })]));
-  // Everyone pinned: the chevron closes the pinned row rather than sitting on a row of its own.
-  if (loose.length === 0 && pinned.length > 0) {
-    pinnedTiles.push(cells.pop());
-  }
-  if (pinned.length > 0) {
-    rows.push(ui.row({ key: "pinned", w: "full", gap, px: 6, pt: 2, wrap: true, align: "center" }, pinnedTiles));
-  }
-  for (let i = 0; i < cells.length; i += GRID_COLS) {
-    rows.push(ui.row({ key: "grid" + String(i / GRID_COLS), w: "full", gap, px: 6, pt: 2, align: "center" }, cells.slice(i, i + GRID_COLS)));
-  }
-  return rows;
+  const shown = byNeed(loose).slice(0, cols * GRID_ROWS);
+  return [
+    Lists.header(loose.length - shown.length, openAll),
+    ...slots("pinned", list.filter(isPinned).map((bot) => bigFace(view, bot, size, order, isMaster(bot), false, ROW_W / 3)), 3, 6, 2),
+    ...area,
+    ...slots("grid", loose.filter((bot) => shown.includes(bot)).map((bot) => bigFace(view, bot, Math.round(size * 0.9), order, isMaster(bot), false, ROW_W / cols)), cols, 6, 4),
+  ];
 }
 
-// The pack: the main bot (and any pinned bot) at full size and everyone else in one stack of faces. Pressing the stack
-// spreads the pack into a full row (scrolling sideways); the chevron gathers it again.
-function packBody(view, list, size, gap, order, isMaster, isPinned, allChip) {
-  let leads = list.filter((bot) => isMaster(bot) || isPinned(bot));
-  if (leads.length === 0) {
-    leads = [list[0]];
-  }
-  const leadIds = new Set(leads.map((bot) => bot.id));
-  const rest = list.filter((bot) => !leadIds.has(bot.id));
-  // One lead shares its row with the pack; several (pinned bots) get a wrapped row of their own above it, so the pack
-  // is never pushed off the sidebar's edge.
-  const rows = [];
-  const leadTiles = leads.map((bot) => botTile(view, bot, size, order, isMaster(bot)));
-  let strip = leadTiles;
-  if (leads.length > 1) {
-    // Everyone pinned is the one case with no rest: the chevron into All bots closes this same row, so it must be
-    // added before the row is placed. A node can only be placed once, so the row is built here and never rebuilt.
-    if (rest.length === 0) {
-      leadTiles.push(allChip());
-    }
-    rows.push(ui.row({ key: "leads", w: "full", gap, px: 6, pt: 2, wrap: true, align: "center" }, leadTiles));
-    strip = [];
-  }
-  if (rest.length > 0) {
-    if (packOpen && !preview) {
-      strip.push(ui.row({ key: "spread", grow: 1, minW: 0, gap, align: "center", scrollX: true }, rest.map((bot) => botTile(view, bot, size, order, isMaster(bot)))));
-      strip.push(ui.iconButton({
-        key: "gather",
-        icon: "chevron-left",
-        label: deps.t("sidebar.pack.close"),
-        help: deps.t("sidebar.pack.close"),
-        variant: "ghost",
-        size: "small",
-        onPress: () => {
-          packOpen = false;
-          deps.changed.Fire();
-        },
-      }));
-    } else {
-      const mini = Math.round(size * 0.72);
-      strip.push(stack(view, rest, mini, "pack", "pack", deps.t("sidebar.pack.open"), () => {
-        packOpen = true;
-        deps.changed.Fire();
-      }));
-      strip.push(ui.spacer());
-      strip.push(allChip());
-    }
-  } else if (leads.length === 1) {
-    strip.push(ui.spacer());
-    strip.push(allChip());
-  }
-  if (strip.length > 0) {
-    rows.push(ui.row({ key: "strip", w: "full", gap, px: 6, pt: 2, align: "center" }, strip));
-  }
-  return rows;
-}
-
-// Teams: every bot belongs to a leader (its `leader`, set in its panel, or the main bot). Each leader is a row with
-// its squad as a small stack; pressing the stack opens the team under it.
-function teamsBody(view, list, size, gap, order, isMaster, isPinned, allChip) {
-  const byId = {};
-  for (const bot of list) {
-    byId[bot.id] = bot;
-  }
-  const master = list.find(isMaster) ?? list[0];
-  const leaderIds = new Set([master.id]);
-  for (const bot of list) {
-    if (typeof bot.leader === "string" && byId[bot.leader] != null && bot.leader !== bot.id) {
-      leaderIds.add(bot.leader);
-    }
-  }
+// Teams: every bot belongs to a leader (its `leader`, set in its panel, or the main bot). Each leader stands beside its
+// squad, whose faces open their own chats; the chevron lists the squad with names, hanging from a line.
+const SQUAD_MAX = 5;
+function teamsBody(view, list, size, order, isMaster, isPinned, openAll, names, area) {
+  const ids = new Set(list.map((bot) => bot.id));
+  const main = list.find(isMaster) ?? list[0];
+  const follows = (bot) => typeof bot.leader === "string" && ids.has(bot.leader) && bot.leader !== bot.id;
+  const leaderIds = new Set([main.id, ...list.filter(follows).map((bot) => bot.leader)]);
   const teams = {};
   for (const bot of list) {
-    if (leaderIds.has(bot.id)) {
-      continue;
+    if (!leaderIds.has(bot.id)) {
+      const leader = follows(bot) ? bot.leader : main.id;
+      (teams[leader] = teams[leader] ?? []).push(bot);
     }
-    const leader = typeof bot.leader === "string" && leaderIds.has(bot.leader) ? bot.leader : master.id;
-    (teams[leader] = teams[leader] ?? []).push(bot);
   }
   const mini = size >= 60 ? 24 : size <= 32 ? 16 : 20;
-  const rows = [];
+  const bigRow = (bot, under, end) => spokenRow(bot, size, ui.row({ key: "lead:" + bot.id, w: "full", px: 6, pt: 2, gap: 8, align: "center" }, [
+    newsMode() === "words" ? botTile(view, bot, size, order, isMaster(bot)) : spoken(bot, size, botTile(view, bot, size, order, isMaster(bot)), 0),
+    ui.col({ key: "text", grow: 1, minW: 0, gap: 3 }, [
+      ...(names ? [ui.box({ key: "who", w: "full", minW: 0, onPress: act(() => deps.pressBot(bot)) }, [Lists.nameText(bot, { weight: "medium" })])] : []),
+      ...under,
+    ]),
+    ...end,
+  ]));
+  const rows = [Lists.header(0, openAll)];
   for (const leader of list.filter((bot) => leaderIds.has(bot.id))) {
-    // A pinned member stands at full size beside its leader instead of hiding in the squad's stack.
     const members = teams[leader.id] ?? [];
-    const squad = members.filter((bot) => !isPinned(bot));
+    const squad = byNeed(members.filter((bot) => !isPinned(bot)));
     const open = !preview && openTeams[leader.id] === true && squad.length > 0;
-    const parts = [botTile(view, leader, size, order, isMaster(leader))];
-    for (const bot of members.filter(isPinned)) {
-      parts.push(botTile(view, bot, size, order, isMaster(bot)));
-    }
-    if (squad.length > 0) {
-      const help = deps.t(open ? "sidebar.team.close" : "sidebar.team.open", { name: leader.name });
-      const toggle = () => {
+    const shown = squad.length <= SQUAD_MAX ? squad : squad.slice(0, SQUAD_MAX - 1);
+    const help = deps.t(open ? "sidebar.team.close" : "sidebar.team.open", { name: leader.name });
+    const under = open || squad.length === 0 ? [] : [ui.row({ key: "squad", w: "full", gap: 3, align: "center" }, [
+      ...shown.map((bot) => miniFace(view, bot, mini, order, { bright: true })),
+      ...(squad.length > shown.length ? [ui.text("+" + String(squad.length - shown.length), { key: "more", size: 11, color: "text-weaker", noWrap: true })] : []),
+    ])];
+    rows.push(bigRow(leader, under, squad.length === 0 ? [] : [ui.iconButton({
+      key: "toggle", icon: open ? "chevron-down" : "chevron-right", label: help, help, variant: "ghost", size: "small",
+      onPress: act(() => {
         openTeams[leader.id] = !open;
         deps.changed.Fire();
-      };
-      parts.push(open
-        ? ui.iconButton({ key: "close", icon: "chevron-down", label: help, help, variant: "ghost", size: "small", onPress: toggle })
-        : stack(view, squad, mini, "team:" + leader.id, "squad", help, toggle));
-    }
-    // The first team's row ends with the chevron into All bots.
-    if (rows.length === 0) {
-      parts.push(ui.spacer());
-      parts.push(allChip());
-    }
-    rows.push(ui.row({ key: "lead:" + leader.id, w: "full", gap, px: 6, pt: 2, wrap: true, align: "center" }, parts));
+      }),
+    })]));
     if (open) {
-      rows.push(ui.row({ key: "team:" + leader.id, w: "full", pl: 18, pr: 6, pt: 2, gap: 4, wrap: true, align: "center" },
-        squad.map((bot) => miniFace(view, bot, Math.round(size * 0.66), order, { keyPrefix: "t:", bright: true }))));
+      rows.push(ui.frame({ key: "team:" + leader.id, w: "full" }, [
+        ui.box({ key: "line", pin: { left: 8 + Math.round(size / 2), top: 2, bottom: 12 }, w: 1, fill: "border-weak" }),
+        ui.col({ key: "rows", w: "full", pl: 14 + Math.round(size / 2), pr: 4, gap: 1 }, squad.map((bot) => Lists.nameRow(view, bot, size, order, false))),
+      ]));
     }
+    // A pinned member stands at full size under its team instead of hiding in the squad.
+    rows.push(...members.filter(isPinned).map((bot) => bigRow(bot, [], [])));
+  }
+  rows.push(...area);
+  return rows;
+}
+
+// The spotlight: one bot at a time, the one that matters now: the open chat, else who works,
+// else the main bot. It stands out by its plate, at the size of any big bot; the rest wait under it.
+const AUDIENCE_MAX = 14;
+function spotlightBody(view, list, size, order, isMaster, isPinned, openAll, names, area) {
+  const star = list.find(selected)
+    ?? list.find((bot) => isBusy(stateOf(bot)))
+    ?? list.find(isMaster)
+    ?? list[0];
+  const rest = list.filter((bot) => bot !== star);
+  const loose = byNeed(rest.filter((bot) => !isPinned(bot)));
+  const shown = loose.slice(0, AUDIENCE_MAX);
+  const rows = [
+    Lists.header(loose.length - shown.length, openAll),
+    ui.row({ key: "stage", w: "full", px: 8, pb: 4 }, [names
+      ? Lists.leadRow(view, star, size, order, isMaster(star), { border: "border-weak" })
+      : ui.row({ key: "plate", w: "full", py: 4, radius: 10, border: "border-weak", align: "center", justify: "center" }, [bigFace(view, star, size, order, isMaster(star), false, ROW_W)])]),
+  ];
+  const pinned = rest.filter(isPinned);
+  rows.push(...slots("pinned", pinned.map((bot) => bigFace(view, bot, size, order, isMaster(bot), names, ROW_W / 3)), Math.min(3, pinned.length), 6, 4));
+  rows.push(...area);
+  const mini = size >= 60 ? 26 : size <= 32 ? 18 : 22;
+  if (shown.length > 0) {
+    rows.push(ui.row({ key: "audience", w: "full", px: 8, pt: 6, gap: 5, wrap: true, justify: "center", align: "center" }, shown.map((bot) => miniFace(view, bot, mini, order, { bright: true }))));
   }
   return rows;
 }
+
+// The orbit: the main bot in the middle and the others around it on a ring, clockwise from the top: who needs the user,
+// who works, then the ones used last.
+const ORBIT_MAX = 8;
+const FIELD_W = 208;
+const ORBIT_SAYS = 80;
+function orbitBody(view, list, size, order, isMaster, isPinned, openAll, names, area) {
+  const main = list.find(isMaster) ?? list[0];
+  const pinned = list.filter((bot) => isPinned(bot) && bot !== main);
+  const rest = byNeed(list.filter((bot) => bot !== main && !pinned.includes(bot)));
+  const around = rest.slice(0, ORBIT_MAX);
+  const mini = Math.round(size * 0.6);
+  const ring = Math.round(size * 2.4);
+  const height = ring + mini + 4;
+  const middle = height / 2;
+  const says = bubble(main, ORBIT_SAYS);
+  const faces = [ui.box({ key: "lead", pin: { left: (FIELD_W - size - 4) / 2, top: middle - size / 2 - 2 }, w: size + 4, h: size + 4 }, [botTile(view, main, size, order, isMaster(main)), ...(says === null ? newsMark(main, size) : [])])];
+  if (says !== null) {
+    faces.unshift(ui.col({ key: "says", pin: { left: (FIELD_W - ORBIT_SAYS) / 2, top: middle - size / 2 - 22 }, w: ORBIT_SAYS, gap: 1, align: "center" }, [says, tail()]));
+  }
+  around.forEach((bot, i) => {
+    const angle = (i / around.length) * Math.PI * 2 - Math.PI / 2;
+    faces.push(miniFace(view, bot, mini, order, { bright: true, pin: {
+      left: Math.round(FIELD_W / 2 + (Math.cos(angle) * ring) / 2 - mini / 2 - 1),
+      top: Math.round(middle + (Math.sin(angle) * ring) / 2 - mini / 2 - 1),
+    } }));
+  });
+  if (around.length > 0) {
+    // Last of the pinned siblings, so the faces are painted over the ring.
+    faces.push(ui.box({ key: "ring", pin: { left: (FIELD_W - ring) / 2, top: middle - ring / 2 }, w: ring, h: ring, radius: ring / 2, border: "border-weak" }));
+  }
+  return [
+    Lists.header(rest.length - around.length, openAll),
+    ...slots("pinned", pinned.map((bot) => bigFace(view, bot, size, order, false, names, ROW_W / 3)), Math.min(3, pinned.length), 6, 2),
+    ui.row({ key: "orbit", w: "full", justify: "center" }, [ui.frame({ key: "faces", w: FIELD_W, h: height }, faces)]),
+    ...(names ? [caption("name", main.name)] : []),
+    ...area,
+  ];
+}
+
+// The dock: a single line, the layout that takes the least room.
+function dockBody(view, list, size, order, isMaster, isPinned, openAll, names, area) {
+  const cols = names || size >= 60 ? 4 : size <= 32 ? 6 : 5;
+  const first = list.filter((bot) => isMaster(bot) || isPinned(bot));
+  const line = [...first, ...byNeed(list.filter((bot) => !first.includes(bot)))].slice(0, Math.max(cols, first.length));
+  const face = Math.min(size, names ? 40 : 38);
+  return [
+    Lists.header(list.length - line.length, openAll),
+    ...slots("dock", line.map((bot) => bigFace(view, bot, isPinned(bot) ? Math.min(size, 48) : face, order, isMaster(bot), names, ROW_W / Math.min(cols, line.length))), Math.min(cols, line.length), 6, 2),
+    ...area,
+  ];
+}
+const FACES = { awake: awakeBody, pile: pileBody, starters: startersBody, recent: recentBody, grid: gridBody, teams: teamsBody, spotlight: spotlightBody, orbit: orbitBody, dock: dockBody };
 
 function newDialog(view, _props) {
   if (draftEditors === null) {
@@ -1088,70 +1362,30 @@ function fleetBody(view) {
   ]);
 }
 
-function gallery() {
-  const rows = [];
-  const avatars = Model.AVATARS;
-  for (let i = 0; i < avatars.length; i += 8) {
-    const items = [];
-    for (let j = i; j <= Math.min(i + 7, avatars.length - 1); j++) {
-      const id = avatars[j];
-      items.push(Sprite.node({ key: id, avatar: id, material: "solid", color: Avatar.defaultColor(id), state: "idle", age: 0, size: 36, t: 0, still: true, label: Avatar.name(id), help: Avatar.name(id) }));
-    }
-    rows.push(ui.row({ key: "row" + String(i + 1), gap: 2 }, items));
-  }
-  // Bloub shapes, each with a different expression so the gallery shows the range.
-  const bloub = Bloub.SHAPES.map((shape, i) => Bloub.id(shape, Bloub.EXPRESSIONS[i % Bloub.EXPRESSIONS.length]));
-  for (let i = 0; i < bloub.length; i += 8) {
-    const items = [];
-    for (let j = i; j <= Math.min(i + 7, bloub.length - 1); j++) {
-      const id = bloub[j];
-      items.push(Sprite.node({ key: id, avatar: id, material: "flat", color: Avatar.defaultColor(id), state: "idle", age: 0, size: 36, t: 0, still: true, label: Avatar.name(id), help: Avatar.name(id) }));
-    }
-    rows.push(ui.row({ key: "bloub" + String(i + 1), gap: 2 }, items));
-  }
-  // Plush characters and felt shapes.
-  const plush = Bloub.Plush.BODIES.map((body) => Bloub.Plush.id(body, "own"));
-  for (let i = 0; i < plush.length; i += 8) {
-    const items = [];
-    for (let j = i; j <= Math.min(i + 7, plush.length - 1); j++) {
-      const id = plush[j];
-      items.push(Sprite.node({ key: id, avatar: id, material: "flat", color: Avatar.defaultColor(id), state: "idle", age: 0, size: 36, t: 0, still: true, label: Avatar.name(id), help: Avatar.name(id) }));
-    }
-    rows.push(ui.row({ key: "plush" + String(i + 1), gap: 2 }, items));
-  }
-  // The Sticker and Matrix finishes, one row each.
-  for (const style of ["sticker", "matrix"]) {
-    rows.push(ui.row({ key: style, gap: 2 }, Bloub.SHAPES.slice(-8).map((shape, i) => {
-      const id = Bloub.id(shape, Bloub.EXPRESSIONS[i % Bloub.EXPRESSIONS.length], style);
-      return Sprite.node({ key: id, avatar: id, material: "flat", color: Avatar.defaultColor(id), state: "idle", age: 0, size: 36, t: 0, still: true, label: Avatar.name(id), help: Avatar.name(id) });
-    })));
-  }
-  return ui.col({ gap: 2 }, rows);
-}
-
 // Call settings (optional call/ feature). The call server owns them (in the plugin data folder: callsettings.json and
 // .env; standalone without RUNE_CALL_DATA_DIR: call/callsettings.json and call/.env); this page
 // only reads and writes them through deps.call. Key values go out once on Save and are never read back: the server
 // answers "set / not set" only.
 const CALL_PROVIDERS = ["fish", "opencode-local", "opencode", "openai", "elevenlabs", "grok"];
-const CALL_KEYS = ["FISH_API_KEY", "FISH_AGENT_ID", "OPENAI_API_KEY", "ELEVENLABS_API_KEY", "ELEVENLABS_AGENT_ID", "XAI_API_KEY"];
+// The voice services and the keys each one takes; the first is the one it cannot work without.
+const CALL_SERVICES = [["fish", ["FISH_API_KEY", "FISH_AGENT_ID"]], ["elevenlabs", ["ELEVENLABS_API_KEY", "ELEVENLABS_AGENT_ID"]], ["openai", ["OPENAI_API_KEY"]], ["grok", ["XAI_API_KEY"]]];
 const CALL_OPTIONS = ["closeOnHangup", "autoDial", "captions", "openChat"];
 // Agent id rows pick from the account's agents by name; the API key row each list depends on.
 const CALL_AGENT_ROWS = { FISH_AGENT_ID: "fish", ELEVENLABS_AGENT_ID: "elevenlabs" };
 const CALL_AGENT_KEYS = { FISH_API_KEY: "fish", ELEVENLABS_API_KEY: "elevenlabs" };
 // agents[provider]: null (not fetched) or { loading, ok, reason, list: [{ id, name }], current }. manual[name]: paste field.
 // trying[botId]: a "Try voice" sample is being fetched for that bot.
-const callUi = { loading: false, loaded: false, error: null, settings: null, keys: null, openBotId: null, instr: {}, instrSaved: {}, keyEditors: {}, busy: {}, agents: {}, manual: {}, trying: {}, playingBot: null, playTimer: null };
+const callUi = { loading: false, loaded: false, error: null, settings: null, keys: null, openBotId: null, openService: null, instr: {}, instrSaved: {}, keyEditors: {}, busy: {}, agents: {}, manual: {}, trying: {}, playingBot: null, playTimer: null };
 // The stored provider is one value; Settings shows it as two choices. "opencode" is Fish's voice with the bot's own
 // OpenCode model talking. ElevenLabs and OpenAI only have their own model talking for now.
 const CALL_VOICE_PROVIDERS = ["fish", "elevenlabs", "openai", "grok"];
 const callVoiceOf = (provider) => (provider === "opencode" || provider === "opencode-local" ? "fish" : provider);
 
-// The providers whose agent rows load on their own when a bot's call settings open. Only handlers call this: a render
-// never starts a request.
+// The providers whose agent rows load on their own when a bot's call settings or a voice service open. Only handlers
+// call this: a render never starts a request.
 const CALL_AGENT_PROVIDERS = Array.from(new Set(Object.values(CALL_AGENT_ROWS)));
 function ensureCallAgents() {
-  if (deps.call == null || callUi.openBotId == null || callUi.settings == null) {
+  if (deps.call == null || callUi.settings == null || (callUi.openBotId == null && callUi.openService == null)) {
     return;
   }
   for (const provider of CALL_AGENT_PROVIDERS) {
@@ -1598,6 +1832,44 @@ function agentControls(name, pasteControls, clearButton) {
   ];
 }
 
+/** Green "Set" when configured, muted when not. */
+function keyStatus(key, isSet) {
+  return ui.row({ key: "status-" + key, gap: 6, align: "center" }, [
+    ui.box({ w: 6, h: 6, radius: 3, fill: isSet ? "status-success" : "text-weaker" }),
+    ui.text(deps.t(isSet ? "call.keys.set" : "call.keys.notSet"), {
+      size: 12,
+      weight: isSet ? "medium" : "regular",
+      color: isSet ? "status-success" : "text-weaker",
+    }),
+  ]);
+}
+
+function callKeyRow(name) {
+  if (callUi.keyEditors[name] == null) {
+    callUi.keyEditors[name] = deps.ctx.CreateEditor("");
+  }
+  const editor = callUi.keyEditors[name];
+  const isSet = callUi.keys != null && callUi.keys[name] === true;
+  const save = () => {
+    const value = Model.trim(editor.Text());
+    if (value !== "") {
+      saveKey(name, value);
+    }
+  };
+  const isAgent = CALL_AGENT_ROWS[name] != null;
+  // A factory: Rune places a node only once, and the agent rows show Clear both in the paste row and the list row.
+  const clearButton = () => ui.button({ key: "clear", text: deps.t("call.keys.clear"), variant: "ghost", size: "small", disabled: !isSet || callUi.busy[name] === true, onPress: () => saveKey(name, null) });
+  const pasteControls = [
+    ui.field({ key: "key-" + name, editor, secure: true, w: "full", placeholder: deps.t(isAgent ? "call.agents.placeholder" : "call.keys.placeholder"), onSubmit: save }),
+    ui.row({ key: "buttons", gap: 6, justify: "end" }, [
+      clearButton(),
+      ui.button({ key: "save", text: deps.t("call.keys.save"), variant: "contrast", size: "small", loading: callUi.busy[name] === true, onPress: save }),
+    ]),
+  ];
+  const controls = [keyStatus(name, isSet)].concat(isAgent ? agentControls(name, pasteControls, clearButton) : pasteControls);
+  return ui.settingsRow({ id: "key-" + name, title: deps.t("call.key." + name) }, ui.col({ gap: 6, w: 320 }, controls));
+}
+
 function callSections() {
   if (deps.call == null) {
     return [];
@@ -1616,51 +1888,37 @@ function callSections() {
       },
     }))])];
   }
+  // One line for each service; its keys show only while it is open.
+  const isSetKey = (name) => callUi.keys != null && callUi.keys[name] === true;
   const keyRows = [];
-  let setCount = 0;
-  for (const name of CALL_KEYS) {
-    if (callUi.keyEditors[name] == null) {
-      callUi.keyEditors[name] = deps.ctx.CreateEditor("");
-    }
-    const editor = callUi.keyEditors[name];
-    const isSet = callUi.keys != null && callUi.keys[name] === true;
-    if (isSet) {
-      setCount += 1;
-    }
-    const save = () => {
-      const value = Model.trim(editor.Text());
-      if (value !== "") {
-        saveKey(name, value);
-      }
-    };
-    const isAgent = CALL_AGENT_ROWS[name] != null;
-    // A factory: Rune places a node only once, and the agent rows show Clear both in the paste row and the list row.
-    const clearButton = () => ui.button({ key: "clear", text: deps.t("call.keys.clear"), variant: "ghost", size: "small", disabled: !isSet || callUi.busy[name] === true, onPress: () => saveKey(name, null) });
-    const pasteControls = [
-      ui.field({ key: "key-" + name, editor, secure: true, w: "full", placeholder: deps.t(isAgent ? "call.agents.placeholder" : "call.keys.placeholder"), onSubmit: save }),
-      ui.row({ key: "buttons", gap: 6, justify: "end" }, [
-        clearButton(),
-        ui.button({ key: "save", text: deps.t("call.keys.save"), variant: "contrast", size: "small", loading: callUi.busy[name] === true, onPress: save }),
-      ]),
-    ];
-    // Native semantic status line: green "Set" when configured, muted when unset.
-    const statusLine = ui.row({ key: "status-" + name, gap: 6, align: "center" }, [
-      ui.box({ w: 6, h: 6, radius: 3, fill: isSet ? "status-success" : "text-weaker" }),
-      ui.text(deps.t(isSet ? "call.keys.set" : "call.keys.notSet"), {
-        size: 12,
-        weight: isSet ? "medium" : "regular",
-        color: isSet ? "status-success" : "text-weaker",
+  for (const [service, names] of CALL_SERVICES) {
+    const ready = isSetKey(names[0]);
+    const open = callUi.openService === service;
+    keyRows.push(ui.settingsRow({ id: "service-" + service, title: deps.t("call.voiceProvider." + service) }, ui.row({ gap: 8, align: "center" }, [
+      keyStatus("service-" + service, ready),
+      ui.button({
+        key: "open",
+        text: deps.t(open ? "call.keys.close" : ready ? "call.keys.change" : "call.keys.setup"),
+        variant: "ghost",
+        size: "small",
+        onPress: () => {
+          callUi.openService = open ? null : service;
+          ensureCallAgents();
+          deps.changed.Fire();
+        },
       }),
-    ]);
-    const controls = [statusLine].concat(isAgent ? agentControls(name, pasteControls, clearButton) : pasteControls);
-    keyRows.push(ui.settingsRow({
-      id: "key-" + name,
-      title: deps.t("call.key." + name),
-      description: name,
-    }, ui.col({ gap: 6, w: 320 }, controls)));
+    ])));
+    if (open) {
+      keyRows.push(...names.map(callKeyRow), ui.settingsRow({ id: "keysNote", title: "", description: deps.t("call.keys.note") }));
+    }
   }
   const options = callUi.settings.options ?? {};
-  const optionRows = CALL_OPTIONS.map((name) => ui.settingsRow({ id: "opt-" + name, title: deps.t("call.option." + name), description: deps.t("call.option." + name + ".description") }, ui.switch({
+  const optionRows = CALL_OPTIONS.map((name) => ui.settingsRow({
+    id: "opt-" + name,
+    title: deps.t("call.option." + name),
+    // The others say it all in their title.
+    description: name === "autoDial" ? deps.t("call.option.autoDial.description") : undefined,
+  }, ui.switch({
     key: "opt-" + name,
     checked: options[name] === true,
     label: deps.t("call.option." + name),
@@ -1695,16 +1953,13 @@ function callSections() {
   }));
   return [
     ui.settingsList({ title: deps.t("call.options.title") }, [modeRow, frameRow].concat(optionRows)),
-    ui.settingsList(
-      { title: deps.t("call.keys.titleCount", { set: setCount, total: CALL_KEYS.length }) },
-      [ui.settingsRow({ id: "keysNote", title: deps.t("call.keys.note") })].concat(keyRows),
-    ),
+    ui.settingsList({ title: deps.t("call.keys.title") }, keyRows),
   ];
 }
 
 function dockOptions() {
   const layout = deps.dock.layout();
-  if (!layout) return [];
+  if (!layout || !deps.dock.running()) return [];
   const row = (key, labels) => ui.settingsRow({ id: "dock-" + key, title: deps.t("dock." + key) },
     ui.row({ gap: 4 }, labels.map((label, i) => ui.button({
       text: deps.t("dock." + label), variant: layout[key] === i ? "contrast" : "ghost",
@@ -1721,12 +1976,50 @@ function dockOptions() {
   ];
 }
 
-function settings(view, _props) {
+// The page's tabs: what is used often first, what is set once last. Each search entry (init.js) opens its own.
+const SETTINGS_TABS = ["bots", "sidebar", "calls", "advanced"];
+const SETTINGS_TAB_OF = {
+  new: "bots", material: "bots",
+  layout: "sidebar", names: "sidebar", size: "sidebar", follow: "sidebar", composerBot: "sidebar",
+  callOpenMode: "calls", callFrame: "calls",
+  root: "advanced", remote: "advanced", edgeDock: "advanced", bloodpi: "advanced",
+};
+let settingsTab = "bots";
+let settingsTarget;
+
+function settings(view, props) {
+  // `target` is the entry search is revealing: its tab opens once, and the user can leave it.
+  const target = props?.target;
+  if (target !== settingsTarget) {
+    settingsTarget = target;
+    settingsTab = SETTINGS_TAB_OF[target] ?? settingsTab;
+  }
+  if (settingsTab === "calls" && deps.call == null) {
+    settingsTab = "bots";
+  }
   const editors = [rootEditor, remoteUrlEditor, remoteTokenEditor].concat(Object.values(callUi.keyEditors), Object.values(callUi.instr));
-  return Sprite.memo(view, "settings", deps.version() + "|" + editorsVersion(editors), () => settingsBody(view));
+  return Sprite.memo(view, "settings", deps.version() + "|" + settingsTab + "|" + editorsVersion(editors), () => settingsBody(view));
 }
 
 function settingsBody(view) {
+  const tabs = SETTINGS_TABS.filter((id) => id !== "calls" || deps.call != null).map((id) => ui.button({
+    key: id,
+    text: deps.t("settings.tab." + id),
+    variant: settingsTab === id ? "primary" : "ghost",
+    size: "small",
+    onPress: () => {
+      settingsTab = id;
+      if (id === "calls" && !callUi.loaded) {
+        loadCall();
+      }
+      deps.changed.Fire();
+    },
+  }));
+  const sections = { bots: botsTab, sidebar: sidebarTab, calls: callSections, advanced: advancedTab }[settingsTab](view);
+  return ui.col({ gap: 14, pad: 16 }, [ui.row({ key: "tabs", w: "full", gap: 4, wrap: true }, tabs), ...sections]);
+}
+
+function botsTab(view) {
   const prefs = deps.getPrefs();
   const list = sortedBots();
   const dialog = deps.ctx.GetService("Dialog");
@@ -1739,10 +2032,10 @@ function settingsBody(view) {
     const buttons = [
       Sprite.node({ key: "face", avatar: faceAvatar, material: bot.material ?? "solid", color: faceColor, state: "idle", age: 0, size: 30, t: 0, still: true, label: bot.name }),
     ];
-    // The panel keeps its two-press remove on 1.13; here the host's own confirmation dialog is clear enough to
-    // ask once, and this row is where the user went looking for it.
+    // Only with the host's confirmation dialog: on 1.13 the two-press remove stays in the bot's panel.
     if (canConfirm) {
       buttons.push(ui.button({
+        key: "remove",
         text: deps.t("config.remove"),
         variant: "danger",
         onPress: async () => {
@@ -1825,14 +2118,101 @@ function settingsBody(view) {
       },
     }),
   ])));
-  const sizeOptions = [];
-  for (const id of ["small", "medium", "large"]) {
-    sizeOptions.push({ value: id, label: deps.t("settings.size." + id) });
-  }
-  const materialOptions = [];
-  for (const id of Avatar.MATERIALS) {
-    materialOptions.push({ value: id, label: deps.t("material." + id) });
-  }
+  botRows.push(ui.settingsRow({ id: "material", title: deps.t("settings.material") }, ui.select({
+    key: "material",
+    value: Avatar.material(prefs.defaultMaterial),
+    options: Avatar.MATERIALS.map((id) => ({ value: id, label: deps.t("material." + id) })),
+    onChange: (event) => {
+      deps.setPref("defaultMaterial", event.value ?? "solid");
+      draft.material = event.value ?? "solid";
+    },
+  })));
+  return [ui.settingsList({ title: deps.t("settings.bots") }, botRows), ...(openCallSection != null ? [openCallSection] : [])];
+}
+
+function sidebarTab(view) {
+  const prefs = deps.getPrefs();
+  const [layout, names] = layoutOf(prefs);
+  return [ui.settingsList({}, [
+    ui.settingsRow({ id: "layoutPreview", title: deps.t("settings.preview") }, layoutPreview(view, [layout, names])),
+    ui.settingsRow({ id: "layout", title: deps.t("settings.layout"), description: deps.t("settings.layout." + layout + ".about") }, ui.select({
+      key: "layout",
+      value: layout,
+      options: LAYOUTS.map((id) => ({ value: id, label: deps.t("settings.layout." + id) })),
+      onChange: (event) => {
+        deps.setPref("sidebarLayout", event.value ?? DEFAULT_LAYOUT);
+      },
+    })),
+    ...(NAMES[layout] === undefined ? [] : [ui.settingsRow({ id: "names", title: deps.t("settings.names"), description: deps.t("settings.names.description") }, ui.switch({
+      key: "names",
+      checked: names,
+      label: deps.t("settings.names"),
+      onChange: (event) => {
+        deps.setPref("sidebarNames", { ...(deps.getPrefs().sidebarNames ?? {}), [layout]: event.checked === true });
+      },
+    }))]),
+    ...(FILLS[layout] === undefined ? [] : [ui.settingsRow({ id: "fill", title: deps.t("settings.fill"), description: deps.t("settings.fill.description") }, ui.switch({
+      key: "fill",
+      checked: fills(layout),
+      label: deps.t("settings.fill"),
+      onChange: (event) => {
+        deps.setPref("sidebarFill", { ...(deps.getPrefs().sidebarFill ?? {}), [layout]: event.checked === true });
+      },
+    }))]),
+    ui.settingsRow({ id: "needsPlace", title: deps.t("settings.needsPlace"), description: deps.t("settings.needsPlace.description") }, ui.select({
+      key: "needsPlace",
+      value: needsPlace(),
+      options: NEEDS_PLACES.map((id) => ({ value: id, label: deps.t("settings.needsPlace." + id) })),
+      onChange: (event) => {
+        deps.setPref("sidebarNeedsPlace", event.value ?? NEEDS_PLACES[0]);
+      },
+    })),
+    ui.settingsRow({ id: "needsSize", title: deps.t("settings.needsSize"), description: deps.t("settings.needsSize.description") }, ui.select({
+      key: "needsSize",
+      value: needsSize(),
+      options: NEEDS_SIZES.map((id) => ({ value: id, label: deps.t("settings.size." + id) })),
+      onChange: (event) => {
+        deps.setPref("sidebarNeedsSize", event.value ?? NEEDS_SIZES[0]);
+      },
+    })),
+    ui.settingsRow({ id: "news", title: deps.t("settings.news"), description: deps.t("settings.news.description") }, ui.select({
+      key: "news",
+      value: newsMode(),
+      options: NEWS.map((id) => ({ value: id, label: deps.t("settings.news." + id) })),
+      onChange: (event) => {
+        deps.setPref("sidebarNews", event.value ?? NEWS[0]);
+      },
+    })),
+    ui.settingsRow({ id: "size", title: deps.t("settings.size") }, ui.select({
+      key: "size",
+      value: prefs.sidebarSize ?? "medium",
+      options: ["small", "medium", "large"].map((id) => ({ value: id, label: deps.t("settings.size." + id) })),
+      onChange: (event) => {
+        deps.setPref("sidebarSize", event.value ?? "medium");
+      },
+    })),
+    ui.settingsRow({ id: "follow", title: deps.t("settings.follow"), description: deps.t("settings.follow.description") }, ui.switch({
+      key: "follow",
+      checked: prefs.followPointer !== false,
+      label: deps.t("settings.follow"),
+      onChange: (event) => {
+        deps.setPref("followPointer", event.checked === true);
+      },
+    })),
+    ui.settingsRow({ id: "composerBot", title: deps.t("settings.composerBot"), description: deps.t("settings.composerBot.description") }, ui.switch({
+      key: "composerBot",
+      checked: Model.composerBotVisible(prefs),
+      label: deps.t("settings.composerBot"),
+      onChange: (event) => {
+        deps.setPref("composerBot", event.checked === true);
+      },
+    })),
+  ])];
+}
+
+// What is set once: other programs, where the bots live, and whose avatars these are.
+function advancedTab() {
+  const prefs = deps.getPrefs();
   const savedRoot = typeof prefs.botsRoot === "string" ? prefs.botsRoot : "";
   if (rootEditor === null) {
     rootEditor = deps.ctx.CreateEditor(savedRoot);
@@ -1884,7 +2264,7 @@ function settingsBody(view) {
       },
     }));
   }
-  return ui.col({ gap: 14, pad: 16 }, [
+  return [
     ...(deps.dock ? [ui.settingsList({ title: deps.t("dock.title") }, [
       ui.settingsRow({ id: "edgeDock", title: deps.t("dock.enable"), description: deps.t("dock.description") }, ui.switch({
         key: "edgeDock", label: deps.t("dock.enable"), checked: deps.dock.running(),
@@ -1892,70 +2272,6 @@ function settingsBody(view) {
       })),
       ...dockOptions(),
     ])] : []),
-    ui.settingsList({ title: deps.t("settings.bots") }, botRows),
-    ...(openCallSection != null ? [openCallSection] : []),
-    ui.settingsList({ title: deps.t("workspace.title") }, [
-      ui.settingsRow({ id: "root", title: deps.t("workspace.title"), description: deps.t("workspace.description") }, ui.col({ gap: 8, w: 320 }, [
-        ui.field({ key: "botsRoot", editor: rootEditor, w: "full", placeholder: deps.t("workspace.placeholder"), onSubmit: saveRoot }),
-        ui.row({ gap: 6, justify: "end" }, rootButtons),
-      ])),
-    ]),
-    ui.settingsList({ title: deps.t("settings.remote.title") }, [
-      ui.settingsRow({ id: "remote", title: deps.t("settings.remote.title"), description: deps.t("settings.remote.description") }, ui.col({ gap: 8, w: 320 }, [
-        ui.field({ key: "botsRemoteUrl", editor: remoteUrlEditor, w: "full", placeholder: deps.t("settings.remote.urlPlaceholder"), onSubmit: saveRemote }),
-        ui.field({ key: "botsRemoteToken", editor: remoteTokenEditor, secure: true, w: "full", placeholder: deps.t("settings.remote.token"), onSubmit: saveRemote }),
-        ui.row({ gap: 6, justify: "end" }, [ui.button({ text: deps.t("settings.remote.save"), variant: "neutral", onPress: saveRemote })]),
-      ])),
-    ]),
-    ui.settingsList({ title: deps.t("settings.appearance") }, [
-      ui.settingsRow({ id: "layout", title: deps.t("settings.layout"), description: deps.t("settings.layout.description") }, ui.select({
-        key: "layout",
-        value: LAYOUTS.includes(prefs.sidebarLayout) ? prefs.sidebarLayout : DEFAULT_LAYOUT,
-        options: LAYOUTS.map((id) => ({ value: id, label: deps.t("settings.layout." + id) })),
-        onChange: (event) => {
-          deps.setPref("sidebarLayout", event.value ?? DEFAULT_LAYOUT);
-        },
-      })),
-      ui.settingsRow(
-        { id: "layoutPreview", title: deps.t("settings.preview"), description: deps.t("settings.preview.description", { n: PREVIEW_FLEET }) },
-        layoutPreview(view, LAYOUTS.includes(prefs.sidebarLayout) ? prefs.sidebarLayout : DEFAULT_LAYOUT),
-      ),
-      ui.settingsRow({ id: "size", title: deps.t("settings.size"), description: deps.t("settings.size.description") }, ui.select({
-        key: "size",
-        value: prefs.sidebarSize ?? "medium",
-        options: sizeOptions,
-        onChange: (event) => {
-          deps.setPref("sidebarSize", event.value ?? "medium");
-        },
-      })),
-      ui.settingsRow({ id: "follow", title: deps.t("settings.follow"), description: deps.t("settings.follow.description") }, ui.switch({
-        key: "follow",
-        checked: prefs.followPointer !== false,
-        label: deps.t("settings.follow"),
-        onChange: (event) => {
-          deps.setPref("followPointer", event.checked === true);
-        },
-      })),
-      ui.settingsRow({ id: "material", title: deps.t("settings.material"), description: deps.t("settings.material.description") }, ui.select({
-        key: "material",
-        value: prefs.defaultMaterial ?? "solid",
-        options: materialOptions,
-        onChange: (event) => {
-          deps.setPref("defaultMaterial", event.value ?? "solid");
-          draft.material = event.value ?? "solid";
-        },
-      })),
-    ]),
-    ui.settingsList({ title: deps.t("settings.composer") }, [
-      ui.settingsRow({ id: "composerBot", title: deps.t("settings.composerBot"), description: deps.t("settings.composerBot.description") }, ui.switch({
-        key: "composerBot",
-        checked: Model.composerBotVisible(prefs),
-        label: deps.t("settings.composerBot"),
-        onChange: (event) => {
-          deps.setPref("composerBot", event.checked === true);
-        },
-      })),
-    ]),
     // BloodPi is a separate project: its switch shows only where it has been set, so nobody else sees it.
     ...(prefs.bloodpi !== undefined ? [ui.settingsList({ title: deps.t("bloodpi.title") }, [
       ui.settingsRow({ id: "bloodpi", title: deps.t("bloodpi.send"), description: deps.t("bloodpi.description") }, ui.switch({
@@ -1971,12 +2287,23 @@ function settingsBody(view) {
         },
       })),
     ])] : []),
-    ui.settingsList({ title: deps.t("settings.avatars") }, [
-      ui.settingsRow({ id: "gallery", title: deps.t("settings.avatars"), description: deps.t("settings.avatars.description") }, Sprite.memo(view, "settings:gallery", String(deps.envVersion()), gallery)),
+    ui.settingsList({ title: deps.t("settings.files") }, [
+      ui.settingsRow({ id: "root", title: deps.t("workspace.title"), description: deps.t("workspace.description") }, ui.col({ gap: 8, w: 320 }, [
+        ui.field({ key: "botsRoot", editor: rootEditor, w: "full", placeholder: deps.t("workspace.placeholder"), onSubmit: saveRoot }),
+        ui.row({ gap: 6, justify: "end" }, rootButtons),
+      ])),
+      ui.settingsRow({ id: "remote", title: deps.t("settings.remote.title"), description: deps.t("settings.remote.description") }, ui.col({ gap: 8, w: 320 }, [
+        ui.field({ key: "botsRemoteUrl", editor: remoteUrlEditor, w: "full", placeholder: deps.t("settings.remote.urlPlaceholder"), onSubmit: saveRemote }),
+        ui.field({ key: "botsRemoteToken", editor: remoteTokenEditor, secure: true, w: "full", placeholder: deps.t("settings.remote.token"), onSubmit: saveRemote }),
+        ui.row({ gap: 6, justify: "end" }, [ui.button({ text: deps.t("settings.remote.save"), variant: "neutral", onPress: saveRemote })]),
+      ])),
     ]),
-    ...callSections(),
-  ]);
+    ui.settingsList({ title: deps.t("settings.about") }, [
+      ui.settingsRow({ id: "avatars", title: deps.t("settings.avatars"), description: deps.t("settings.avatars.description") }),
+    ]),
+  ];
 }
+
 
 V.forgetBot = function (id) {
   Panel.forgetBot(id);
@@ -1985,7 +2312,7 @@ V.forgetBot = function (id) {
 V.new = function (nextDeps) {
   deps = nextDeps;
   Panel.init(deps);
-  draft.material = deps.getPrefs().defaultMaterial ?? "solid";
+  draft.material = Avatar.material(deps.getPrefs().defaultMaterial);
   return {
     sidebar,
     composerBefore,

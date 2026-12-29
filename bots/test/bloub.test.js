@@ -17,8 +17,9 @@ test("ids round-trip and fall back for unknown parts", () => {
   assert.equal(Bloub.valid("bloub:blob:happy"), false);
 });
 
-test("the catalog has the 14 flat shapes and 16 expressions", () => {
-  assert.equal(Bloub.SHAPES.length, 14);
+test("the catalog has the 16 flat shapes and 16 expressions", () => {
+  assert.equal(Bloub.SHAPES.length, 16);
+  assert.deepEqual(Bloub.SHAPES.slice(-2), ["spark", "flower"], "new shapes go last: a color is picked by position");
   assert.equal(Bloub.EXPRESSIONS.length, 16);
 });
 
@@ -87,7 +88,7 @@ const Plush = require("../bloub_plush");
 
 test("plush ids: characters and felt shapes, with an own face", () => {
   assert.equal(Plush.CHARACTERS.join(","), "nexo,vita,cloe,malu,yoshi,fred");
-  assert.equal(Plush.BODIES.length, 20);
+  assert.equal(Plush.BODIES.length, 22);
   assert.equal(Plush.FACES[0], "own");
   assert.equal(Model.isAvatar("plush:nexo:own"), true);
   assert.equal(Model.isAvatar("plush:ghost:happy"), true);
@@ -138,4 +139,25 @@ test("thinking shows the felt dots and waiting the badge", () => {
 test("plush frames are a pure function of the input", () => {
   const input = { state: "blocked", time: 4.2, age: 0.3, blend: { state: "working", t: 0.5, age: 2 } };
   assert.equal(Bloub.svg("plush:vita:curious", "", input, 64), Bloub.svg("plush:vita:curious", "", { ...input }, 64));
+});
+
+test("a plush coat takes the color it is given", () => {
+  const Tint = require("../plush_tint");
+  for (const color of Avatar.PALETTE) {
+    const want = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16) / 255);
+    const got = Tint.coatLines(color).map(([a, b]) => a * Tint.COAT_GRAY + b);
+    got.forEach((v, i) => assert.ok(Math.abs(v - want[i]) < 0.11, color + " gives " + got.map((x) => x.toFixed(2))));
+  }
+  assert.notEqual(Tint.coatFilter("t", "#1f7cf2"), Tint.filter("t", "#1f7cf2"), "the two tints do not share a cache entry");
+});
+
+test("a bot that still says fuzzy is drawn in Plush, in the app and on the call page", async () => {
+  const input = { state: "idle", time: 1, age: 1 };
+  assert.ok(!Avatar.MATERIALS.includes("fuzzy"));
+  assert.equal(Avatar.material("fuzzy"), "plush");
+  assert.equal(Avatar.material(undefined), "solid");
+  assert.equal(decodeURIComponent(Avatar.frame("cat", "fuzzy", "#8b5cf6", input, 64)), decodeURIComponent(Avatar.frame("cat", "plush", "#8b5cf6", input, 64)));
+  const { renderBotAvatar } = await import("../call/public/botavatar.mjs");
+  const look = { avatarId: "cat", color: "#8b5cf6" };
+  assert.equal(renderBotAvatar({ ...look, material: "fuzzy" }, { size: 64, time: 1 }), renderBotAvatar({ ...look, material: "plush" }, { size: 64, time: 1 }));
 });
