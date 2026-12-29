@@ -9,6 +9,7 @@ const Routines = require("./routines");
 const Chat = require("./chat");
 const View = require("./view");
 const Avatar = require("./avatar");
+const Activity = require("./activity");
 const AgentFile = require("./agentfile");
 const Workspace = require("./workspace");
 const Team = require("./team");
@@ -39,7 +40,7 @@ function clock() {
 }
 
 /**
- * @typedef {{ state: string, since: number, prev: string | null, prevAge: number, changed: number, busySince: number, wasBusy: boolean }} Live
+ * @typedef {{ state: string, since: number, prev: string | null, prevAge: number, changed: number, wasBusy: boolean }} Live
  */
 
 module.exports = plugin.defineWindow((ctx) => {
@@ -803,11 +804,15 @@ module.exports = plugin.defineWindow((ctx) => {
 		let entry = live[bot.id];
 		if (entry == null) {
 			const now = clock();
-			entry = { state: "idle", since: now, prev: null, prevAge: 0, changed: now - 10, busySince: 0, wasBusy: false };
+			entry = { state: "idle", since: now, prev: null, prevAge: 0, changed: now - 10, wasBusy: false };
 			live[bot.id] = entry;
 		}
 		return entry;
 	}
+
+	// One celebration and the rest after it; the avatar starts the next one at 6.2 s.
+	const DONE_S = 6;
+	const activity = Activity.make();
 
 	function setState(entry, state, now) {
 		if (entry.state !== state) {
@@ -819,8 +824,8 @@ module.exports = plugin.defineWindow((ctx) => {
 		}
 	}
 
-	// The one timer tickLive needs: it is set only for a state that time changes by itself (a thinking beat
-	// turning into working, a done state returning to idle), always for the earliest such deadline.
+	// The one timer tickLive needs: it is set only for a state that time changes by itself (a tool that ended
+	// a moment ago, a done state returning to idle), always for the earliest such deadline.
 	function scheduleTick(at) {
 		const now = clock();
 		const when = at <= now ? now + 0.05 : at;
@@ -842,7 +847,7 @@ module.exports = plugin.defineWindow((ctx) => {
 		});
 	}
 
-	// The bot's state from its session: waiting while it needs the user, thinking then working while a turn runs,
+	// The bot's state from its session: waiting while it needs the user, working while a tool runs, thinking in the rest of a turn,
 	// done for a while after it, blocked when the turn failed, idle otherwise. "waiting" needs the detailed status
 	// (1.15+); on 1.13 the busy and lastErrorStatus pair drives the rest as before. Driven by Sessions.Changed and
 	// by the deadlines scheduled here, never by a polling loop.
@@ -857,17 +862,12 @@ module.exports = plugin.defineWindow((ctx) => {
 			const status = session != null && typeof session.status === "string" ? session.status : null;
 			const waiting = status === "waiting-permission" || status === "waiting-question";
 			const busy = session != null && (session.busy === true || status === "busy");
+			let workingUntil = 0;
 			if (waiting) {
-				if (!entry.wasBusy) {
-					entry.busySince = now;
-				}
 				setState(entry, "waiting", now);
 			} else if (busy) {
-				// A turn resuming after a permission or a question starts its thinking beat again.
-				if (!entry.wasBusy || entry.state === "waiting") {
-					entry.busySince = now;
-				}
-				setState(entry, now - entry.busySince < 2.2 ? "thinking" : "working", now);
+				workingUntil = activity.workingUntil(bot.sessionId, now);
+				setState(entry, workingUntil > 0 ? "working" : "thinking", now);
 			} else if (entry.wasBusy) {
 				const failed = status === "error" || (session != null && session.lastErrorStatus != null);
 				setState(entry, failed ? "blocked" : "done", now);
@@ -875,20 +875,22 @@ module.exports = plugin.defineWindow((ctx) => {
 				setState(entry, "blocked", now);
 			} else if (entry.state === "waiting") {
 				setState(entry, "idle", now);
-			} else if (entry.state === "done" && now - entry.since > 8) {
+			} else if (entry.state === "done" && now - entry.since > DONE_S) {
 				setState(entry, "idle", now);
 			}
 			entry.wasBusy = busy || waiting;
+			if (!entry.wasBusy && bot.sessionId != null) {
+				activity.clear(bot.sessionId);
+			}
 			if (entry.state !== before) {
 				moved = true;
 			}
-			if (entry.state === "thinking") {
-				const due = entry.busySince + 2.2;
-				if (due > now && (nextAt == null || due < nextAt)) {
-					nextAt = due;
+			if (workingUntil > 0 && workingUntil < Infinity) {
+				if (nextAt == null || workingUntil < nextAt) {
+					nextAt = workingUntil;
 				}
 			} else if (entry.state === "done") {
-				const due = entry.since + 8.05;
+				const due = entry.since + DONE_S + 0.05;
 				if (due > now && (nextAt == null || due < nextAt)) {
 					nextAt = due;
 				}
@@ -2275,6 +2277,19 @@ module.exports = plugin.defineWindow((ctx) => {
 		});
 	} catch (e) {
 		// A host without the signal still refreshes on every tool call, dock sync and focus change.
+	}
+	// Tools starting and ending move a busy bot between thinking and working. Without these events it stays on thinking.
+	for (const type of Activity.EVENTS) {
+		try {
+			server.OnEvent(type, { allServers: true }).Connect((event) => {
+				const id = event != null && event.data != null ? event.data.sessionID : null;
+				if (id != null && Object.values(getBots()).some((bot) => bot.sessionId === id) && activity.note(event, clock())) {
+					tickLive();
+				}
+			});
+		} catch (e) {
+			// Same.
+		}
 	}
 	tickLive();
 	startClock();

@@ -129,8 +129,9 @@ function dartAt(seed, t) {
 
 const WORK_FIRST_S = 1.2;
 const WORK_FIRST_JITTER_S = 1.2;
-const WORK_GAP_S = 7.5;
-const WORK_JITTER_S = 1.5;
+// 7.5 and 1.5 upstream, which is a page with one big bot: in the sidebar the turn is what says it is busy.
+const WORK_GAP_S = 3.2;
+const WORK_JITTER_S = 0.8;
 const WORK_TURN_S = 1.5;
 const WORK_EASE = 6.2;
 

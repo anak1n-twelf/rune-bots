@@ -49,7 +49,7 @@ https://github.com/DominikScholz/open-bot-avatar (MIT). The full license text is
 `assets/avatars/LICENSE` and the exact derivation is listed in `assets/avatars/NOTICE.md`.
 
 `assets/avatars/LICENSE` is a verbatim copy of the upstream MIT license (Copyright (c) 2026 Dominik Scholz) and must
-not be edited. The rigs, `motion.js` and `frame.js` are modified ports from TypeScript (via the former Luau tree). Ribbons and WebGL
+not be edited. The rigs, `motion.js`, `frame.js` and `ribbons.js` are modified ports from TypeScript. WebGL
 materials were not ported. The SVG materials in `avatar.js` are original to Bots and are covered only by the root
 LICENSE.
 
@@ -68,12 +68,6 @@ Noncommercial for a day and is MIT again since commit `aa6b8e4`; from commit `36
 The call page bundles `livekit-client` 2.26.2 (with `@livekit/protocol`, `@livekit/mutex` and `@bufbuild/protobuf`,
 Apache-2.0) and `@elevenlabs/client` 0.16.0 (MIT) unchanged in `call/public/vendor/`. The full licence texts,
 provenance and SHA-256 hashes are in `call/public/vendor/LICENSES.txt` and `call/public/vendor/README.md`.
-
-## OpenCode activity spinner — MIT
-
-`radar.js` is a modified port of `packages/ui/src/components/spinner-radar.ts` from
-[anomalyco/opencode](https://github.com/anomalyco/opencode), at commit `5ee699e77986a317d5207afd95ee94e52e25810f`. The
-same license as the base prompts above applies (Copyright (c) 2025 opencode).
 
 ## Service logos
 

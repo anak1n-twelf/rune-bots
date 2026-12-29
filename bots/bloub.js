@@ -163,6 +163,9 @@ function r2(value) {
   return Math.round(value * 100) / 100;
 }
 
+// Bloub plays its swirl once (1.3 s). A bot works for longer: it starts again as often as the ribbons of motion.js.
+const SWIRL_EVERY_S = 3.2;
+
 // A frame is a pure function of the input, like motion.js: a fresh engine is posed at the state's age, and a blend
 // replays the switch from the previous state at the moment it happened.
 function sample(id, input) {
@@ -171,6 +174,9 @@ function sample(id, input) {
   let time = input.time ?? 0;
   let age = input.age ?? 0;
   const [state, face] = mapped(input.state, expression);
+  if (state === "swirl") {
+    age %= SWIRL_EVERY_S;
+  }
   if (time === 0 && age === 0) {
     // A still: Bloub's own recognizable preview moment for the state.
     time = Core.POSES[state] ?? 1;
@@ -182,7 +188,8 @@ function sample(id, input) {
     const [before, beforeFace] = mapped(blend.state, expression);
     const since = blend.t * BLEND_S;
     engine = new Core.BotEngine(100, before, radii, beforeFace);
-    engine.setPoseTime(Math.max(0, (blend.age ?? 0) - since), time - since);
+    const was = before === "swirl" ? (blend.age ?? 0) % SWIRL_EVERY_S : blend.age ?? 0;
+    engine.setPoseTime(Math.max(0, was - since), time - since);
     engine.setState(state, time - since);
     engine.setExpression(face, time - since);
   } else {

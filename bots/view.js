@@ -13,7 +13,6 @@ const Utf8 = require("./utf8");
 const ui = require("@opencode/ui");
 const Model = require("./model");
 const Sprite = require("./sprite");
-const Radar = require("./radar");
 const Avatar = require("./avatar");
 const Panel = require("./panel");
 const Workspace = require("./workspace");
@@ -228,12 +227,6 @@ function botTileBody(view, bot, size, order, master, state, age, blend, gaze, fo
     label: bot.name,
   });
   const children = [sprite];
-  // The avatar's own working pose is intentionally subtle: OpenCode's activity spinner makes busy visible at sidebar
-  // sizes without changing the vendored Open Bot Avatar motion.
-  if (state === "thinking" || state === "working") {
-    const spinner = size >= 60 ? 18 : size < 28 ? 10 : size <= 32 ? 12 : 16;
-    children.push(Radar.node({ key: "busy", pin: { bottom: 0, right: 0 }, help: deps.t("status." + state) }, spinner, clockNow()));
-  }
   if (!passive) {
     children.push(...needsMark(state, size));
   }

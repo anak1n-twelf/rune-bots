@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.17.0 - 2026-12-29
+
+- **The avatars' own animations say what a bot is doing.** The three moving dots stay for as long as it thinks or writes; before, they left after two seconds. While it uses a tool you see the bot at work.
+- **Ribbons.** A bot at work has ribbons of its own color circling it every few seconds, and one that finishes celebrates inside a cage of them. They are part of Open Bot Avatar and were missing here. Every material has them, and Bloub Plush too.
+- **OpenCode's activity spinner is gone from the icons:** it said the same thing twice.
+- **Fixed** the flat Bloub shapes, which stood still after their first second of work, and a second celebration that was cut short.
+
 ## 0.16.0 - 2026-12-29
 
 - **Needs you, in every layout:** the bots that wait for you or are blocked are listed on top with their "!", their name and the reason. They go back to their place when you answer. In Settings you choose if the list goes above or below the pinned bots, and if its bots are small or large. The main bot and team leaders also keep their place in the layouts built around them.

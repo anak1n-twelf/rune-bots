@@ -12,6 +12,8 @@
 
 const Core = require("./bloub_core");
 const Tint = require("./plush_tint");
+const Motion = require("./motion");
+const Ribbons = require("./ribbons");
 
 const P = {};
 
@@ -256,8 +258,19 @@ P.svg = function svg(id, color, input, size, uid) {
       + '<use href="#' + u + 'ball" transform="translate(' + r2(x - radius) + "," + r2(y - radius) + ") scale(" + r4(2 * radius) + ')"/></g>';
   }
 
-  return '<svg xmlns="http://www.w3.org/2000/svg" width="' + size + '" height="' + size + '" viewBox="' + -HALF + " " + -HALF + " " + HALF * 2 + " " + HALF * 2 + '">'
+  const drawn = '<svg xmlns="http://www.w3.org/2000/svg" width="' + size + '" height="' + size + '" viewBox="' + -HALF + " " + -HALF + " " + HALF * 2 + " " + HALF * 2 + '">'
     + "<defs>" + Array.from(defsMap.values()).join("") + "</defs>" + layer + "</svg>";
+  // The plush states have no motion of their own for a bot at work: it wears the ribbons of the other avatars.
+  if (input.state !== "working" && input.state !== "done" && !input.blend) {
+    return drawn;
+  }
+  const seed = Motion.hash(id);
+  const pose = Motion.pose({ seed, time: input.time ?? 0, state: input.state ?? "idle", age: input.age ?? 0, blend: input.blend });
+  return Ribbons.wrap(drawn, { ...pose, lift: 0 }, Ribbons.rim(ROUND, 0, 0, seed), seed, valid ? color : P.defaultColor(id), VIEW);
 };
+
+// The body as a circle 80 across, in Open Bot Avatar's units.
+const ROUND = Array.from({ length: 24 }, (_, i) => [40 * Math.cos((i * Math.PI) / 12), 40 * Math.sin((i * Math.PI) / 12)]);
+const VIEW = { x: 0, y: 0, half: HALF / 1.12, unit: R / 40 };
 
 module.exports = P;

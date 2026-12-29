@@ -342,7 +342,7 @@ test("new dialog: adopting by the canonical agent id cannot overwrite an existin
   );
 });
 
-test("P1: Sessions.Changed drives bot state; thinking, working and done transitions use timers, not polling", async () => {
+test("P1: session and tool events drive bot state; the end of working and done use timers, not polling", async () => {
   const session = { id: "ses_a", busy: false, status: "idle", messagesVersion: 1 };
   const h = await openWindow({ bots: { a: bot("a") }, sessions: { ses_a: session } });
   const list = () => h.spec("tool", "bots_list").call({}, { sessionId: "" });
@@ -351,8 +351,15 @@ test("P1: Sessions.Changed drives bot state; thinking, working and done transiti
   session.status = "busy";
   h.signalOf("Sessions").Fire(session);
   assert.equal(list().bots[0].status, "thinking", "a session event moved the bot to thinking without a render tick");
-  await h.run(2.4, () => {});
-  assert.equal(list().bots[0].status, "working", "the thinking beat timed into working");
+  await h.run(6, () => {});
+  assert.equal(list().bots[0].status, "thinking", "it thinks for as long as it takes");
+  const tool = (type) => h.emit(type, { sessionID: "ses_a", id: "call_1" });
+  tool("session.tool.called");
+  assert.equal(list().bots[0].status, "working", "a tool puts it to work");
+  tool("session.tool.success");
+  assert.equal(list().bots[0].status, "working", "a quick tool still shows");
+  await h.run(4.3, () => {});
+  assert.equal(list().bots[0].status, "thinking", "and then it thinks again");
   session.busy = false;
   session.status = "idle";
   h.signalOf("Sessions").Fire(session);

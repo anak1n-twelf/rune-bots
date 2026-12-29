@@ -10,6 +10,7 @@ const Frame = require("./frame");
 const Bloub = require("./bloub");
 const ObaPlush = require("./oba_plush");
 const Finish = require("./finish");
+const Ribbons = require("./ribbons");
 
 const A = {};
 
@@ -128,7 +129,32 @@ function drawFrame(avatarId, material, color, input, size) {
   if (input.time === 0 && (input.age ?? 0) === 0) {
     pose.blink = 0; // a still (picker, lists): some rigs would be caught mid-blink
   }
-  return svg(avatarId, material, color, pose, input.time, size);
+  const drawn = svg(avatarId, material, color, pose, input.time, size);
+  return pose.ribbons > 0.01 ? Ribbons.wrap(drawn, pose, rimOf(theRig), theRig.seed, legible(color), VIEW) : drawn;
+}
+
+// The picture of a rig: its box is 112 wide and the surfaces clip it to 1/1.1 of that.
+const VIEW = { x: 50, y: 50, half: 50, unit: 1 };
+const rims = new WeakMap();
+function rimOf(theRig) {
+  let rim = rims.get(theRig);
+  if (rim === undefined) {
+    const points = [];
+    for (const part of theRig.parts) {
+      for (const [id, at, inset] of part.z) {
+        if (id > 0 && at === 0 && inset === 0) {
+          points.push(...Finish.pathPoints(theRig.paths[id - 1]));
+        }
+      }
+    }
+    const b = theRig.bounds;
+    if (points.length === 0) {
+      points.push([b.minX, (b.minY + b.maxY) / 2], [b.maxX, (b.minY + b.maxY) / 2]);
+    }
+    rim = Ribbons.rim(points, (b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2, theRig.seed);
+    rims.set(theRig, rim);
+  }
+  return rim;
 }
 
 A.defaultColor = defaultColor;

@@ -14,6 +14,8 @@ What is derived from it:
 - `frame.js`: a JavaScript port of the frame assembly (`render.ts` slice projection, eye placement, mark placement from
   `effects.ts`, eye shapes from `eyes.ts`), checked against `renderAvatarSvg` for idle, happy, waiting, working and
   done poses.
-- Not ported: the ribbons that circle a working or finished bot, and the library's WebGL materials. The materials in
+- `ribbons.js`: a JavaScript port of the ribbons that circle a working or finished bot (`effects.ts`, and their colors from
+  `render.ts` and `color.ts`), with the rings closer together and drawn to fit a small picture.
+- Not ported: the library's WebGL materials. The materials in
   `avatar.js` (flat, solid, glass, fuzzy, metal) are this plugin's own SVG approximations. The Plush material
   (`oba_plush.js`, `oba_plush_assets.js`) is original too: `tools/oba-plush` grows its fur textures from the rigs.

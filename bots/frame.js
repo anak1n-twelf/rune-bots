@@ -1,6 +1,6 @@
 // Port of the frame assembly of Open Bot Avatar (render.ts, effects.ts marks, eyes.ts v0.5.2, Dominik Scholz,
 // MIT): projects the cross-sections of an avatar's volume for a pose and writes the frame as SVG.
-// Ribbons (the hoops of a working or finished bot) are not drawn; everything else follows the library.
+// The ribbons of a working or finished bot are added over the finished frame (ribbons.js).
 //
 // Matrices are [a, b, c, d, e, f] (SVG matrix order), 0-based here. Rig data keeps the 1-based path ids of the
 // Luau rigs in its slices: slice[0] is the path id, so the path is rig.paths[id - 1].
