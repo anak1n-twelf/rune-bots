@@ -1,11 +1,11 @@
 <div align="center">
 
-# Bots para OpenCode Rune
+# Bots para OpenCode Desktop
 
-**Compañeros persistentes para OpenCode Rune: cara, un chat continuo, memoria invisible, rutinas y avatares animados.**
+**Compañeros persistentes para OpenCode Desktop (antes OpenCode Rune): cara, un chat continuo, memoria invisible, rutinas y avatares animados.**
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![OpenCode Rune](https://img.shields.io/badge/OpenCode%20Rune-1.22%2B-6f42c1)](https://github.com/anomalyco/opencode-rune)
+[![OpenCode Desktop](https://img.shields.io/badge/OpenCode%20Desktop-contract%201.22%2B-6f42c1)](#instalación)
 [![Platform](https://img.shields.io/badge/platform-Windows%2FLinux%2FmacOS-2ea44f)](#compatibilidad)
 
 [English](README.md) · [Instalación](#instalación) · [Memoria](#cómo-funciona-la-memoria) · [Privacidad](#privacidad)
@@ -22,11 +22,15 @@ memoria y rutinas programadas.
 
 - **Un chat continuo por bot**, conservado mientras OpenCode mantenga la sesión, y abierto desde el sidebar.
 - **Memoria invisible:** el bot aprende de ti y escribe un comentario HTML que el chat nunca muestra.
-- **Panel nativo** de comportamiento, memoria, equipo y rutinas.
+- **Panel nativo** con siete pestañas: perfil, comportamiento, conexiones, memoria, rutinas, equipo y chat.
 - **Rutinas** como Automations de OpenCode, con *Run now* y una marca oculta que impide que sus turnos enseñen memoria.
 - **23 avatares animados** con seis estados y siete materiales, y la familia **Bloub** en Plano, Peluche, Pegatina y Matriz.
-- **Muchos bots, a mano:** una sola línea de altura fija, ordenada por uso, y un chip al final que abre **Todos los
-  bots**, una lista con búsqueda para llegar a cualquiera sin mover la lista de sesiones.
+- **Quién te necesita, de un vistazo:** los bots que esperan una respuesta o un permiso salen en una lista, con el motivo,
+  y cada mensaje nuevo se ve en un globo sobre su bot. El título de la sección abre **Todos los bots**, una lista con
+  búsqueda.
+- **Conexiones:** 60 servicios (Gmail, Calendar, Slack, Notion, GitHub, Figma...) con un nivel de acceso por bot.
+- **Documentos y skills propias** de cada bot, y **plantillas** `.bot.json` para compartirlo sin memoria ni secretos.
+- **Llamadas de voz** con Fish Audio, OpenAI, ElevenLabs o Grok.
 - **Un bot principal** que puede leer y cambiar a los demás con las tools `bots_*`; los bots pueden hablar entre ellos
   con `bots_ask`.
 - **En el composer:** si el chat activo es de un bot, encima del campo aparece una franja compacta con su avatar, nombre
@@ -35,7 +39,9 @@ memoria y rutinas programadas.
   **Hablar con un bot…** (el selector de flota) y **Llamar a un bot**, y `@bot:` en cualquier composer lista tus bots
   para mencionarlos.
 
-![El sidebar](docs/images/sidebar.png)
+<img width="325" src="docs/images/sidebar.gif" alt="La sección Bots: uno te necesita, cuatro tienen mensajes nuevos y siete duermen">
+
+![Ocho de los doce diseños del sidebar](docs/images/layouts.png)
 
 En **Settings › Bots › Barra lateral › Diseño de la barra lateral** hay doce diseños, cada uno para algo distinto:
 
@@ -57,6 +63,25 @@ En **Settings › Bots › Barra lateral › Diseño de la barra lateral** hay d
 Los nueve diseños de caras tienen el interruptor **Nombres de los bots**, y cada uno recuerda su elección. En todos,
 los bots que te necesitan salen en una lista encima de los fijados, o debajo si lo prefieres, con un «!», y cada mensaje nuevo se ve sobre su bot;
 **Mensajes nuevos** lo cambia por un icono o lo oculta.
+
+![Ajustes de la barra lateral, con vista previa](docs/images/settings.png)
+
+La misma pestaña permite rellenar los sitios grandes con los últimos bots usados, elegir el lugar y el tamaño de los
+que te necesitan, el tamaño de los bots y si sus ojos siguen el puntero.
+
+## Ejemplos
+
+| Bot | Instrucciones | Rutina | Conexiones |
+| --- | --- | --- | --- |
+| 🐱 **Nova**, bot principal | *Dirige al equipo: reparte el trabajo, pregunta al bot adecuado y dame una respuesta corta. Di siempre qué falta por mi parte.* | Laborables a las 09:00: *¿Qué me necesita hoy?* | Google Calendar, solo leer |
+| 📖 **Sage**, investigación | *Busca fuentes primarias, ábrelas y pon el enlace junto a cada afirmación. Avisa si no estás seguro.* | Lunes a las 09:00: *¿Qué cambió en las librerías que usamos?* | Ninguna |
+| 🔎 **Scout**, errores | *Primero reproduce, luego explica la causa en dos frases. No toques el código hasta que lo diga.* | Cada 4 horas: *¿Hay algún issue nuevo que deba mirar?* | GitHub, solo leer |
+| 🖌️ **Quill**, documentación | *Escribe como la documentación que ya existe. Frases cortas, un ejemplo por idea.* | Ninguna | Notion, preguntar antes de cambiar |
+
+- *«Desde ahora respóndeme en español y nunca despliegues un viernes.»* Lo recuerda en todos los chats siguientes.
+- *«Pregúntale a Scout si sigue el error del login.»* Los bots se escriben con `bots_ask` y la respuesta vuelve al tuyo.
+- *«Crea un bot que revise nuestros pull requests.»* Lo crea el bot principal, que no puede dar acceso completo a otro.
+- *«Llámame.»* El bot abre una llamada de voz con `bots_call`.
 
 ## Instalación
 
@@ -283,11 +308,11 @@ Son Automations de OpenCode creadas desde el panel: diaria, días laborables, se
 Cada una envía un prompt al chat del bot según el horario, con **Run now** para probarla. El prompt guardado lleva una
 marca `[Routine: …]` que el editor oculta y que impide que ese turno enseñe memoria.
 
-![Una rutina ejecutada en el chat](docs/images/routines-run.png)
-
 ## Avatares
 
-![Avatares](docs/images/avatars.png)
+![Todos los Open Bot Avatar en Peluche](docs/images/avatars.png)
+
+![Un gato en los siete materiales](docs/images/materials.png)
 
 **Open Bot Avatar v0.5.2** (MIT) renderizado de forma nativa: gato, fantasma, libro, cerebro, cohete, estrella, nube,
 escudo, conejo, cámara, paleta, sombrero de bruja, mando, mancuerna, taza, bombilla, chat, brote, regadera, toro, huevo,
@@ -317,6 +342,8 @@ encendidos) son acabados de Bloub, y también son materiales de Open Bot Avatar:
   perder tareas pendientes ni contexto, manteniendo la memoria intacta.
 
 ## Llamadas de voz
+
+<img width="260" src="docs/images/call.png" alt="La ventana de llamada con marco de iPhone">
 
 Los bots pueden mantener llamadas de voz en tiempo real mediante **Fish Audio** (Voice Agents o Realtime), **OpenAI** (Realtime y GPT-Live),
 **ElevenLabs Agents** o **Grok / xAI**, con delegación opcional (`think_with_opencode`) a la sesión real del bot en

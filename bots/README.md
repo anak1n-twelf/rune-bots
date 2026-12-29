@@ -1,11 +1,11 @@
 <div align="center">
 
-# Bots for OpenCode Rune
+# Bots for OpenCode Desktop
 
-**Persistent teammates for OpenCode Rune: a face, one continuous chat, memory that stays out of the way, and routines that run while you are not looking.**
+**Persistent teammates for OpenCode Desktop (formerly OpenCode Rune): a face, one continuous chat, memory that stays out of the way, and routines that run while you are not looking.**
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![OpenCode Rune](https://img.shields.io/badge/OpenCode%20Rune-1.22%2B-6f42c1)](https://github.com/anomalyco/opencode-rune)
+[![OpenCode Desktop](https://img.shields.io/badge/OpenCode%20Desktop-contract%201.22%2B-6f42c1)](#installation)
 [![Platform](https://img.shields.io/badge/platform-Windows%2FLinux%2FmacOS-2ea44f)](#compatibility)
 
 [Feature tour](#feature-tour) · [Install](#installation) · [Using the bots](#using-the-bots) · [How memory works](#how-memory-works) · [Privacy](#privacy) · [Development](#development) · [Español](README.es.md)
@@ -26,15 +26,17 @@ and scheduled routines.
 
 ### A face in the sidebar
 
-![The Bots section](docs/images/sidebar.png)
-
-![The bot chat header](docs/images/header.png)
+<img align="right" width="300" src="docs/images/sidebar.gif" alt="The Bots section: one bot needs you, four have new messages and seven are asleep">
 
 The **Bots** section sits in the left sidebar, above recent sessions, and only needs the **Side tabs** layout. Each
-avatar is one bot: click it to open its chat. They read in a single line of fixed height, so the session list never
-moves, in order of use: the main bot first, then the ones you opened last. The section's title opens **All bots**, a
-searchable list of every bot, also in the command palette as *Switch bot*, so a fleet of thirty is still one press
-away. The same avatars are used everywhere, so a bot is recognisable at a glance.
+avatar is one bot: click it to open its chat. **Needs you** lists the bots that wait for an answer or a permission,
+with the reason, and a new message shows its first words in a bubble over its bot. The section's title opens **All
+bots**, a searchable list of every bot, also in the command palette as *Switch bot*, so a fleet of thirty is still one
+press away. The same avatars are used everywhere, so a bot is recognisable at a glance.
+
+<br clear="right">
+
+![Eight of the twelve sidebar layouts](docs/images/layouts.png)
 
 **Settings › Bots › Sidebar › Sidebar layout** has twelve layouts, each for a different need:
 
@@ -54,8 +56,20 @@ away. The same avatars are used everywhere, so a bot is recognisable at a glance
 | Dock | A single line, the least room |
 
 The nine layouts of faces have a **Bot names** switch, and each remembers its own choice. In every
-layout, the bots that need you are listed above the pinned ones, or below if you prefer, with a "!", and each new message shows over its own bot; **New messages**
-turns that into an icon or hides it.
+layout, the bots that need you are listed above the pinned ones, or below if you prefer, with a "!", and each new
+message shows over its own bot (in **Chat list**, as its last line with a blue dot).
+
+![Settings › Bots › Sidebar, with its live preview](docs/images/settings.png)
+
+The same tab also has:
+
+| Option | What it does |
+| --- | --- |
+| Fill the big places | With fewer than three big bots, the last ones you used take the free places |
+| Place of Needs you, Bot size in Needs you | Above or below the pinned bots, small or large |
+| New messages | First words, icon only or hidden |
+| Bot size | Small, medium or large |
+| Eyes follow the pointer | Bots look at the pointer while it is over them |
 
 ### In the composer
 
@@ -68,18 +82,24 @@ fleet picker) and **Call a bot**, and typing `@bot:` in any composer lists your 
 
 ![Bot settings panel](docs/images/profile.png)
 
-The panel is a native Settings page, not a custom overlay: **Behavior**, **Memory**, **Team** and **Routines**. Change
-the name, avatar, material and colour, edit the instructions, pick the model, choose **Build** or **Plan**, set the
+The panel is a native Settings page, not a custom overlay, with seven tabs: **Profile**, **Behavior**,
+**Connections**, **Memory**, **Routines**, **Team** and **Chat**. Change the name, avatar, material and colour, edit the instructions, pick the model, choose **Build** or **Plan**, set the
 permission (`Ask`, `Read-only`, `Full`) and choose which skills the bot may use. Saving writes the agent file, so
 OpenCode reloads it.
 
-![Settings › Bots](docs/images/settings.png)
+A bot can also have its own skills, that no other bot sees, and up to 30 knowledge documents (`.md`, `.txt`, `.json`
+or `.csv`, 512 KB each) that it reads when it needs them. **Export template** saves the profile, the instructions, the
+documents and those skills as a `.bot.json` file, without memory or secrets.
 
 ### Your accounts, on your terms
 
 Open a bot's **Connections** tab and press **Connect apps** for a gallery of 60 services with search and categories:
 Gmail, Google Calendar, Drive, Docs, Sheets, Slack, Notion, GitHub, Linear, Figma, Canva, Vercel, Supabase and more. Bots
 adds the vendor's own MCP server to OpenCode, and OpenCode does the sign-in in your browser.
+
+![The Connect apps gallery](docs/images/connect-apps.png)
+
+![The Connections tab, with an access level per service](docs/images/connections.png)
 
 | Access | What the bot can do |
 | --- | --- |
@@ -99,6 +119,8 @@ Most services only need you to sign in. Google, Slack and GitHub require an app 
 Making a bot read-only lowers all its connections to **Read only**, and they stay there if you change it back: choose a wider access again yourself.
 
 ### Memory that disappears
+
+![The Memory tab](docs/images/memory.png)
 
 A bot remembers what you tell it about yourself — your name, your language, the tools you like — by writing a hidden
 HTML comment at the end of its reply:
@@ -123,8 +145,6 @@ Routines are OpenCode Automations created from the panel: **daily**, **weekdays*
 testing. The stored prompt carries a hidden `[Routine: …]` marker so a routine turn never teaches memory, and editing a
 routine never stacks the marker.
 
-![A routine run in the chat](docs/images/routines-run.png)
-
 ### A context that fits
 
 The chat stays continuous, but the prompt does not have to carry all of it. The bot settings show **Context** as
@@ -142,7 +162,9 @@ used / limit tokens and a percentage once a reply reports usage; before that the
 
 ### Two avatar families, six states each
 
-![Avatars](docs/images/avatars.png)
+![Every Open Bot Avatar in Plush](docs/images/avatars.png)
+
+![One cat in the seven materials](docs/images/materials.png)
 
 The avatars are **Open Bot Avatar v0.5.2** (MIT) rendered natively: cat, ghost, book, brain, rocket, star, cloud,
 shield, bunny, camera, palette, witch hat, controller, barbell, mug, light bulb, chat, sprout, watering can, bull, egg,
@@ -166,6 +188,8 @@ Bloub's finishes, and they are materials of Open Bot Avatar too:
 ![Sticker and Matrix in both avatar families](docs/images/finishes.png)
 
 ### Real-time voice calls
+
+<img width="260" src="docs/images/call.png" alt="The call window with an iPhone frame">
 
 Bots can hold real-time voice calls through **Fish Audio** (Voice Agents or Realtime), **OpenAI** (Realtime & GPT-Live), **ElevenLabs Agents**, or
 **Grok / xAI**, with optional `think_with_opencode` delegation to the bot's real OpenCode session (tools, skills, and
@@ -365,8 +389,8 @@ with the latest release.
 - **New conversation** writes a handoff first, so the fresh chat opens with the task, the changes and the next step
   instead of an empty page.
 - **Settings › Bots** has four tabs: **Bots** (your bots, new ones and their call voice), **Sidebar** (layout, names, size
-  and the bot bar above the composer), **Calls** (where calls open and the voice services) and **Advanced** (EdgeDock,
-  the bots folder and the remote server). Remove a bot from its row in **Bots** or from its
+  and the bot bar above the composer), **Calls** (where calls open and the voice services) and **Advanced** (the bots
+  folder, the remote server and EdgeDock, a Windows companion that is not part of this package). Remove a bot from its row in **Bots** or from its
   panel, tab **Chat**.
 - **In a bot's composer** the strip above it opens the bot's **Panel** or starts a **Call**; the **+** menu can switch to
   another bot or call one, and `@bot:` mentions any bot by name from any composer.
