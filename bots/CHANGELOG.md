@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.18.0 - 2026-12-29
+
+- **The skills a bot may use are easy to choose.** Search by name or description, see only those that are on or off with their count, and turn each one on with a switch. Long descriptions no longer run out of the panel. Skills blocked in your OpenCode settings are not listed, unless the bot has them on.
+- **What all your bots know:** tell one bot your name, language, time zone or a general rule and the others know it too. It is one short list (1,000 bytes) at the top of every bot's Memory tab, where you can add and delete lines, and **Share** moves a bot's own memory there. A chat gets a change once it has rested for 10 minutes, so its cached prompt is not lost.
+- **Fewer questions:** after a reply with outside tools, a bot keeps your own sentence, word for word, without asking. Anything you did not type still waits for your yes.
+- **Fixed: bots remember again.** A bot whose last read message came from a routine ignored everything said after it.
+- **You decide what a bot learns with outside tools.** Since 0.15.0 a fact from a reply that used the shell, scripts, the web or mail was dropped. Now it waits in the bot's Memory tab, with Remember and Discard, and stays out of its prompt until you accept it.
+- **Fixed** facts saved under the word "topic" instead of their own key.
+
 ## 0.17.0 - 2026-12-29
 
 - **The avatars' own animations say what a bot is doing.** The three moving dots stay for as long as it thinks or writes; before, they left after two seconds. While it uses a tool you see the bot at work.

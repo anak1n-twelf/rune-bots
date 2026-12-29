@@ -8,7 +8,8 @@ Bots stores memory as plain Markdown on your computer:
 
 These files are not encrypted. Anyone with access to that user profile can read them.
 
-When a bot stores a fact, it appends an HTML comment to its reply, for example `<!-- remember color: green -->`. The
+When a bot stores a fact, it appends an HTML comment to its reply, for example `<!-- remember color: green -->`, with the sentence of yours it comes from. A fact for all your bots goes to a
+shared list, which is part of every bot's prompt. The
 OpenCode Rune chat view does not render HTML comments, so the marker is hidden there. The comment stays in the session
 transcript. On later turns OpenCode sends that transcript to the model provider configured for the bot, along with the
 memory inlined into the prompt (a 4 KB budget of the newest essential facts). Deleting a memory file does not remove

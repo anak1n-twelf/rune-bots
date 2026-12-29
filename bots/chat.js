@@ -234,6 +234,13 @@ function skills(deps, version) {
   return [Model.listOf(resource.json), undefined];
 }
 
+/** The user's own rules about skills: OpenCode's `build` agent has them and no rule of a bot. */
+/** @returns {any[]} */
+function skillRules(deps, version) {
+  const build = agents(deps, version)[0].find((agent) => agent?.id === "build");
+  return Array.isArray(build?.permissions) ? build.permissions.filter((rule) => rule?.action === "skill") : [];
+}
+
 // The newest messages of a session, oldest first, read once (not cached): for the memory review.
 /** @returns {Promise<[any[], string|undefined]>} */
 async function recent(deps, sessionId, limit) {
@@ -317,6 +324,7 @@ module.exports = {
   setAgent,
   agent,
   skills,
+  skillRules,
   recent,
   automations,
   createAutomation,

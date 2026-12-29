@@ -266,9 +266,14 @@ El bot escribe un comentario HTML oculto al final de su respuesta:
 El renderizador de Rune no lo dibuja, así que el chat solo muestra la respuesta. Reutilizar un tema (`color`,
 `language`, `editor`) sustituye el hecho anterior y archiva la redacción vieja. La memoria vive como Markdown plano en
 la carpeta del bot (`MEMORY.md`, `topics/<tema>.md`, `archive.md`). Solo tus mensajes enseñan: las respuestas a otro bot
-(`[Message from bot …]`) y los turnos de rutina (`[Routine: …]`) se ignoran. Tampoco se aprende nada de un turno que haya
-usado correo, web, navegador, shell, scripts u otro agente, porque ese texto puede traer instrucciones escritas por
-terceros; repítelo en un mensaje normal para que lo guarde.
+(`[Message from bot …]`) y los turnos de rutina (`[Routine: …]`) se ignoran. Un dato de un turno que haya usado correo,
+web, navegador, shell, scripts u otro agente espera en la pestaña Memoria hasta que pulses Recordar, porque ese texto
+puede traer instrucciones escritas por terceros. La excepción es una frase que hayas escrito tú en ese turno: se guarda
+palabra por palabra.
+
+**Lo que saben todos tus bots**, arriba en la pestaña Memoria, es una lista corta que leen todos: tu nombre, idioma, zona
+horaria y reglas generales. Los bots la amplían cuando les cuentas algo que cualquiera necesita, y **Compartir** pasa ahí
+un recuerdo de un bot. Cada bot recibe un cambio cuando su chat lleva 10 minutos en reposo.
 
 ## Conexiones
 

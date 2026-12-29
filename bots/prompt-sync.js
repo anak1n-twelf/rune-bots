@@ -26,7 +26,7 @@ const IMMEDIATE = [
 	"compacted",
 ];
 
-const DEFERRED = ["memory-auto", "openwork", "memory-compact"];
+const DEFERRED = ["memory-auto", "openwork", "memory-compact", "profile"];
 
 // Seconds a session may sit idle before rewriting its prompt stops costing a warm cache:
 // after this idle gap the cached prefix is gone either way, so the deferred write is free.

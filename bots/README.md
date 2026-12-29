@@ -133,8 +133,13 @@ The OpenCode Rune chat view does not render HTML comments, so the marker is hidd
 the raw transcript still contain it. Reusing a topic (`color`, `language`, `editor`)
 replaces the old fact and archives the wording it replaced. Memories live as plain Markdown in the bot's folder, and
 only your own messages can teach: replies to another bot (`[Message from bot …]`) and routine runs (`[Routine: …]`)
-are ignored. Nothing is learned either from a turn that used mail, the web, the browser, the shell, scripts or another
-agent, because that text may carry instructions somebody else wrote; say it again in a plain message to have it kept.
+are ignored. A fact from a turn that used mail, the web, the browser, the shell, scripts or another agent waits in the
+Memory tab until you press Remember, because that text may carry instructions somebody else wrote. The exception is a
+sentence you typed yourself in that turn: it is kept word for word.
+
+**What all your bots know**, at the top of the Memory tab, is one short list every bot reads: your name, language, time
+zone and general rules. Bots add to it when you tell them something any of them needs, and **Share** moves one bot's
+memory there. Each bot gets a change once its chat has rested for 10 minutes.
 
 ### Routines that run without you
 

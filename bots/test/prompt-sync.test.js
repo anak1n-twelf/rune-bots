@@ -23,7 +23,7 @@ test("exports exactly the documented constants and functions", () => {
 		"new-session",
 		"compacted",
 	]);
-	assert.deepEqual(sync.DEFERRED, ["memory-auto", "openwork", "memory-compact"]);
+	assert.deepEqual(sync.DEFERRED, ["memory-auto", "openwork", "memory-compact", "profile"]);
 	assert.equal(sync.CACHE_TTL_S, 600);
 });
 

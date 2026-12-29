@@ -574,8 +574,12 @@ module.exports = plugin.defineWindow((ctx) => {
 
 	async function writeFiles(bot) {
 		const started = Math.floor(Date.now() / 1000);
+		const stamp = Model.promptStamp(profile());
 		const err = await writeFilesNow(bot);
 		if (err == null) {
+			if (bot.owned === true && getBots()[bot.id]?.promptStamp !== stamp) {
+				updateBot(bot.id, { promptStamp: stamp });
+			}
 			// Whatever this write carried is on disk now: a rewrite held back before it started has nothing left to do.
 			const held = PromptSync.pending(promptPending, bot.id);
 			if (held != null && (typeof held.since !== "number" || held.since < started)) {
@@ -599,6 +603,7 @@ module.exports = plugin.defineWindow((ctx) => {
 		}
 		return await AgentFile.write(process, bot, getPrefs().mainBot === bot.id, {
 			call: call != null && call.available() === true,
+			profile: profile(),
 		});
 	}
 
@@ -1433,6 +1438,59 @@ module.exports = plugin.defineWindow((ctx) => {
 		return [true, null];
 	}
 
+	// What all the bots know about the user (Settings are one record, so it is one list for all). The bots' files catch up
+	// in flushPrompts, when each chat rests. Returns [saved, reason] with reason "secret" | "empty" | "protected" | "full".
+	const profile = () => Model.profileOf(getPrefs());
+	function addProfile(text, origin, topic) {
+		const [next, reason] = Model.rememberProfile(profile(), text, origin, topic);
+		if (next == null) {
+			return [false, reason];
+		}
+		setPref("profile", next);
+		return [true, null];
+	}
+	function removeProfile(factId) {
+		setPref("profile", profile().filter((fact) => fact.id !== factId));
+	}
+	// Moves one memory of a bot to the profile.
+	function shareMemory(id, memoryId) {
+		const memory = (getBots()[id]?.memories ?? []).find((entry) => entry.id === memoryId);
+		if (memory == null) {
+			return [false, null];
+		}
+		const result = addProfile(memory.text, memory.origin === "manual" ? "manual" : "automatic", memory.topic);
+		if (result[0] || result[1] == null) {
+			editMemory(id, memoryId, null);
+		}
+		return result;
+	}
+
+	// Keeps a fact a bot learned: in the profile when it is for everyone, else (or when the profile is full) its own.
+	function learn(id, text, topic, shared) {
+		if (shared) {
+			const [saved, reason] = addProfile(text, "automatic", topic);
+			if (saved || reason !== "full") {
+				const rest = saved ? Model.withoutTopic(getBots()[id] ?? {}, topic) : undefined;
+				if (rest != null) {
+					saveBot(id, rest, true, "memory-auto");
+				}
+				return [saved, reason];
+			}
+		}
+		return addMemory(id, text, "automatic", null, topic);
+	}
+	// A fact from a turn that used outside tools: the user says yes (it becomes a memory) or no (it is dropped).
+	// Returns [saved, reason] like addMemory.
+	function resolvePending(id, factId, keep) {
+		const fact = (getBots()[id]?.pending ?? []).find((entry) => entry.id === factId);
+		if (fact == null) {
+			return [false, null];
+		}
+		const result = keep ? learn(id, fact.text, fact.topic, fact.shared === true) : [false, null];
+		updateBot(id, { pending: (getBots()[id]?.pending ?? []).filter((entry) => entry.id !== factId) });
+		return result;
+	}
+
 	// Returns [saved, reason] with reason "empty" | "protected" | null.
 	function editMemory(id, memoryId, patch, actor) {
 		const bot = getBots()[id];
@@ -1565,9 +1623,12 @@ module.exports = plugin.defineWindow((ctx) => {
 					noteLastLine(bot, messages);
 					const cursor = bot.memoryCursor ?? "";
 					let newest = cursor;
+					const unread = Model.unreadFrom(messages, cursor);
+					let asked = 0;
 					let userTurn = false;
 					let outside = false;
-					for (const message of messages) {
+					let said = "";
+					for (const [index, message] of messages.entries()) {
 						const messageId = typeof message === "object" && message !== null ? String(message.id ?? "") : "";
 						const role = Model.roleOf(message);
 						// Only an assistant reply still streaming stops the scan, so the cursor does not pass it.
@@ -1578,16 +1639,31 @@ module.exports = plugin.defineWindow((ctx) => {
 						if (role === "user") {
 							userTurn = isUserTurn(message);
 							outside = false;
+							said = Model.textOf(message);
 						}
 						outside = outside || (role === "assistant" && Model.usedOutsideTools(message));
-						if (messageId > cursor && role === "assistant" && userTurn && !outside) {
+						if (index >= unread && role === "assistant" && userTurn) {
 							for (const fact of Model.rememberTags(Model.textOf(message))) {
-								addMemory(bot.id, fact.text, "automatic", null, fact.topic);
+								// After outside tools, somebody else's text may be behind the bot's wording (mail, a web page): only
+								// the user's own sentence is kept without asking. For the rest, the user decides.
+								const text = outside ? Model.userWords(fact.quote, said) : fact.text;
+								if (text != null) {
+									learn(bot.id, text, fact.topic, fact.shared === true);
+									continue;
+								}
+								const pending = Model.queueFact(getBots()[bot.id] ?? bot, fact.text, fact.topic, fact.shared === true ? profile() : undefined);
+								if (pending != null) {
+									updateBot(bot.id, { pending });
+									asked += 1;
+								}
 							}
 						}
-						if (messageId > newest) {
+						if (index >= unread && messageId !== "") {
 							newest = messageId;
 						}
+					}
+					if (asked > 0) {
+						toast.Show({ title: t("memory.pending.toast", { name: bot.name }), description: t("memory.pending.toast.description"), variant: "default" });
 					}
 					if (newest !== cursor) {
 						updateBot(bot.id, { memoryCursor: newest });
@@ -2108,8 +2184,24 @@ module.exports = plugin.defineWindow((ctx) => {
 		changed.Fire();
 	}
 
+	// Marks the agent files written with another profile (or older memory rules) as due. The mark is in the bot's record,
+	// so a reload, or another window, does not lose it.
+	function holdStalePrompts() {
+		const stamp = Model.promptStamp(profile());
+		for (const bot of Object.values(getBots())) {
+			const held = PromptSync.pending(promptPending, bot.id);
+			if (bot.owned !== true || bot.promptStamp === stamp) {
+				if (held != null && held.reasons.length === 1 && held.reasons[0] === "profile") {
+					promptPending = PromptSync.clear(promptPending, bot.id);
+				}
+			} else if (held == null) {
+				promptPending = { ...promptPending, [bot.id]: { pendingSince: Math.floor(Date.now() / 1000), reasons: ["profile"] } };
+			}
+		}
+	}
 	// Writes the agent files whose rewrite was held back, once it no longer costs a warm cache.
 	async function flushPrompts() {
+		holdStalePrompts();
 		for (const id of Object.keys(promptPending)) {
 			const bot = getBots()[id];
 			if (bot == null) {
@@ -2132,7 +2224,7 @@ module.exports = plugin.defineWindow((ctx) => {
 				idleS = now - Math.max(since, externalActivity[id] ?? 0);
 			}
 			const due = PromptSync.due(promptPending, { botId: id, now, idleS, busy, compacted: foldedBots[id] === true });
-			if (due || !contextSettings().deferPrompt) {
+			if (due || bot.sessionId == null || !contextSettings().deferPrompt) {
 				// writeFiles clears the pending entry once the write lands; a failed write keeps it for the next check.
 				const err = await writeBot(id);
 				server.Invalidate("/api/agent");
@@ -2619,6 +2711,11 @@ module.exports = plugin.defineWindow((ctx) => {
 		saveBot,
 		makeEditable,
 		addMemory,
+		resolvePending,
+		profile,
+		addProfile,
+		removeProfile,
+		shareMemory,
 		editMemory,
 		newConversation,
 		// Context section of the panel: read-only status in render, settings through the prefs store.
@@ -2704,6 +2801,11 @@ module.exports = plugin.defineWindow((ctx) => {
 		getPrefs,
 		saveBot,
 		addMemory,
+		resolvePending,
+		profile,
+		addProfile,
+		removeProfile,
+		shareMemory,
 		editMemory,
 		createBot,
 		changed,

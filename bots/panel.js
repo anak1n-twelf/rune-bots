@@ -18,6 +18,7 @@ const Bloub = require("./bloub");
 const Motion = require("./motion");
 const Routines = require("./routines");
 const Workspace = require("./workspace");
+const SkillsView = require("./skills-view");
 
 let deps = null;
 
@@ -70,6 +71,7 @@ function editorsFor(bot) {
     description: make(bot.description ?? ""),
     instructions: make(bot.instructions ?? ""),
     memory: make(""),
+    profile: make(""),
     search: make(""),
     work: make(""),
     routineName: make(""),
@@ -78,6 +80,7 @@ function editorsFor(bot) {
     routineValue: make(""),
     noteName: make(""),
     noteBody: make(""),
+    skillSearch: make(""),
     skillName: make(""),
     skillDesc: make(""),
     skillBody: make(""),
@@ -754,38 +757,9 @@ function skillsSection(view, bot, ed) {
   }
   rows.push(...wide("ownSkills", deps.t("skills.own.title"), deps.t("skills.own.description"), ui.col({ gap: 6, w: "full" }, ownControls)));
   if (mode === "selected") {
-    const chosen = new Set(bot.skills ?? []);
     const [list, err] = Chat.skills(deps, skillsVersion);
-    const items = [];
-    for (const skill of list) {
-      if (typeof skill === "object" && skill !== null && typeof skill.id === "string") {
-        const id = skill.id;
-        items.push(
-          ui.checkbox({
-            key: id,
-            text: String(skill.name ?? id),
-            description: Model.preview(skill.description, 110),
-            checked: chosen.has(id),
-            onChange: (event) => {
-              const next = [];
-              for (const existing of bot.skills ?? []) {
-                if (existing !== id) {
-                  next.push(existing);
-                }
-              }
-              if (event.checked) {
-                next.push(id);
-              }
-              deps.saveBot(bot.id, { skills: next }, true);
-            },
-          }),
-        );
-      }
-    }
-    if (items.length === 0) {
-      items.push(ui.text(err ?? deps.t("skills.none"), NOTE));
-    }
-    rows.push(...wide("skillList", deps.t("skills.list"), deps.t("skills.list.description"), ui.col({ gap: 8, w: "full" }, items)));
+    const read = ["/api/skill", "/api/agent"].map((path) => deps.server.Resource(path, skillsVersion)).map(({ status, generation }) => status + ":" + generation).join("|");
+    rows.push(...wide("skillList", deps.t("skills.list"), deps.t("skills.list.description"), SkillsView.body(deps, view, bot, ed.skillSearch, list, Chat.skillRules(deps, skillsVersion), err, read)));
   }
   return ui.settingsList({ title: deps.t("skills.title") }, rows);
 }
@@ -925,6 +899,19 @@ function memoryRows(view, bot, query) {
               deps.editMemory(bot.id, memory.id, { essential: event.checked === true });
             },
           }),
+          ui.button({
+            key: "share-" + memory.id,
+            text: deps.t("memory.share"),
+            help: deps.t("memory.share.help"),
+            variant: "ghost",
+            size: "small",
+            onPress: () => {
+              const [saved, reason] = deps.shareMemory(bot.id, memory.id);
+              if (!saved && reason != null) {
+                memoryFailed(reason);
+              }
+            },
+          }),
           confirmButton(view, "forget-" + bot.id + "-" + memory.id, deps.t("memory.delete"), deps.t("confirm.remove"), "ghost", false, () => {
             deps.editMemory(bot.id, memory.id, undefined);
           }, "trash"),
@@ -936,6 +923,75 @@ function memoryRows(view, bot, query) {
     items.push(ui.text(memories.length === 0 ? deps.t("memory.empty") : deps.t("memory.noMatch"), NOTE));
   }
   return ui.col({ gap: 4, w: "full" }, items);
+}
+
+// Shown wherever something could not go to the profile or to a memory.
+function memoryFailed(reason) {
+  const key = reason === "secret" ? "memory.secret" : reason === "full" ? "memory.profile.full" : "memory.pending.failed";
+  deps.toast.Show({ title: deps.t("toast.error"), description: deps.t(key), variant: "error" });
+}
+
+// What all the bots know about the user: the same list in every bot's Memory tab.
+function profileControl(view, ed) {
+  const add = () => {
+    const text = Model.trim(ed.profile.Text());
+    if (text === "") {
+      return;
+    }
+    const [saved, reason] = deps.addProfile(text, "manual");
+    if (saved || reason == null) {
+      ed.profile.SetText("");
+    } else {
+      memoryFailed(reason);
+    }
+  };
+  const rows = deps.profile().map((fact) =>
+    ui.row({ key: "profile-" + fact.id, w: "full", gap: 8, align: "center", py: 2 }, [
+      ui.text(fact.topic != null && fact.topic !== "" ? fact.topic + ": " + fact.text : fact.text, { size: 12, color: "text-base", wrap: true, grow: 1, minW: 0 }),
+      confirmButton(view, "profile-forget-" + fact.id, deps.t("memory.delete"), deps.t("confirm.remove"), "ghost", false, () => {
+        deps.removeProfile(fact.id);
+      }, "trash"),
+    ]),
+  );
+  return ui.col({ gap: 6, w: "full" }, [
+    ui.row({ gap: 8, w: "full", align: "center" }, [
+      ui.field({ key: "profile", editor: ed.profile, grow: 1, placeholder: deps.t("memory.placeholder"), onSubmit: add }),
+      ui.button({ key: "profileAdd", text: deps.t("memory.addButton"), variant: "neutral", onPress: add }),
+    ]),
+    ...(rows.length > 0 ? rows : [ui.text(deps.t("memory.profile.empty"), NOTE)]),
+  ]);
+}
+// Facts that wait for the user's yes, on top of the memories: their turn used outside tools.
+function pendingRows(bot) {
+  return (bot.pending ?? []).map((fact) =>
+    ui.row({ key: "pending-" + fact.id, w: "full", gap: 8, align: "center", py: 2 }, [
+      ui.col({ grow: 1, minW: 0, gap: 2 }, [
+        ui.text(fact.topic != null && fact.topic !== "" ? fact.topic + ": " + fact.text : fact.text, { size: 12, color: "text-base", wrap: true }),
+        ...(fact.shared === true ? [ui.text(deps.t("memory.profile"), MUTED)] : []),
+      ]),
+      ui.button({
+        key: "keep-" + fact.id,
+        text: deps.t("memory.pending.keep"),
+        variant: "neutral",
+        size: "small",
+        onPress: () => {
+          const [saved, reason] = deps.resolvePending(bot.id, fact.id, true);
+          if (!saved && reason != null) {
+            memoryFailed(reason);
+          }
+        },
+      }),
+      ui.button({
+        key: "drop-" + fact.id,
+        text: deps.t("memory.pending.drop"),
+        variant: "ghost",
+        size: "small",
+        onPress: () => {
+          deps.resolvePending(bot.id, fact.id, false);
+        },
+      }),
+    ]),
+  );
 }
 
 function memorySection(view, bot, ed) {
@@ -957,6 +1013,7 @@ function memorySection(view, bot, ed) {
   return ui.settingsList(
     { title: deps.t("memory.title") },
     flatten([
+      wide("memoryProfile", deps.t("memory.profile"), deps.t("memory.profile.description"), profileControl(view, ed)),
       wide(
         "memoryAdd",
         deps.t("memory.add"),
@@ -966,6 +1023,9 @@ function memorySection(view, bot, ed) {
           ui.button({ text: deps.t("memory.addButton"), variant: "neutral", onPress: add }),
         ]),
       ),
+      (bot.pending ?? []).length > 0
+        ? wide("memoryPending", deps.t("memory.pending"), deps.t("memory.pending.description"), ui.col({ gap: 4, w: "full" }, pendingRows(bot)))
+        : [],
       wide(
         "memoryList",
         deps.t("memory.list", { count: memories.length }),
@@ -1927,7 +1987,7 @@ let currentTab = "profile";
 // The text fields each tab draws: a memo around a field needs its version (view.js editorsVersion).
 const TAB_FIELDS = {
   profile: ["name", "description"],
-  behavior: ["instructions", "skillName", "skillDesc", "skillBody"],
+  behavior: ["instructions", "skillSearch", "skillName", "skillDesc", "skillBody"],
   connections: [],
   memory: ["memory", "search", "noteName", "noteBody"],
   routines: ["routineName", "routinePrompt", "routineTime", "routineValue"],

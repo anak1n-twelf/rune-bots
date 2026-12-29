@@ -253,7 +253,7 @@ function createHost(options = {}) {
   let made = 0;
   function answer(method, route) {
     if (route === "/api/agent") {
-      return { data: h.written.map((id) => ({ id })) };
+      return { data: [...h.written.map((id) => ({ id })), ...(h.agents ?? [])] };
     }
     if (route.startsWith("/api/experimental/automation")) {
       return { data: h.automations };
