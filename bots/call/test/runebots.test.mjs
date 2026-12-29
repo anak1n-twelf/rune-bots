@@ -74,7 +74,7 @@ const fb = loadRuneBots({ dbDir: path.join(root, 'no-db'), agentsDir: agentsC })
 assert.deepEqual(fb.map((b) => b.id), ['bot-bonni-e', 'bot-fuzzy-nyx'], 'fallback lists bot-*.md only');
 assert.deepEqual(fb[1], {
   id: 'bot-fuzzy-nyx', name: 'Fuzzy Nyx', description: 'Universe Commander', avatarId: 'cat',
-  material: 'fuzzy', color: '#2b2b33', model: 'opencode-go/hy4-flash', pinned: false,
+  material: 'solid', color: '#2b2b33', model: 'opencode-go/hy4-flash', pinned: false,
 }, 'frontmatter parsed');
 for (const b of fb) assert.deepEqual(Object.keys(b), FIELDS);
 
