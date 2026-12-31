@@ -9,6 +9,7 @@ const Utf8 = require("./utf8");
 // synchronous; only handlers that call the request-based Chat functions or Dialog.ConfirmAsync are `async`.
 
 const ui = require("@opencode/ui");
+const Fields = require("./fields");
 const ConnectionsView = require("./connections-view");
 const Model = require("./model");
 const Chat = require("./chat");
@@ -18,6 +19,7 @@ const Bloub = require("./bloub");
 const Motion = require("./motion");
 const Routines = require("./routines");
 const Workspace = require("./workspace");
+const Wallclock = require("./wallclock");
 const SkillsView = require("./skills-view");
 
 let deps = null;
@@ -27,9 +29,17 @@ const ROOT = Object.freeze({ grow: 1, h: "full", minH: 0 });
 const MUTED = Object.freeze({ size: 11, color: "text-weaker", truncate: true });
 const NOTE = Object.freeze({ size: 12, color: "text-weak", wrap: true });
 
+/** The profile fields: what they hold in the record. */
+const FIELDS = {
+  name: (bot) => bot.name ?? "",
+  description: (bot) => bot.description ?? "",
+  instructions: (bot) => bot.instructions ?? "",
+};
+/** Per-bot text of the profile fields when they last followed the record. */
+const followed = new Map();
 /** Per-bot editors, created once per bot id (the host keeps their text across renders). */
 const editors = new Map();
-/** Per-bot routine editor state: `{ open, id, kind, weekday, paused, runIn }`. */
+/** Per-bot routine editor state: `{ open, id, kind, weekday, paused, runIn, saving }`. */
 const drafts = new Map();
 /** Per-bot preview state for the avatar's forced animation state ("" or undefined = live). */
 const previewState = new Map();
@@ -63,13 +73,14 @@ function init(nextDeps) {
 function editorsFor(bot) {
   const existing = editors.get(bot.id);
   if (existing) {
+    follow(bot, existing);
     return existing;
   }
-  const make = (text) => deps.ctx.CreateEditor(text);
+  const make = (text) => Fields.create(deps.ctx, text);
   const set = {
-    name: make(bot.name),
-    description: make(bot.description ?? ""),
-    instructions: make(bot.instructions ?? ""),
+    name: make(FIELDS.name(bot)),
+    description: make(FIELDS.description(bot)),
+    instructions: make(FIELDS.instructions(bot)),
     memory: make(""),
     profile: make(""),
     search: make(""),
@@ -88,14 +99,29 @@ function editorsFor(bot) {
     clientSecret: make(""),
   };
   editors.set(bot.id, set);
+  followed.set(bot.id, Object.fromEntries(Object.entries(FIELDS).map(([name, read]) => [name, read(bot)])));
   return set;
+}
+
+// The main bot, a tool or another window can change these too: a field without text of the user's own follows the record.
+function follow(bot, ed) {
+  const last = followed.get(bot.id);
+  for (const [name, read] of Object.entries(FIELDS)) {
+    const now = read(bot);
+    if (now !== last[name]) {
+      if (Model.trim(ed[name].Text()) === Model.trim(last[name])) {
+        ed[name].SetText(now);
+      }
+      last[name] = now;
+    }
+  }
 }
 
 function draftFor(bot) {
   let draft = drafts.get(bot.id);
   if (draft == null) {
     // New routines run as a subagent (Routines.DEFAULT_RUN_IN): a scheduled turn is noise in the bot's own chat.
-    draft = { open: false, id: undefined, kind: "weekdays", weekday: "1", paused: false, runIn: Routines.DEFAULT_RUN_IN };
+    draft = { open: false, id: undefined, kind: "weekdays", weekday: "1", paused: false, runIn: Routines.DEFAULT_RUN_IN, saving: false };
     drafts.set(bot.id, draft);
   }
   return draft;
@@ -128,23 +154,26 @@ function swatches(view, current, onPick) {
   const items = [];
   for (const hex of Avatar.PALETTE) {
     items.push(
+      // The chosen one is a dot inside a ring: a border alone is lost on most of these colours.
       ui.box({
         key: hex,
-        w: 22,
-        h: 22,
-        radius: 11,
-        fill: hex,
-        border: (current ?? "").toLowerCase() === hex ? "border-strong" : "border-weak",
+        w: 26,
+        h: 26,
+        radius: 13,
+        align: "center",
+        justify: "center",
+        border: (current ?? "").toLowerCase() === hex ? "text-strong" : undefined,
         role: "button",
         focusable: true,
         label: deps.t("config.color") + " " + hex,
         onPress: () => {
           onPick(hex);
         },
-      }),
+      }, [ui.box({ key: "dot", w: 18, h: 18, radius: 9, fill: hex, border: "border-weak" })]),
     );
   }
-  return ui.row({ gap: 6, wrap: true }, items);
+  // Pulled left by the ring's own room, so the first colour lines up with the title.
+  return ui.row({ gap: 4, ml: -4, wrap: true }, items);
 }
 
 function chips(options, current, onPick) {
@@ -453,6 +482,15 @@ function header(view, bot) {
   return Sprite.memo(view, "panel:head:" + bot.id, deps.version() + "|" + deps.animVersion(), () => headerBody(view, bot));
 }
 
+// What the bot is doing goes first; at rest, its own title is worth more than "Ready".
+function headline(bot, state) {
+  const about = bot.description && bot.description !== bot.name ? bot.description : "";
+  if (about === "") {
+    return deps.t("status." + state);
+  }
+  return state === "idle" ? about : deps.t("status." + state) + deps.t("routines.separator") + about;
+}
+
 function headerBody(view, bot) {
   const [live, age, blend] = deps.animation(bot);
   const forced = previewState.get(bot.id);
@@ -474,12 +512,11 @@ function headerBody(view, bot) {
     }),
     ui.col({ grow: 1, minW: 0, gap: 2 }, [
       ui.text(bot.name, { size: 16, weight: "semibold", color: "text-strong", truncate: true }),
-      ui.text(
-        bot.description && bot.description !== "" && bot.description !== bot.name
-          ? bot.description
-          : deps.t("status." + live),
-        { ...MUTED, color: "text-weak" }, // the bot's own title: readable over a dark wallpaper too
-      ),
+      ui.text(headline(bot, live), {
+        ...MUTED,
+        // text-weak is readable over a dark wallpaper too.
+        color: live === "blocked" ? "status-danger" : live === "waiting" ? "status-warning" : "text-weak",
+      }),
     ]),
     deps.call ? callButton(view, bot) : chatButton(view, bot),
   ]);
@@ -519,7 +556,12 @@ function profile(view, bot, ed) {
             onSubmit: saveName,
           }),
           ui.row({ justify: "end", w: "full" }, [
-            ui.button({ text: deps.t("config.save"), variant: "neutral", onPress: saveName }),
+            ui.button({
+              text: deps.t("config.save"),
+              variant: "neutral",
+              disabled: Model.trim(ed.name.Text()) === "" || (Model.trim(ed.name.Text()) === (bot.name ?? "") && Model.oneLine(ed.description.Text()) === (bot.description ?? "")),
+              onPress: saveName,
+            }),
           ]),
         ]),
       ),
@@ -643,7 +685,7 @@ function behavior(view, bot, ed) {
         }),
       ),
       ui.settingsRow(
-        { id: "permissions", title: deps.t("config.permissions"), description: deps.t("config.permissions.description") },
+        { id: "permissions", title: deps.t("config.permissions"), description: deps.t("perm." + (bot.permission ?? "ask") + ".about") },
         ui.select({
           key: "permission",
           value: bot.permission ?? "ask",
@@ -689,18 +731,11 @@ function skillsSection(view, bot, ed) {
           ui.text(String(s.name ?? s.id), { size: 12, weight: "medium", color: "text-base", wrap: true }),
           ui.text(Model.preview(s.description ?? "", 120), MUTED),
         ]),
-        ui.iconButton({
-          key: "del-" + s.id,
-          icon: "trash",
-          variant: "ghost",
-          label: deps.t("skills.own.delete"),
-          help: deps.t("skills.own.delete"),
-          onPress: () => {
-            if (typeof deps.removeBotSkill === "function") {
-              deps.removeBotSkill(bot.id, s.id);
-            }
-          },
-        }),
+        confirmButton(view, "del-" + bot.id + "-" + s.id, deps.t("skills.own.delete"), deps.t("confirm.remove"), "ghost", false, async () => {
+          if (typeof deps.removeBotSkill === "function") {
+            await deps.removeBotSkill(bot.id, s.id);
+          }
+        }, "trash"),
       ]),
     );
   }
@@ -776,21 +811,14 @@ function knowledgeSection(view, bot, ed) {
     items.push(
       ui.row({ key: "doc-" + doc.name, w: "full", gap: 8, align: "center", py: 2 }, [
         ui.col({ grow: 1, minW: 0, gap: 2 }, [
-          ui.text(doc.name, { size: 12, weight: "medium", color: "text-base", wrap: true }),
+          ui.text(doc.source ?? doc.name, { size: 12, weight: "medium", color: "text-base", wrap: true }),
           detail !== "" ? ui.text(detail, MUTED) : ui.text("", MUTED),
         ]),
-        ui.iconButton({
-          key: "del-" + doc.name,
-          icon: "trash",
-          variant: "ghost",
-          label: deps.t("knowledge.delete"),
-          help: deps.t("knowledge.delete"),
-          onPress: () => {
-            if (typeof deps.removeKnowledge === "function") {
-              deps.removeKnowledge(bot.id, doc.name);
-            }
-          },
-        }),
+        confirmButton(view, "del-" + bot.id + "-" + doc.name, deps.t("knowledge.delete"), deps.t("confirm.remove"), "ghost", false, async () => {
+          if (typeof deps.removeKnowledge === "function") {
+            await deps.removeKnowledge(bot.id, doc.name);
+          }
+        }, "trash"),
       ]),
     );
   }
@@ -870,6 +898,9 @@ function templateSection(bot) {
   ]);
 }
 
+/** Per-bot id of the memory whose text is in the memory field, being corrected. */
+const correcting = new Map();
+
 function memoryRows(view, bot, query) {
   const items = [];
   const memories = bot.memories ?? [];
@@ -883,13 +914,20 @@ function memoryRows(view, bot, query) {
         origin = origin + " (" + memory.by + ")";
       }
       const title = memory.topic && memory.topic !== "" ? memory.topic + ": " + memory.text : memory.text;
-      const detail = typeof memory.at === "number" ? origin + " | " + deps.i18n.Date(memory.at, "monthDay") : origin;
+      const detail = [
+        origin,
+        ...(typeof memory.at === "number" ? [deps.i18n.Date(memory.at, "monthDay")] : []),
+        // The switch beside it has no words of its own.
+        ...(memory.essential ? [deps.t("memory.essential")] : []),
+      ].join(deps.t("routines.separator"));
       items.push(
-        ui.row({ key: memory.id, w: "full", gap: 8, align: "center", py: 2 }, [
-          ui.col({ grow: 1, minW: 0, gap: 2 }, [
+        ui.row({ key: memory.id, w: "full", gap: 8, align: "center", wrap: true, py: 2 }, [
+          // In a narrow panel the text keeps its width and the controls go under it.
+          ui.col({ grow: 1, minW: 200, gap: 2 }, [
             ui.text(title, { size: 12, color: "text-base", wrap: true }),
             ui.text(detail, MUTED),
           ]),
+          ui.row({ key: "controls", gap: 8, align: "center" }, [
           ui.switch({
             key: "essential",
             checked: memory.essential,
@@ -897,6 +935,21 @@ function memoryRows(view, bot, query) {
             help: deps.t("memory.essential.help"),
             onChange: (event) => {
               deps.editMemory(bot.id, memory.id, { essential: event.checked === true });
+            },
+          }),
+          ui.iconButton({
+            key: "edit-" + memory.id,
+            icon: "edit",
+            variant: "ghost",
+            pressed: correcting.get(bot.id) === memory.id,
+            label: deps.t("memory.edit"),
+            help: deps.t("memory.edit"),
+            onPress: () => {
+              const field = editorsFor(bot).memory;
+              correcting.set(bot.id, memory.id);
+              field.SetText(title);
+              field.Focus();
+              deps.changed.Fire();
             },
           }),
           ui.button({
@@ -915,6 +968,7 @@ function memoryRows(view, bot, query) {
           confirmButton(view, "forget-" + bot.id + "-" + memory.id, deps.t("memory.delete"), deps.t("confirm.remove"), "ghost", false, () => {
             deps.editMemory(bot.id, memory.id, undefined);
           }, "trash"),
+          ]),
         ]),
       );
     }
@@ -999,8 +1053,25 @@ function memorySection(view, bot, ed) {
   const memories = bot.memories ?? [];
   // Apart from the fields beside it: a keystroke in one of them builds the section, not up to hundreds of rows.
   const rows = view.Memo("memories:" + bot.id, deps.version() + "|" + query, () => memoryRows(view, bot, query));
+  const fixing = memories.find((memory) => memory.id === correcting.get(bot.id));
+  const stop = () => {
+    correcting.delete(bot.id);
+    ed.memory.SetText("");
+    deps.changed.Fire();
+  };
   const add = async () => {
     const text = Model.trim(ed.memory.Text());
+    if (text !== "" && fixing !== undefined) {
+      if (Model.looksLikeSecret(text)) {
+        memoryFailed("secret");
+        return;
+      }
+      // What the user corrects is theirs from then on: a bot cannot write over it. Its place and "every chat" stay.
+      const [topic, body] = Model.splitTopic(text);
+      deps.editMemory(bot.id, fixing.id, { text: body, topic, origin: "manual", at: Model.now() });
+      stop();
+      return;
+    }
     if (text !== "") {
       const [, reason] = await deps.addMemory(bot.id, text, "manual");
       if (reason === "secret") {
@@ -1013,19 +1084,21 @@ function memorySection(view, bot, ed) {
   return ui.settingsList(
     { title: deps.t("memory.title") },
     flatten([
-      wide("memoryProfile", deps.t("memory.profile"), deps.t("memory.profile.description"), profileControl(view, ed)),
-      wide(
-        "memoryAdd",
-        deps.t("memory.add"),
-        deps.t("memory.add.description"),
-        ui.row({ gap: 8, w: "full", align: "center" }, [
-          ui.field({ key: "memory", editor: ed.memory, grow: 1, placeholder: deps.t("memory.placeholder"), onSubmit: add }),
-          ui.button({ text: deps.t("memory.addButton"), variant: "neutral", onPress: add }),
-        ]),
-      ),
+      // A question for the user goes first.
       (bot.pending ?? []).length > 0
         ? wide("memoryPending", deps.t("memory.pending"), deps.t("memory.pending.description"), ui.col({ gap: 4, w: "full" }, pendingRows(bot)))
         : [],
+      wide("memoryProfile", deps.t("memory.profile"), deps.t("memory.profile.description"), profileControl(view, ed)),
+      wide(
+        "memoryAdd",
+        deps.t(fixing !== undefined ? "memory.edit" : "memory.add"),
+        deps.t(fixing !== undefined ? "memory.edit.description" : "memory.add.description"),
+        ui.row({ gap: 8, w: "full", align: "center" }, [
+          ui.field({ key: "memory", editor: ed.memory, grow: 1, placeholder: deps.t("memory.placeholder"), onSubmit: add }),
+          ...(fixing !== undefined ? [ui.button({ key: "memoryCancel", text: deps.t("routines.cancel"), variant: "ghost", onPress: stop })] : []),
+          ui.button({ key: "memorySave", text: deps.t(fixing !== undefined ? "config.save" : "memory.addButton"), variant: "neutral", onPress: add }),
+        ]),
+      ),
       wide(
         "memoryList",
         deps.t("memory.list", { count: memories.length }),
@@ -1142,7 +1215,8 @@ function automationBelongs(automation, bot) {
   if (typeof automation !== "object" || automation === null || bot.sessionId == null) {
     return false;
   }
-  if (automation.sessionID === bot.sessionId) {
+  // One the plugin made for this bot is its own even when its session is not the bot's any more.
+  if (automation.sessionID === bot.sessionId || (bot.routineMeta ?? {})[automation.id] != null) {
     return true;
   }
   const action = automation.action;
@@ -1169,6 +1243,8 @@ function scheduleLabel(schedule) {
   } else if (kind === "once") {
     // Luau string.gsub returns two values; only the string is passed on.
     return deps.t("routines.label.once", { at: (schedule.value ?? "").replace(/T/g, " ") });
+  } else if (kind === "raw") {
+    return deps.t("routines.label.raw", { value: schedule.value ?? "" });
   }
   return deps.t("routines.label.cron", { cron: schedule.value ?? "" });
 }
@@ -1187,9 +1263,13 @@ function routinePrompt(name, prompt, mark) {
 
 function openDraft(bot, ed, automation) {
   const draft = draftFor(bot);
+  if (draft.saving) {
+    return; // The fields still belong to the routine being saved.
+  }
   draft.open = true;
   if (automation == null) {
     draft.id = undefined;
+    draft.original = undefined;
     draft.paused = false;
     draft.kind = "weekdays";
     draft.weekday = "1";
@@ -1213,6 +1293,8 @@ function openDraft(bot, ed, automation) {
     const fromAction =
       typeof to === "object" && to !== null && typeof to.subagent === "string" ? "subagent" : "chat";
     draft.runIn = stored != null && stored.runIn != null ? Routines.runInOf(stored.runIn) : fromAction;
+    // What the editor does not show and an edit must not lose.
+    draft.original = { schedule: { ...schedule, time: schedule.time ?? "09:00", weekday: draft.weekday }, trigger: automation.trigger, to };
     ed.routineName.SetText(String(automation.name ?? ""));
     ed.routinePrompt.SetText(
       routinePrompt(
@@ -1243,6 +1325,54 @@ async function writeAgentForSubagent(bot) {
   return true;
 }
 
+// When a schedule being written runs next, in milliseconds, or undefined when only OpenCode can tell (a cron, "every
+// N hours", another time zone). `format` is the host's "monthDayTime": it knows this computer's time zone.
+function nextRun(schedule, now, format) {
+  const ahead = Wallclock.offsetAt(format, now);
+  if ((typeof schedule.tz === "string" && schedule.tz !== "") || ahead === undefined) {
+    return undefined;
+  }
+  if (schedule.kind === "once") {
+    const wall = Date.parse(Model.trim(schedule.value ?? "").replace(" ", "T") + ":00Z");
+    return Number.isNaN(wall) ? undefined : Wallclock.instant(format, wall);
+  }
+  if (schedule.kind !== "daily" && schedule.kind !== "weekdays" && schedule.kind !== "weekly") {
+    return undefined;
+  }
+  const [hours, minutes] = Model.trim(schedule.time ?? "").split(":").map(Number);
+  const today = new Date(now + ahead * 60000);
+  for (let day = 0; day <= 7; day++) {
+    const wall = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() + day, hours, minutes);
+    const week = new Date(wall).getUTCDay();
+    const fits = schedule.kind === "daily" || (schedule.kind === "weekdays" ? week >= 1 && week <= 5 : String(week) === schedule.weekday);
+    if (fits && wall > today.getTime()) {
+      return Wallclock.instant(format, wall);
+    }
+  }
+  return undefined;
+}
+
+// The line under the schedule: when it runs next, or what is missing, before the user presses Save.
+function scheduleHint(schedule, now) {
+  if (schedule.kind === "raw") {
+    return "";
+  }
+  const [, reason] = Routines.trigger(schedule);
+  if (reason !== undefined) {
+    return deps.t("routines.bad." + reason);
+  }
+  const format = (at) => deps.i18n.Date(at, "monthDayTime");
+  const at = nextRun(schedule, now, format);
+  if (at === undefined) {
+    return schedule.kind === "cron" ? "" : scheduleLabel(schedule);
+  }
+  if (at <= now) {
+    return deps.t("routines.past");
+  }
+  const day = new Date(at + (Wallclock.offsetAt(format, at) ?? 0) * 60000).getUTCDay();
+  return deps.t("routines.next", { at: deps.t("weekday." + day) + ", " + format(at) });
+}
+
 function routineEditor(view, bot, ed, directory) {
   const draft = draftFor(bot);
   const kind = draft.kind;
@@ -1250,7 +1380,7 @@ function routineEditor(view, bot, ed, directory) {
     ui.select({
       key: "kind",
       value: kind,
-      options: options("routines.kind.", Routines.KINDS),
+      options: options("routines.kind.", draft.original?.schedule.kind === "raw" ? ["raw", ...Routines.KINDS] : Routines.KINDS),
       onChange: (event) => {
         draft.kind = event.value ?? "daily";
         deps.changed.Fire();
@@ -1272,6 +1402,8 @@ function routineEditor(view, bot, ed, directory) {
   }
   if (kind === "daily" || kind === "weekdays" || kind === "weekly") {
     scheduleControls.push(ui.field({ key: "time", editor: ed.routineTime, w: 80, placeholder: "09:00" }));
+  } else if (kind === "raw") {
+    scheduleControls.push(ui.text(draft.original?.schedule.value ?? "", { key: "raw", size: 12, color: "text-weak" }));
   } else {
     scheduleControls.push(
       ui.field({
@@ -1282,7 +1414,8 @@ function routineEditor(view, bot, ed, directory) {
       }),
     );
   }
-  const save = async () => {
+  const hint = scheduleHint({ kind, time: ed.routineTime.Text(), weekday: draft.weekday, value: ed.routineValue.Text(), tz: draft.original?.schedule.tz }, Date.now());
+  const create = async () => {
     const name = Model.trim(ed.routineName.Text());
     const prompt = Model.trim(ed.routinePrompt.Text());
     if (name === "" || prompt === "") {
@@ -1290,7 +1423,8 @@ function routineEditor(view, bot, ed, directory) {
       return;
     }
     const schedule = { kind, time: ed.routineTime.Text(), weekday: draft.weekday, value: ed.routineValue.Text() };
-    const [trigger, reason] = Routines.trigger(schedule);
+    const original = draft.id != null ? draft.original : undefined;
+    const [trigger, reason] = Routines.edited(schedule, original?.schedule, original?.trigger);
     if (trigger == null) {
       deps.toast.Show({
         title: deps.t("toast.error"),
@@ -1303,47 +1437,46 @@ function routineEditor(view, bot, ed, directory) {
     if (draft.runIn === "subagent" && !(await writeAgentForSubagent(bot))) {
       return;
     }
-    // OpenCode automations have no update: an edit replaces the routine. Create the replacement first so a
-    // failed create never destroys the original; only then remove the old one, undoing the new one if that fails.
-    const oldId = draft.id;
-    const [err, id] = await Chat.createAutomation(
-      deps,
-      name,
-      routinePrompt(name, prompt, true),
-      trigger,
-      bot.sessionId,
-      draft.runIn,
-      bot.agentId,
-      directory,
-    );
+    let id = draft.id;
+    let err;
+    if (id != null) {
+      // Changed in place, so its runs, its pause and a schedule nobody touched stay.
+      let to = { session: bot.sessionId };
+      if (draft.runIn === "subagent") {
+        to = original?.to?.subagent != null ? original.to : { subagent: bot.agentId };
+      }
+      const patch = { name, action: { type: "prompt", prompt: routinePrompt(name, prompt, true), to } };
+      if (trigger !== original?.trigger) {
+        patch.trigger = trigger;
+      }
+      err = await Chat.updateAutomation(deps, id, patch);
+    } else {
+      [err, id] = await Chat.createAutomation(
+        deps,
+        name,
+        routinePrompt(name, prompt, true),
+        trigger,
+        bot.sessionId,
+        draft.runIn,
+        bot.agentId,
+        directory,
+      );
+    }
     if (err != null) {
       deps.toast.Show({ title: deps.t("toast.error"), description: err, variant: "error" });
       return;
     }
-    if (typeof id === "string" && oldId != null) {
-      const deleteErr = await Chat.deleteAutomation(deps, oldId);
-      if (deleteErr != null) {
-        await Chat.deleteAutomation(deps, id);
-        deps.toast.Show({ title: deps.t("toast.error"), description: deleteErr, variant: "error" });
-        return;
-      }
-    }
-    if (typeof id === "string" && draft.paused) {
-      await Chat.automationAction(deps, "pause", id);
-    }
     if (typeof id === "string") {
       // Read now: saving took several requests, and the record may have changed since this was drawn.
       const meta = { ...((deps.getBots()[bot.id] ?? bot).routineMeta ?? {}) };
-      if (oldId != null) {
-        delete meta[oldId];
-      }
       // The schedule and where it runs are read back by the editor and by the routine list; the record carries
       // them because a host may answer an automation without its action.
       meta[id] = {
+        ...meta[id],
         kind,
         time: schedule.time,
         weekday: schedule.weekday,
-        value: schedule.value,
+        value: kind === "raw" ? original?.schedule.value : schedule.value,
         runIn: draft.runIn,
       };
       deps.updateBot(bot.id, { routineMeta: meta });
@@ -1354,6 +1487,22 @@ function routineEditor(view, bot, ed, directory) {
     deps.routines.Fire();
     deps.changed.Fire();
   };
+  // It takes several requests: another press meanwhile would make a second routine.
+  const save = async () => {
+    if (draft.saving) {
+      return;
+    }
+    draft.saving = true;
+    deps.changed.Fire();
+    try {
+      await create();
+    } catch (e) {
+      deps.toast.Show({ title: deps.t("toast.error"), description: e instanceof Error ? e.message : String(e), variant: "error" });
+    } finally {
+      draft.saving = false;
+      deps.changed.Fire();
+    }
+  };
   return wide(
     "routineEditor",
     deps.t(draft.id != null ? "routines.edit" : "routines.new"),
@@ -1362,6 +1511,7 @@ function routineEditor(view, bot, ed, directory) {
       ui.field({ key: "rname", editor: ed.routineName, w: "full", placeholder: deps.t("routines.name") }),
       multilineField(view, "rprompt", ed.routinePrompt, 90, deps.t("routines.prompt")),
       ui.row({ gap: 8, w: "full", align: "center", wrap: true }, scheduleControls),
+      ...(hint === "" ? [] : [ui.text(hint, { ...NOTE, key: "hint" })]),
       ui.row({ gap: 8, w: "full", align: "center" }, [
         ui.text(deps.t("routines.runIn"), { size: 12, color: "text-weak" }),
         ui.select({
@@ -1379,12 +1529,13 @@ function routineEditor(view, bot, ed, directory) {
         ui.button({
           text: deps.t("routines.cancel"),
           variant: "ghost",
+          disabled: draft.saving,
           onPress: () => {
             draft.open = false;
             deps.changed.Fire();
           },
         }),
-        ui.button({ text: deps.t("routines.save"), variant: "primary", onPress: save }),
+        ui.button({ text: deps.t("routines.save"), variant: "primary", loading: draft.saving, onPress: save }),
       ]),
     ]),
   );
@@ -1428,6 +1579,8 @@ function routinesSection(view, bot, ed, read) {
         details.push(deps.t("routines.next", { at: deps.i18n.Date(automation.nextDueAt, "monthDayTime") }));
       }
       const runs = numberOr(automation.runCount, 0);
+      // The server counts a prompt as done once it is delivered; init.js notes the runs whose answer failed.
+      const failed = meta?.seen?.error != null && meta.seen.run === String(automation.lastRunAt ?? automation.runCount ?? "");
       if (runs > 0) {
         const last =
           typeof automation.lastRunAt === "number" ? deps.i18n.Date(automation.lastRunAt, "monthDayTime") : "";
@@ -1435,7 +1588,7 @@ function routinesSection(view, bot, ed, read) {
           deps.t("routines.history", {
             count: runs,
             last,
-            outcome: deps.t("outcome." + String(automation.lastOutcome ?? "fired")),
+            outcome: deps.t("outcome." + String(failed ? "failed" : (automation.lastOutcome ?? "fired"))),
           }),
         );
       } else {
@@ -1445,7 +1598,9 @@ function routinesSection(view, bot, ed, read) {
         typeof automation.action === "object" && automation.action !== null ? String(automation.action.prompt ?? "") : "";
       // The routine's header, its buttons and its last output are one child of the settings list, so
       // its hairlines fall between routines and never between a routine and its own name or buttons.
-      const output = typeof automation.lastOutput === "string" && automation.lastOutput !== "";
+      const lastOutput = failed ? meta.seen.error : automation.lastOutput;
+      const output = typeof lastOutput === "string" && lastOutput !== "";
+      const isPrompt = automation.action?.type === undefined || automation.action.type === "prompt";
       const group = [
         ui.settingsRow(
           {
@@ -1488,31 +1643,37 @@ function routinesSection(view, bot, ed, read) {
                   : typeof to === "object" && to !== null && typeof to.subagent === "string"
                     ? "subagent"
                     : "chat";
-              if (runIn === "subagent") {
+              // What is not a prompt (code, a command) only the scheduler can run.
+              if (runIn === "subagent" || !isPrompt) {
                 let runErr = null;
                 try {
-                  runErr = await Chat.automationAction(deps, "run", automation.id);
+                  runErr = await Chat.runAutomation(deps, automation.id);
                 } catch (e) {
                   runErr = e instanceof Error ? e.message : String(e);
                 }
+                deps.routines.Fire();
                 if (runErr == null) {
-                  deps.routines.Fire();
                   deps.toast.Show({ title: deps.t("routines.ran", { name: String(automation.name ?? "") }), variant: "success" });
-                  return;
+                } else {
+                  deps.toast.Show({ title: deps.t("toast.error"), description: runErr, variant: "error" });
                 }
-                // The host would not run it: say so, then fall back to the chat as before.
-                deps.toast.Show({ title: deps.t("toast.error"), description: runErr, variant: "error" });
+                return;
               }
               await deps.runRoutine(bot, String(automation.name ?? ""), routinePrompt(String(automation.name ?? ""), prompt, true));
             },
           }),
-          ui.button({
-            text: deps.t("routines.editButton"),
-            variant: "ghost",
-            onPress: () => {
-              openDraft(bot, ed, automation);
-            },
-          }),
+          // The editor writes prompts: saving code or a command with it would replace it.
+          ...(isPrompt
+            ? [
+                ui.button({
+                  text: deps.t("routines.editButton"),
+                  variant: "ghost",
+                  onPress: () => {
+                    openDraft(bot, ed, automation);
+                  },
+                }),
+              ]
+            : []),
           confirmButton(view, "delete-" + automation.id, deps.t("routines.delete"), deps.t("confirm.remove"), "ghost", false, async () => {
             const deleteErr = await Chat.deleteAutomation(deps, automation.id);
             if (deleteErr != null) {
@@ -1524,7 +1685,7 @@ function routinesSection(view, bot, ed, read) {
       ];
       if (output) {
         group.push(
-          ui.text(Model.preview(automation.lastOutput, 160), {
+          ui.text(Model.preview(lastOutput, 160), {
             key: automation.id + "-out",
             size: 11,
             color: "text-weaker",
@@ -1936,7 +2097,7 @@ function conversation(view, bot, facts) {
       variant: "danger",
       onPress: async () => {
         const ok = await dialog.ConfirmAsync({
-          title: deps.t("config.remove"),
+          title: deps.t("config.remove.title", { name: bot.name }),
           body: deps.t("config.remove.description"),
           confirmLabel: deps.t("config.remove"),
           destructive: true,
@@ -1980,7 +2141,7 @@ function legacyNotice(view, bot) {
 }
 
 // The panel's pages, as Rakazo's bot panel views (settings, routines) and OpenBot's agent settings tabs.
-const TABS = ["profile", "behavior", "connections", "memory", "routines", "team", "chat"];
+const TABS = ["profile", "behavior", "connections", "memory", "routines", "team", "chat", "dashboard"];
 
 let currentTab = "profile";
 
@@ -1989,10 +2150,11 @@ const TAB_FIELDS = {
   profile: ["name", "description"],
   behavior: ["instructions", "skillSearch", "skillName", "skillDesc", "skillBody"],
   connections: [],
-  memory: ["memory", "search", "noteName", "noteBody"],
+  memory: ["profile", "memory", "search", "noteName", "noteBody"],
   routines: ["routineName", "routinePrompt", "routineTime", "routineValue"],
   team: [],
   chat: ["work"],
+  dashboard: [],
 };
 
 function fieldsVersion(ed, tab) {
@@ -2001,12 +2163,21 @@ function fieldsVersion(ed, tab) {
 
 function forgetBot(id) {
   editors.delete(id);
+  followed.delete(id);
   drafts.delete(id);
   previewState.delete(id);
+  correcting.delete(id);
 }
 
 function render(view, bot, props) {
   const ed = editorsFor(bot);
+  if (currentTab === "dashboard" && deps.dashboard?.on() !== true) {
+    currentTab = "profile";
+  }
+  if (currentTab === "dashboard") {
+    // It keeps its own cards at rest, one by one.
+    return ui.col(ROOT, [header(view, bot), tabsRow(), ui.divider(), ui.box({ key: "own:" + bot.id, w: "full", grow: 1, minH: 0, h: 0 }, [deps.dashboard.own(view, bot, props.width, props.height)])]);
+  }
   const version = [deps.version(), currentTab, fieldsVersion(ed, currentTab)];
   // What a tab reads besides the records and its fields goes here, read on every render so the host follows it too.
   let read;
@@ -2029,9 +2200,12 @@ function render(view, bot, props) {
   ]);
 }
 
-function panelBody(view, bot, ed, read) {
+function tabsRow() {
   const tabs = [];
   for (const id of TABS) {
+    if (id === "dashboard" && deps.dashboard?.on() !== true) {
+      continue;
+    }
     tabs.push(
       ui.button({
         key: id,
@@ -2050,6 +2224,10 @@ function panelBody(view, bot, ed, read) {
       }),
     );
   }
+  return ui.row({ key: "tabs", w: "full", px: 12, pb: 8, gap: 4, wrap: true }, tabs);
+}
+
+function panelBody(view, bot, ed, read) {
   const sections = [];
   if (bot.owned !== true) {
     sections.push(legacyNotice(view, bot));
@@ -2069,8 +2247,8 @@ function panelBody(view, bot, ed, read) {
       sections.push(...ConnectionsView.section(deps, bot));
     }
   } else if (currentTab === "memory") {
-    sections.push(knowledgeSection(view, bot, ed));
     sections.push(memorySection(view, bot, ed));
+    sections.push(knowledgeSection(view, bot, ed));
   } else if (currentTab === "routines") {
     sections.push(routinesSection(view, bot, ed, read));
   } else if (currentTab === "team") {
@@ -2080,7 +2258,7 @@ function panelBody(view, bot, ed, read) {
     sections.push(openWorkSection(view, bot, ed));
   }
   return ui.col({ grow: 1, w: "full", minH: 0 }, [
-    ui.row({ key: "tabs", w: "full", px: 12, pb: 8, gap: 4, wrap: true }, tabs),
+    tabsRow(),
     ui.divider(),
     ui.col({ key: "body", grow: 1, minH: 0, scrollY: true, px: 16, py: 14, gap: 14 }, sections),
   ]);
@@ -2088,6 +2266,7 @@ function panelBody(view, bot, ed, read) {
 
 const P = {
   init,
+  nextRun,
   connectDialog: (view) => ConnectionsView.gallery(deps, view, editorsFor),
   wide,
   flatten,

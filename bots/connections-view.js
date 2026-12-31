@@ -1,6 +1,7 @@
 // Connections on screen: a bot's tab lists what is already signed in and what that bot may do with it; the gallery (a
 // dialog) is where services are found and connected.
 const ui = require("@opencode/ui");
+const Fields = require("./fields");
 const Connections = require("./connections");
 const Logos = require("./connections-logos");
 const Sprite = require("./sprite");
@@ -113,6 +114,7 @@ async function disconnect(deps, service) {
   const sure = await deps.ctx.GetService("Dialog").ConfirmAsync({
     title: t("connections.disconnect.title", { name: service.label }),
     body: t("connections.disconnect.body"),
+    destructive: true,
     confirmLabel: t("connections.disconnect"),
     cancelLabel: t("connections.cancel"),
   });
@@ -150,7 +152,7 @@ function openGallery(deps, id, service) {
 
 function editor(deps) {
   if (search === null) {
-    search = deps.ctx.CreateEditor("");
+    search = Fields.create(deps.ctx, "");
   }
   return search;
 }
@@ -292,6 +294,16 @@ function clientForm(deps, bot, ed, service) {
       }, "ghost") : null,
       small("close", t("connections.back"), close, "ghost"),
       small("save", t("connections.client.save"), async () => {
+        // The keys are shared: the others cannot renew their access with keys they did not sign in with.
+        const others = connections.keyUsers(kind).filter((one) => one.id !== service.id);
+        if (others.length > 0 && (await deps.ctx.GetService("Dialog").ConfirmAsync({
+          title: t("connections.client.replace.title"),
+          body: t("connections.client.replace.body", { names: others.map((one) => one.label).join(", "), name: service.label }),
+          confirmLabel: t("connections.client.save"),
+          cancelLabel: t("connections.cancel"),
+        })) !== true) {
+          return;
+        }
         if (await connections.saveClient(kind, ed.clientId.Text(), ed.clientSecret.Text())) {
           close();
           await connections.connect(service.id, bot.id, true);

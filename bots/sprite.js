@@ -74,8 +74,8 @@ S.still = function still(src) {
 };
 
 // `args` (see the Luau Args type): key, avatar, material, color, state, mood, size, t, age, blend, gaze, hover, selected,
-// onPress, onHover, label, help, pad, still, owner, zoom. `owner` names an animated sprite (surface and bot, avatar.js
-// stream). `zoom` draws the avatar larger than its box and lets the frame
+// onPress, onHover, label, help, pad, still, owner, rank, zoom. `owner` names an animated sprite (surface and bot, avatar.js
+// stream) and `rank` says how soon it moves when there are many (Avatar.RANK; without it, among the first). `zoom` draws the avatar larger than its box and lets the frame
 // clip the transparent margin around it: keep it at or under 1.2 so no pose or mark is cut.
 function node(args) {
   const pad = args.pad ?? 3;
@@ -98,7 +98,7 @@ function node(args) {
   let src = args.still
     ? Avatar.frame(args.avatar, args.material, args.color, input, px)
     : undefined;
-  let image = args.still ? undefined : Avatar.stream(args.avatar, args.material, args.color, input, px, args.owner);
+  let image = args.still ? undefined : Avatar.stream(args.avatar, args.material, args.color, input, px, args.owner, args.rank);
   if (!args.still && gather !== null) {
     gather.streams.push(Avatar.streamKey(args.owner, args.avatar, args.material, args.color, px));
   }
@@ -130,6 +130,8 @@ function node(args) {
     borderWidth: args.selected ? 2 : undefined,
     hover: args.onPress ? "surface-hover" : undefined,
     press: args.onPress ? "surface-press" : undefined,
+    role: args.onPress ? "button" : undefined,
+    focusable: args.onPress ? true : undefined,
     onPress: args.onPress,
     onHover: args.onHover,
     label: args.label,

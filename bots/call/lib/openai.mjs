@@ -56,8 +56,8 @@ export const THINK_TOOL = {
     additionalProperties: false,
     required: ['question'],
     properties: {
-      question: { type: 'string' },
-      context: { type: 'string' },
+      question: { type: 'string', description: "What the user wants, in their own words and language. If a name or word sounded unclear, say so here." },
+      context: { type: 'string', description: 'What was said before that the request depends on (who, which file, which date), in a few lines.' },
     },
   },
 };

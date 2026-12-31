@@ -97,7 +97,8 @@ function plan(state, options) {
 
 // due(state, { botId, now, idleS, busy, compacted }) -> boolean
 //
-// True when there is a pending change and writing it now is safe: either the session was
+// True when there is a pending change and writing it now is safe: its reason is an immediate one (a write that failed), the session was
+// or the session was
 // compacted (its context -- and with it the cached prompt -- was already reset, so the
 // cache loss has already been paid), or the session has been idle past the TTL. `now` is
 // accepted so callers can pass the same clock context as plan(); the idle decision itself
@@ -111,7 +112,13 @@ function due(state, options) {
 	if (typeof entry !== "object" || entry === null) {
 		return false;
 	}
-	return opts.compacted === true || idleExpired(opts.busy, opts.idleS);
+	return urgent(state, opts.botId) || opts.compacted === true || idleExpired(opts.busy, opts.idleS);
+}
+
+// Whether a pending change is one the next turn must obey: only a write that failed leaves such a reason waiting.
+function urgent(state, botId) {
+	const entry = pending(state, botId);
+	return entry !== null && entry.reasons.some((reason) => !DEFERRED.includes(reason));
 }
 
 // clear(state, botId) -> state without that bot's pending entry (after its write landed).
@@ -139,4 +146,4 @@ function pending(state, botId) {
 	};
 }
 
-module.exports = { IMMEDIATE, DEFERRED, CACHE_TTL_S, plan, due, clear, pending };
+module.exports = { IMMEDIATE, DEFERRED, CACHE_TTL_S, plan, due, urgent, clear, pending };

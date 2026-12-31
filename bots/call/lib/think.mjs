@@ -24,20 +24,29 @@ export function createAnswers({ maxSessions = 20, maxPerSession = 30 } = {}) {
      */
     requestApproval: (sid, info, ms = 120000) => new Promise((ok) => {
       const s = slot(sid); const id = ++seq;
-      const cut = (v, n) => String(v ?? '').slice(0, n);
-      const entry = { id, action: cut(info.action, 40), bot: cut(info.bot, 60), resources: (Array.isArray(info.resources) ? info.resources : []).slice(0, 5).map((r) => cut(r, 400)), expiresAt: Date.now() + ms };
+      // Whole, never cut: the user approves exactly what the card says, and a tail left out could be the dangerous part.
+      const texts = (v) => (Array.isArray(v) ? v : []).map((x) => String(x ?? ''));
+      const entry = { id, action: String(info.action ?? ''), bot: String(info.bot ?? '').slice(0, 60), message: String(info.message ?? ''), input: texts(info.input), resources: texts(info.resources), expiresAt: Date.now() + ms };
       const finish = (d) => { clearTimeout(entry.timer); s.approvals.delete(id); ok(d); };
       entry.timer = setTimeout(() => finish('reject'), ms); entry.finish = finish;
       s.approvals.set(id, entry);
     }),
-    pendingApprovals: (sid) => [...(map.get(sid)?.approvals.values() || [])].map(({ id, action, bot, resources, expiresAt }) => ({ id, action, bot, resources, expiresAt })),
+    pendingApprovals: (sid) => [...(map.get(sid)?.approvals.values() || [])].map(({ id, action, bot, message, input, resources, expiresAt }) => ({ id, action, bot, message, input, resources, expiresAt })),
     decideApproval: (sid, id, decision) => { const e = map.get(sid)?.approvals.get(id); if (!e) return false; e.finish(decision === 'once' ? 'once' : 'reject'); return true; },
     add: (sid, a) => { const s = slot(sid); const item = { id: ++s.lastId, ts: Date.now(), ...a }; s.items.push(item); if (s.items.length > maxPerSession) s.items.shift(); return item; },
     list: (sid, after = 0) => (map.get(sid)?.items || []).filter((i) => i.id > after),
   };
 }
 
-export function buildDeepPrompt(question, context) {
+/** The tool's own arguments as "key: value" lines, as OpenCode's own request shows them (`metadata.input`). */
+export const inputLines = (input) => (input && typeof input === 'object' ? Object.entries(input).map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`) : []);
+
+export function buildDeepPrompt(question, context, lang = '') {
+  if (lang === 'en') {
+    return `[The user's question on a voice call]\n${question}\n${context ? `\n[Conversation so far]\n${context}\n` : ''}\n` +
+      'Answer in English with a complete, well structured answer (Markdown allowed), meant to be read on screen. ' +
+      'At the end, on a new line, write exactly "RESUMEN:" followed by a summary of at most 2 short sentences in English, without Markdown, fit to be said out loud.';
+  }
   return `[Pregunta del usuario en una llamada de voz]\n${question}\n${context ? `\n[Contexto de la conversación]\n${context}\n` : ''}\n` +
     'Responde en español con una respuesta completa y bien estructurada (Markdown permitido), pensada para leerse en pantalla. ' +
     'Al final, en una línea nueva, escribe exactamente "RESUMEN:" seguido de un resumen de máximo 2 frases cortas, sin Markdown, apto para decirse en voz alta.';
@@ -61,6 +70,7 @@ export function buildBotPrompt(question, context, readOnly = false, lang = '', d
   return `[Request from a live voice call: a fast voice assistant that speaks for you passed you this]\n[Current date: ${today}]\n${question}\n${context ? `\n[Conversation so far]\n${context}\n` : ''}\n` +
     `Do what is asked as you normally would, using your tools and skills whenever they help. ${langRule} ` +
     (readOnly ? 'IMPORTANT: in this call you cannot edit or write files directly. To run a shell command, just call the shell tool normally: the user is asked to approve it automatically (do not look for an approval tool, and be patient: they may take a while or say no). If a command is rejected, do not retry it or look for workarounds: say clearly what you could not do. Never claim you created, changed or ran something unless a tool result confirmed it. ' : '') +
+    'The request was transcribed from speech, so a name or word may be wrong. If it does not fit, use the obvious match and say which one you took. If you are not sure and the action sends, deletes or changes something, do not do it: ask in RESUMEN which one is meant. ' +
     'Write the complete answer for the screen (Markdown allowed). If something was blocked because it needs a permission nobody can grant during a call, say so plainly. ' +
     'At the very end, on a new line, write exactly "RESUMEN:" followed by at most 2 short spoken sentences with no Markdown: what you did or found.';
 }
@@ -82,8 +92,19 @@ export function splitAnswer(raw) {
 
 /** What the voice model is told when a second request arrives while the bot is still on the previous one. */
 const STILL_WORKING = {
-  summary: 'Sigo con tu petición anterior; dame un momento.',
-  note: 'Di solo eso, muy breve, con tus palabras, y espera: todavía no hay nada nuevo que contar.',
+  es: {
+    summary: 'Sigo con tu petición anterior; dame un momento.',
+    note: 'Di solo eso, muy breve, con tus palabras, y espera: todavía no hay nada nuevo que contar. Esta petición nueva no se ha empezado: vuelve a pedirla cuando termine la anterior.',
+  },
+  en: {
+    summary: 'I am still on your last request; give me a moment.',
+    note: 'Say only that, very briefly, in your own words, and wait: there is nothing new to tell yet. This new request was not started: ask for it again when the last one is done.',
+  },
+};
+/** After a finished think: what the voice says, and what it leaves for the screen. */
+const SAID = {
+  es: 'La respuesta completa ya está en el chat del usuario. Di solo este resumen, muy corto, y no repitas los detalles.',
+  en: 'The full answer is already in the user\'s chat. Say only this summary, very short, and do not repeat the details.',
 };
 
 /** Lines of the call for the summary prompt: the browser's transcript if it sent one, else what we stored in `answers`. */
@@ -164,10 +185,12 @@ export function createThink({ generate, run, botFor, answers, token, models, def
     const asked = answers.model(sid); const model = models.includes(asked) ? asked : defaultModel;
     const bot = run && botFor ? botFor(answers.bot(sid)) : null;
     const ok = (body) => ({ code: 200, body });
+    // The voice says these as they come: in the language of the call.
+    const say = (es, en) => (answers.lang?.(sid) === 'en' ? en : es);
     if (bot) { // the real bot works (tools, skills, memory); this call may outlive the provider's wait
-      if (flight.has(sid)) return ok({ status: 'working', summary: STILL_WORKING.summary, note: STILL_WORKING.note }); // never two runs for one call
-      if (active >= maxRuns) return ok({ status: 'failed', summary: 'Estoy ocupado con otras tareas ahora mismo.' });
-      active++; const t1 = Date.now(); const denied = [];
+      if (flight.has(sid)) return ok({ status: 'working', ...say(STILL_WORKING.es, STILL_WORKING.en) }); // never two runs for one call
+      if (active >= maxRuns) return ok({ status: 'failed', summary: say('Estoy ocupado con otras tareas ahora mismo. Pídemelo otra vez en un minuto.', 'I am busy with other tasks right now. Ask me again in a minute.') });
+      active++; const t1 = Date.now(); const denied = [], forms = [];
       // Deliberately do NOT forward the caller's `signal` here (unlike the deep path below): handler/server callers
       // abort that signal when the HTTP response closes before `replyMs`, and this run must outlive the provider's
       // wait so its late result still lands via `answers.add`. Only the `runMs` cap cancels bot work.
@@ -176,12 +199,15 @@ export function createThink({ generate, run, botFor, answers, token, models, def
       flight.set(sid, entry);
       const work = (async () => {
         const sessionId = await sessionFor(sid, bot, model, bot.permission === 'ask' ? ASK_RULES : undefined); // created once, then reused by every turn of this call
-        return run({ model, agent: bot.agent, directory: bot.directory, ...(sessionId ? { sessionId } : {}), permissions: bot.permission === 'ask' ? ASK_RULES : undefined, text: buildBotPrompt(question, context, bot.permission === 'ask', answers.lang?.(sid) || ''), signal: ac.signal, onPermission: (req) => answers.requestApproval(sid, { action: req?.action, resources: req?.resources, bot: bot.name || bot.agent }), onDenied: (r) => denied.push(String(r?.action ?? r?.permission ?? r?.tool ?? 'acción protegida')) });
+        return run({ model, agent: bot.agent, directory: bot.directory, ...(sessionId ? { sessionId } : {}), permissions: bot.permission === 'ask' ? ASK_RULES : undefined, text: buildBotPrompt(question, context, bot.permission === 'ask', answers.lang?.(sid) || ''), signal: ac.signal, onPermission: (req) => answers.requestApproval(sid, { action: req?.action, resources: req?.resources, message: req?.message, input: inputLines(req?.metadata?.input), bot: bot.name || bot.agent }), onForm: (f) => forms.push(String(f?.title || '').trim()), onDenied: (r) => denied.push(String(r?.action ?? r?.permission ?? r?.tool ?? 'acción protegida')) });
       })()
         .then((raw) => {
           const { text, summary } = splitAnswer(raw);
-          const note = denied.length ? `\n\n⚠ Not done (rejected, or not approved in time): ${[...new Set(denied)].join(', ')}` : '';
-          const item = { model, by: bot.name || bot.agent, question, text: text + note, summary: denied.length ? 'No lo hice: la acción se rechazó o no se aprobó a tiempo. Los detalles están en el chat.' : summary, inPersistentSession: !!(bot && bot.sessionId) }; // a blocked run never speaks the model's own claim of success
+          // The run ended with nothing said: that is a failure, not an answer waiting in the chat.
+          if (!text.trim() && !denied.length && !forms.length) throw new Error('the bot gave no answer');
+          const asks = forms.length ? `\n\n⚠ ${say('Esto necesita que elijas en una ventana que solo sale en el chat, así que se canceló. Pídeselo al bot en su chat', 'This needs a choice that only the chat can show, so it was cancelled. Ask the bot for it in its chat')}${forms.filter(Boolean).length ? ': ' + [...new Set(forms.filter(Boolean))].join(', ') : ''}.` : '';
+          const note = asks + (denied.length ? `\n\n⚠ Not done (rejected, or not approved in time): ${[...new Set(denied)].join(', ')}` : '');
+          const item = { model, by: bot.name || bot.agent, question, text: text + note, summary: denied.length ? say('No lo hice: la acción se rechazó o no se aprobó a tiempo. Los detalles están en el chat.', 'I did not do it: the action was refused or not approved in time. The details are in the chat.') : forms.length ? say('Eso no se puede aprobar en la llamada. Pídemelo en el chat.', 'That cannot be approved on a call. Ask me for it in the chat.') : summary, inPersistentSession: !!(bot && bot.sessionId) }; // a blocked run never speaks the model's own claim of success
           console.log(`think[bot ${bot.agent}] ${model} ${Date.now() - t1}ms ${text.length}ch denied=${denied.length}`);
           return item;
         })
@@ -190,22 +216,28 @@ export function createThink({ generate, run, botFor, answers, token, models, def
       let waitTimer;
       const first = await Promise.race([work.then((item) => ({ item }), (error) => ({ error })), new Promise((ok) => { waitTimer = setTimeout(() => ok({ late: true }), replyMs); })]);
       clearTimeout(waitTimer);
-      if (first.item) { answers.add(sid, first.item); return ok({ status: 'done', summary: first.item.summary, note: 'La respuesta completa ya está en el chat del usuario. Di solo este resumen, muy corto, y no repitas los detalles.' }); }
-      if (first.error) { console.error('think[bot]:', first.error?.name, String(first.error?.message || first.error).slice(0, 200)); return ok({ status: 'failed', summary: 'No pude hacerlo ahora mismo.' }); }
+      if (first.item) { answers.add(sid, first.item); return ok({ status: 'done', summary: first.item.summary, note: say(SAID.es, SAID.en) }); }
+      if (first.error) { console.error('think[bot]:', first.error?.name, String(first.error?.message || first.error).slice(0, 200)); return ok({ status: 'failed', summary: say('No pude hacerlo ahora mismo.', 'I could not do it just now.') }); }
       // late: the voice already said "still working"; the page hands it the result when it lands.
-      work.then((item) => answers.add(sid, item && { ...item, late: true }), (e) => console.error('think[bot late]:', String(e?.message || e).slice(0, 200)));
-      return ok({ status: 'working', summary: 'Sigo trabajando en ello; te dejo el resultado en el chat cuando termine.', note: 'Dile al usuario, con tus palabras y muy breve, que sigues con ello y que el resultado aparecerá en el chat.' });
+      work.then((item) => answers.add(sid, item && { ...item, late: true }), (e) => {
+        console.error('think[bot late]:', String(e?.message || e).slice(0, 200));
+        // The user was told a result would appear: say that it will not. `failed` keeps it out of the bot's own chat.
+        const summary = say('Al final no pude terminarlo.', 'In the end I could not finish it.');
+        answers.add(sid, { model, by: bot.name || bot.agent, question, text: `⚠ ${summary}`, summary, late: true, failed: true });
+      });
+      return ok({ status: 'working', summary: say('Sigo trabajando en ello; te dejo el resultado en el chat cuando termine.', 'I am still working on it; the result will be in the chat when I finish.'), note: say('Dile al usuario, con tus palabras y muy breve, que sigues con ello y que el resultado aparecerá en el chat.', 'Tell the user, very briefly and in your own words, that you are still on it and the result will appear in the chat.') });
     }
     const ac = new AbortController(); const timer = setTimeout(() => ac.abort(), timeoutMs); const t0 = Date.now();
     if (signal?.aborted) ac.abort(); else signal?.addEventListener('abort', () => ac.abort(), { once: true }); // 'abort' never refires on an already-aborted signal
     try {
-      const { text, summary } = splitAnswer(await generate(model, buildDeepPrompt(question, context), ac.signal, 'deep'));
+      const { text, summary } = splitAnswer(await generate(model, buildDeepPrompt(question, context, answers.lang?.(sid) || ''), ac.signal, 'deep'));
+      if (!text) throw new Error('the model gave no answer');
       answers.add(sid, { model, question, text, summary });
       console.log(`think ${model} ${Date.now() - t0}ms ${text.length}ch`);
-      return ok({ status: 'done', summary, note: 'La respuesta completa ya está en el chat del usuario. Di solo este resumen, muy corto, y no repitas los detalles.' });
+      return ok({ status: 'done', summary, note: say(SAID.es, SAID.en) });
     } catch (e) {
       console.error('think:', e?.name, String(e?.message || e).slice(0, 200));
-      return ok({ status: 'failed', summary: 'No pude consultar al modelo ahora mismo.' });
+      return ok({ status: 'failed', summary: say('No pude consultar al modelo ahora mismo.', 'I could not reach the model just now.') });
     } finally { clearTimeout(timer); }
   }
   /**

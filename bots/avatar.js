@@ -38,15 +38,16 @@ A.material = function material(id) {
   return id === "fuzzy" ? "plush" : id ?? "solid";
 };
 
-const MAX_CACHE = 500;
+// The drawn stills kept, by their characters: one is 6 to 100 thousand, so a count says nothing about the memory.
+const MAX_CACHE = 4e6;
 const FPS = 12;
 
 // Seconds on a monotonic clock (Luau os.clock).
 const clock = () => Utf8.clock();
 
-/** @type {Record<string, string>} */
-let cache = {};
-let cacheCount = 0;
+/** @type {Map<string, string>} the least used first */
+const cache = new Map();
+let cacheSize = 0;
 /** @type {Record<string, any>} */
 const rigs = {};
 
@@ -248,39 +249,49 @@ function frame(avatarId, material, color, input, size) {
     blend ? blend.state + "," + blend.t.toFixed(2) + "," + String(Math.floor(blend.age * FPS)) : "-",
     String(size),
   ].join("|");
-  const hit = cache[key];
+  const hit = cache.get(key);
   if (hit !== undefined) {
+    cache.delete(key);
+    cache.set(key, hit);
     return hit;
   }
-  if (cacheCount >= MAX_CACHE) {
-    cache = {};
-    cacheCount = 0;
-  }
   const url = encode(drawFrame(avatarId, material, color, { time: quantized, state: input.state, mood: input.mood, age: input.age, gaze, blend }, size));
-  cache[key] = url;
-  cacheCount += 1;
+  cache.set(key, url);
+  cacheSize += url.length;
+  for (const [old, held] of cache) {
+    if (cacheSize <= MAX_CACHE || old === key) {
+      break;
+    }
+    cache.delete(old);
+    cacheSize -= held.length;
+  }
   return url;
 }
 
 A.frame = frame;
+A.cacheSize = () => cacheSize;
 
 // Animated frames: every frame is an image the host decodes off the UI thread. Stills do not come through here:
 // sprite.js serves them as data URLs (Avatar.frame), which the host stores source-keyed on a separate budget,
 // outside the per-plugin VM cap (32 live ids, LRU-evicted on every FromSvg since dev-538).
 //
 // Each sprite (stream key) holds at most two ids: the frame on screen and one frame decoding. A new frame is asked
-// for only when none is in flight, so a slow decode delays the animation instead of piling up requests; and with
-// many sprites at once (a long bots row plus the header and the composer) the ids stay under the cap, where the
-// old lookahead of several frames per sprite made the host evict frames before they had decoded, so some bots
-// never drew at all.
+// for only when none is in flight, so a slow decode delays the animation instead of piling up requests. Only
+// MAX_MOVING sprites move at once, so the ids stay under the cap and each of them keeps its pace; the ones that
+// matter more take the place of the others (RANK), and a sprite without a place shows a still of its current state.
 let images = null;
 const BLEND_S = 0.4;
 // Our budget of live animated ids, kept below the host cap so the host never has to evict.
 const MAX_LIVE = 28;
+const MAX_MOVING = MAX_LIVE / 2;
+// Who moves first: the bot under the pointer or on screen (its chat, its panel), then one that works or needs the user.
+A.RANK = { open: 0, active: 1, idle: 2 };
+// A sprite nobody asked for in this long does not hold a place (a frame is 0.08 s).
+const AWAY_S = 0.3;
 // A sprite not drawn for this long releases its ids (its surface went away or it changed key).
 const IDLE_S = 3;
 A.IDLE_S = IDLE_S;
-/** @type {Map<string, {key: string, shown: any, shownPose: string, flight: any, flightPose: string, used: number, advanced: number, refused: number, retryAt: number}>} */
+/** @type {Map<string, {key: string, shown: any, shownPose: string, flight: any, flightPose: string, used: number, rank: number, moving: boolean, rest: any, refused: number, retryAt: number}>} */
 const streams = new Map();
 // When an animated sprite was last on a surface the host drew. The animation clock (init.js) runs on this: with no
 // animated avatar on screen nothing asks for a frame.
@@ -337,22 +348,44 @@ function liveCount() {
   return n;
 }
 
-// Over budget, sprites take turns: one with nothing on screen, or whose frame is older than another's, takes the
-// frame in flight of the sprite that advanced most recently (that one already shows a newer frame and only loses a
-// step). Without this the sprites first in render order always held the slots and the rest froze.
-function makeRoom(self, since) {
-  let pick = null;
-  for (const [key, s] of streams) {
-    if (key !== self && s.flight !== undefined && s.shown !== undefined && s.advanced > since && (pick === null || s.advanced > pick.advanced)) {
-      pick = s;
-    }
-  }
-  if (pick !== null) {
-    release(pick.flight);
-    pick.flight = undefined;
+// Whether a sprite may move. One that already does keeps its place until a sprite that matters more asks for it.
+function takePlace(self, now) {
+  if (self.moving) {
     return true;
   }
-  return false;
+  let taken = 0;
+  let last = null;
+  for (const s of streams.values()) {
+    if (s.moving && now - s.used < AWAY_S) {
+      taken += 1;
+      if (last === null || s.rank >= last.rank) {
+        last = s;
+      }
+    }
+  }
+  if (taken >= MAX_MOVING) {
+    if (last === null || last.rank <= self.rank) {
+      return false;
+    }
+    last.moving = false;
+  }
+  self.moving = true;
+  return true;
+}
+
+// The picture of a sprite without a place: the still of its state. The picture before it stays until that one is ready.
+function resting(s, avatarId, material, color, input, size) {
+  const loaded = A.loadStill(frame(avatarId, material, color, { seed: 0, time: 0, state: input.state, mood: input.mood, age: 0 }, size));
+  if (loaded === null || loaded[1]) {
+    release(s.shown);
+    release(s.flight);
+    s.shown = undefined;
+    s.flight = undefined;
+    s.shownPose = "";
+    s.rest = loaded === null ? undefined : loaded[0];
+    return s.rest;
+  }
+  return s.shown ?? s.rest;
 }
 
 // Releases the ids of the sprites no surface draws any more. Only the animation clock calls it, after its surfaces
@@ -375,7 +408,7 @@ function streamKeyOf(owner, avatarId, material, color, size) {
 }
 A.streamKey = streamKeyOf;
 
-function stream(avatarId, material, color, input, size, owner) {
+function stream(avatarId, material, color, input, size, owner, rank) {
   if (images == null) {
     return undefined;
   }
@@ -385,11 +418,18 @@ function stream(avatarId, material, color, input, size, owner) {
   const streamKey = streamKeyOf(owner, avatarId, material, color, size);
   let s = streams.get(streamKey);
   if (s === undefined) {
-    s = { key: streamKey, shown: undefined, shownPose: "", flight: undefined, flightPose: "", used: now, advanced: 0, refused: 0, retryAt: 0 };
+    s = { key: streamKey, shown: undefined, shownPose: "", flight: undefined, flightPose: "", used: now, rank: 0, moving: false, rest: undefined, refused: 0, retryAt: 0 };
     streams.set(streamKey, s);
   }
+  if (now - s.used >= AWAY_S) {
+    s.moving = false;
+  }
   s.used = now;
+  s.rank = rank ?? A.RANK.open;
   drawnAt = now;
+  if (!takePlace(s, now)) {
+    return resting(s, avatarId, material, color, input, size);
+  }
   // The frame in flight landed (it becomes the shown one) or was dropped by the host.
   if (s.flight !== undefined) {
     const status = images.State(s.flight).status;
@@ -398,7 +438,6 @@ function stream(avatarId, material, color, input, size, owner) {
       s.shown = s.flight;
       s.shownPose = s.flightPose;
       s.flight = undefined;
-      s.advanced = now;
     } else if (status === "failed") {
       s.flight = undefined;
     }
@@ -416,21 +455,8 @@ function stream(avatarId, material, color, input, size, owner) {
     blend ? blend.state + "," + blend.t.toFixed(2) : "-",
   ].join("|");
   if (s.flight === undefined && pose !== s.shownPose && now >= s.retryAt) {
-    let room = liveCount() < MAX_LIVE;
-    if (room && s.shown !== undefined && streams.size * 2 > MAX_LIVE) {
-      // More sprites than the budget feeds at once: a freed slot goes to the sprite whose frame is oldest, so they
-      // take turns instead of the first ones in render order taking every slot.
-      for (const other of streams.values()) {
-        if (other !== s && other.flight === undefined && other.shown !== undefined && now - other.used < 0.5 && other.advanced < s.advanced - 0.02) {
-          room = false;
-          break;
-        }
-      }
-    }
-    if (!room && s.shown === undefined) {
-      room = makeRoom(streamKey, -Infinity);
-    }
-    if (room) {
+    // Full only while the sprites that lost their place let go of their frames.
+    if (liveCount() < MAX_LIVE) {
       const id = images.FromSvg(drawFrame(avatarId, material, color, {
         time: step / FPS, state: input.state, mood: input.mood, age: input.age, gaze, blend,
       }, size));
@@ -440,7 +466,6 @@ function stream(avatarId, material, color, input, size, owner) {
           release(s.shown);
           s.shown = id;
           s.shownPose = pose;
-          s.advanced = now;
         } else {
           s.flight = id;
           s.flightPose = pose;
@@ -454,7 +479,8 @@ function stream(avatarId, material, color, input, size, owner) {
       }
     }
   }
-  return s.shown;
+  // While its first frame decodes, the still it had.
+  return s.shown ?? (s.flight !== undefined ? s.rest : undefined);
 }
 
 A.stream = stream;

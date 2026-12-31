@@ -8,7 +8,7 @@ function withPending() {
 }
 
 test("exports exactly the documented constants and functions", () => {
-	assert.deepEqual(Object.keys(sync).sort(), ["CACHE_TTL_S", "DEFERRED", "IMMEDIATE", "clear", "due", "pending", "plan"]);
+	assert.deepEqual(Object.keys(sync).sort(), ["CACHE_TTL_S", "DEFERRED", "IMMEDIATE", "clear", "due", "pending", "plan", "urgent"]);
 	assert.deepEqual(sync.IMMEDIATE, [
 		"load",
 		"user",
@@ -216,4 +216,14 @@ test("pending returns null for unknown bots and a copy of the reasons for known 
 	assert.deepEqual(seen, { since: 100, reasons: ["memory-auto"] });
 	seen.reasons.push("openwork");
 	assert.deepEqual(sync.pending(state, "bot-a"), { since: 100, reasons: ["memory-auto"] });
+});
+
+test("a write that failed for an immediate reason is due at once; a learned fact still waits", () => {
+	const at = { botId: "bot-a", now: 200, idleS: 0, busy: true, compacted: false };
+	const failed = { "bot-a": { pendingSince: 0, reasons: ["memory-auto", "permission"] } };
+	assert.equal(sync.urgent(failed, "bot-a"), true);
+	assert.equal(sync.due(failed, at), true);
+	assert.equal(sync.urgent(withPending(), "bot-a"), false);
+	assert.equal(sync.due(withPending(), at), false);
+	assert.equal(sync.urgent({}, "bot-a"), false);
 });

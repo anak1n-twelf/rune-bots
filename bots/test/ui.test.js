@@ -326,6 +326,8 @@ test("new dialog: adopting by the canonical agent id cannot overwrite an existin
     return undefined;
   };
   let tree = h.render("dialog", "new", {});
+  press(tree, "new.more");
+  tree = h.render("dialog", "new", {});
   editorOf(tree, "agentId").SetText("alias");
   await press(tree, "new.create");
   for (let i = 0; i < 12; i++) {
@@ -346,26 +348,26 @@ test("P1: session and tool events drive bot state; the end of working and done u
   const session = { id: "ses_a", busy: false, status: "idle", messagesVersion: 1 };
   const h = await openWindow({ bots: { a: bot("a") }, sessions: { ses_a: session } });
   const list = () => h.spec("tool", "bots_list").call({}, { sessionId: "" });
-  assert.equal(list().bots[0].status, "idle");
+  assert.equal((await list()).bots[0].status, "idle");
   session.busy = true;
   session.status = "busy";
   h.signalOf("Sessions").Fire(session);
-  assert.equal(list().bots[0].status, "thinking", "a session event moved the bot to thinking without a render tick");
+  assert.equal((await list()).bots[0].status, "thinking", "a session event moved the bot to thinking without a render tick");
   await h.run(6, () => {});
-  assert.equal(list().bots[0].status, "thinking", "it thinks for as long as it takes");
+  assert.equal((await list()).bots[0].status, "thinking", "it thinks for as long as it takes");
   const tool = (type) => h.emit(type, { sessionID: "ses_a", id: "call_1" });
   tool("session.tool.called");
-  assert.equal(list().bots[0].status, "working", "a tool puts it to work");
+  assert.equal((await list()).bots[0].status, "working", "a tool puts it to work");
   tool("session.tool.success");
-  assert.equal(list().bots[0].status, "working", "a quick tool still shows");
+  assert.equal((await list()).bots[0].status, "working", "a quick tool still shows");
   await h.run(4.3, () => {});
-  assert.equal(list().bots[0].status, "thinking", "and then it thinks again");
+  assert.equal((await list()).bots[0].status, "thinking", "and then it thinks again");
   session.busy = false;
   session.status = "idle";
   h.signalOf("Sessions").Fire(session);
-  assert.equal(list().bots[0].status, "done");
+  assert.equal((await list()).bots[0].status, "done");
   await h.run(8.3, () => {});
-  assert.equal(list().bots[0].status, "idle", "done returns to idle after 8 seconds");
+  assert.equal((await list()).bots[0].status, "idle", "done returns to idle after 8 seconds");
 });
 
 test("B7: a subagent routine save waits for the write in flight instead of overlapping it", async () => {
@@ -838,4 +840,123 @@ test("profile: the Memory tab adds, shares and forgets", async () => {
   button(forget).props.onPress({ kind: "press" });
   button(forget).props.onPress({ kind: "press" });
   assert.deepEqual(Model.profileOf(h.store("prefs")).map((f) => f.topic), ["timezone"]);
+});
+
+const idle = (id) => ({ id: "ses_" + id, busy: false, status: "idle", messagesVersion: 1, directory: "/home/u/OpenCode Bots/" + id });
+
+test("the panel beside a bot's chat is that bot's, whoever was selected last", async () => {
+  const h = await openWindow({ bots: { a: bot("a"), b: bot("b") }, prefs: { selected: "b" }, sessions: { ses_a: idle("a"), ses_b: idle("b") } });
+  const shown = (sessionId) => editorOf(h.render("panel", "bots", { sessionId }), "name").Text();
+  assert.equal(shown("ses_a"), "A");
+  assert.equal(shown("ses_b"), "B");
+  assert.equal(shown("ses_other"), "B", "in another chat, the selected one");
+  h.dispose();
+});
+
+test("the bar's Panel button shows the chosen bot even when it has no chat yet", async () => {
+  const h = await openWindow({
+    bots: { a: bot("a"), b: bot("b", { sessionId: null }) }, prefs: { selected: "a" }, sessions: { ses_a: idle("a") },
+    services: { Composer: { Active: () => true, Agent: () => "b", PickerChanged: null } },
+  });
+  h.route = { kind: "session", sessionId: "ses_a" };
+  await h.run(0.6);
+  const strip = h.render("slot", "composerBot", { sessionId: "ses_a" });
+  press(strip, "composer.bot.panel");
+  assert.equal(editorOf(h.render("panel", "bots", { sessionId: "ses_a" }), "name").Text(), "B");
+  h.dispose();
+});
+
+test("typing in any field of any tab of the panel draws it", async () => {
+  const h = await openWindow({ bots: { a: bot("a", { skillsMode: "selected" }) }, prefs: { selected: "a" }, sessions: { ses_a: idle("a") } });
+  h.skills = [{ id: "one", name: "One" }];
+  const draw = () => h.render("panel", "bots", { sessionId: "ses_a" });
+  const seen = [];
+  for (const tab of ["profile", "behavior", "connections", "memory", "routines", "team", "chat"]) {
+    press(draw(), "tab." + tab);
+    for (const more of ["skills.own.add", "knowledge.newNote", "routines.add"]) {
+      if (find(draw(), (n) => n.props.text === more).length > 0) {
+        press(draw(), more);
+      }
+    }
+    draw();
+    await h.run(0.1);
+    draw();
+    for (const { key, editor } of find(draw(), (n) => n.type === "field").map((n) => n.props)) {
+      const builds = h.builds["panel:body:a"];
+      editor.SetText("x");
+      draw();
+      assert.ok(h.builds["panel:body:a"] > builds, tab + ": " + key);
+      seen.push(key);
+    }
+  }
+  assert.ok(seen.includes("profile") && seen.length >= 14, seen.join());
+  h.dispose();
+});
+
+test("saving a routine twice in a row makes one, and the button says it is working", async () => {
+  const h = await openWindow({ bots: { a: bot("a") }, prefs: { selected: "a" }, sessions: { ses_a: idle("a") } });
+  const draw = () => h.render("panel", "bots", { sessionId: "ses_a" });
+  let answer = null;
+  h.onRequest = async (method, route) => (method === "POST" && route.includes("automation")
+    ? await new Promise((done) => { answer = () => done({ ok: true, status: 200, json: { data: { id: "auto" } } }); })
+    : undefined);
+  press(draw(), "tab.routines");
+  press(draw(), "routines.add");
+  editorOf(draw(), "rname").SetText("Daily");
+  editorOf(draw(), "rprompt").SetText("Check");
+  const tree = draw();
+  const button = () => first(draw(), (n) => n.props.text === "routines.save");
+  const both = [press(tree, "routines.save"), press(tree, "routines.save")];
+  for (let i = 0; i < 30; i++) await settle();
+  assert.equal(h.requests.filter((r) => r.startsWith("POST") && r.includes("automation")).length, 1);
+  assert.equal(button().props.loading, true);
+  answer();
+  await Promise.all(both);
+  press(draw(), "routines.add");
+  assert.equal(button().props.loading, false, "and it can be used again");
+  h.dispose();
+});
+
+test("the panel's fields follow a change made elsewhere, never over what the user is typing", async () => {
+  const h = await openWindow({ bots: { a: bot("a", { description: "old", instructions: "one" }) }, prefs: { selected: "a" }, sessions: { ses_a: idle("a") } });
+  const draw = () => h.render("panel", "bots", { sessionId: "ses_a" });
+  const change = (more) => h.setStore("bots", { a: { ...h.store("bots").a, ...more } });
+  draw();
+  change({ description: "new", instructions: "two" });
+  assert.equal(editorOf(draw(), "description").Text(), "new");
+  press(draw(), "config.save");
+  assert.equal(h.store("bots").a.description, "new", "saving the name does not bring the old one back");
+  press(draw(), "tab.behavior");
+  assert.equal(editorOf(draw(), "instructions").Text(), "two");
+  editorOf(draw(), "instructions").SetText("mine");
+  change({ instructions: "three" });
+  assert.equal(editorOf(draw(), "instructions").Text(), "mine");
+  change({ instructions: "four" });
+  assert.equal(editorOf(draw(), "instructions").Text(), "mine");
+  h.dispose();
+});
+
+test("the bots of All bots and the avatars of the picker take the keyboard", async () => {
+  const h = await openWindow({ bots: { a: bot("a") }, prefs: { selected: "a" }, sessions: { ses_a: idle("a") } });
+  const row = first(h.render("dialog", "fleet", {}), (n) => n.props.key === "open");
+  assert.equal(row.props.focusable, true);
+  for (const [kind, id] of [["dialog", "new"], ["panel", "bots"]]) {
+    const cells = find(h.render(kind, id, { sessionId: "ses_a" }), (n) => n.type === "frame" && typeof n.props.onPress === "function");
+    assert.ok(cells.length >= 23);
+    assert.ok(cells.every((n) => n.props.focusable === true && n.props.role === "button" && n.props.label));
+  }
+  h.dispose();
+});
+
+test("one memory and one run are written in the singular, in both languages", async () => {
+  for (const locale of ["en", "es"]) {
+    const words = require("../locales/" + locale + ".json");
+    for (const key of ["settings.botLine", "routines.history"]) {
+      assert.ok(words[key + ".one"] && words[key + ".one"] !== words[key], locale + " " + key);
+    }
+  }
+  const h = await openWindow({ bots: { a: bot("a", { memories: [{ id: "m", text: "x", origin: "manual", at: 1 }] }) } });
+  const row = first(h.render("settings", "bots", { target: "new" }), (n) => n.type === "settingsRow" && n.props.id === "a");
+  assert.equal(JSON.parse(row.props.description.slice("settings.botLine".length)).count, 1, "the host picks the form by count");
+  h.dispose();
 });

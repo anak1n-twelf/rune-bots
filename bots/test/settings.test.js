@@ -20,10 +20,10 @@ test("each tab is short and shows only its own rows", async () => {
   const h = await openWindow({ bots: seven, callModule });
   let tree = draw(h);
   assert.deepEqual(rows(tree), [...Object.keys(seven), "new", "material"]);
-  assert.equal(find(tree, (n) => n.props.variant === "danger").length, 7, "each bot can be removed from its row");
+  assert.equal(find(tree, (n) => n.props.key === "remove" && n.props.icon === "trash").length, 7, "each bot can be removed from its row");
   press(tree, "settings.tab.sidebar");
   tree = draw(h);
-  assert.deepEqual(rows(tree), ["layoutPreview", "layout", ...(rows(tree).includes("names") ? ["names"] : []), "fill", "needsPlace", "needsSize", "news", "size", "follow", "composerBot"]);
+  assert.deepEqual(rows(tree), ["layoutPreview", "layout", "dashboard", ...(rows(tree).includes("names") ? ["names"] : []), "fill", "needsPlace", "needsSize", "news", "size", "follow", "composerBot"]);
   press(tree, "settings.tab.advanced");
   assert.deepEqual(rows(draw(h)), ["root", "remote", "avatars"]);
   h.dispose();
@@ -34,7 +34,7 @@ test("removing a bot from its row asks first, and removes only that bot", async 
   const dialog = h.ctx.GetService("Dialog");
   const removeThird = async (answer) => {
     dialog.ConfirmAsync = async () => answer;
-    find(draw(h), (n) => n.props.variant === "danger")[2].props.onPress();
+    find(draw(h), (n) => n.props.key === "remove")[2].props.onPress();
     for (let i = 0; i < 20; i++) {
       await settle();
     }

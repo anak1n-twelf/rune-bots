@@ -266,16 +266,31 @@ function automations(deps, directory, version) {
   return [Model.listOf(resource.json), undefined];
 }
 
+// The same list read once, not cached: a read that fails or takes long is an error, never an empty list.
+/** @returns {Promise<[any[], string|undefined]>} */
+async function automationsNow(deps, directory) {
+  let path = "/api/experimental/automation";
+  if (typeof directory === "string" && directory !== "") {
+    path = path + "?directory=" + deps.server.EncodeUri(directory);
+  }
+  const [json, err] = await request(deps, "GET", path);
+  return err !== undefined ? [[], err] : [Model.toList(Model.listOf(json)), undefined];
+}
+
 // A routine whose `runIn` is "subagent" addresses the bot's agent instead of its chat: the host starts an ephemeral
 // session for the run, so the turn and its tool output never land in the bot's continuous conversation. The chat form
 // is the original one, kept for existing routines.
+// `extra` (optional) is what a routine made elsewhere may also carry: { model, expires }.
 /** @returns {Promise<[string|undefined, string|undefined]>} returns [err, id] */
-async function createAutomation(deps, name, prompt, trigger, sessionId, runIn, agentId, directory) {
+async function createAutomation(deps, name, prompt, trigger, sessionId, runIn, agentId, directory, extra) {
   // A subagent run still needs the bot's session as its parent: the host answers "subagent needs a session to be
   // its parent" when the body has no sessionID, whatever the action addresses.
   let to = { session: sessionId };
   if (runIn === "subagent" && typeof agentId === "string" && agentId !== "") {
     to = { subagent: agentId };
+    if (typeof extra?.model === "string") {
+      to.model = extra.model;
+    }
   }
   const body = {
     name,
@@ -286,6 +301,9 @@ async function createAutomation(deps, name, prompt, trigger, sessionId, runIn, a
   if (typeof directory === "string" && directory !== "") {
     body.directory = directory;
   }
+  if (typeof extra?.expires === "number") {
+    body.expires = new Date(extra.expires).toISOString();
+  }
   const [json, err] = await request(deps, "POST", "/api/experimental/automation", body);
   let id = undefined;
   if (isTable(json)) {
@@ -293,6 +311,27 @@ async function createAutomation(deps, name, prompt, trigger, sessionId, runIn, a
     id = data.id;
   }
   return [err, id];
+}
+
+// Changes a routine in place: its id, runs, pause and every field left out of `patch` stay.
+/** @returns {Promise<string|undefined>} */
+async function updateAutomation(deps, id, patch) {
+  const [, err] = await request(deps, "PATCH", "/api/experimental/automation/" + deps.server.EncodeUri(id), patch);
+  return err;
+}
+
+// Runs a routine now. The server answers a run that failed with the routine itself, so that is an error here.
+/** @returns {Promise<string|undefined>} */
+async function runAutomation(deps, id) {
+  const [json, err] = await request(deps, "POST", "/api/experimental/automation/" + deps.server.EncodeUri(id) + "/run");
+  if (err !== undefined) {
+    return err;
+  }
+  const data = isTable(json) && isTable(json.data) ? json.data : json;
+  if (isTable(data) && data.lastOutcome === "failed") {
+    return typeof data.lastOutput === "string" && data.lastOutput !== "" ? data.lastOutput : deps.t("toast.routineFailed");
+  }
+  return undefined;
 }
 
 /** @returns {Promise<string|undefined>} */
@@ -327,7 +366,10 @@ module.exports = {
   skillRules,
   recent,
   automations,
+  automationsNow,
   createAutomation,
+  updateAutomation,
+  runAutomation,
   automationAction,
   deleteAutomation,
 };

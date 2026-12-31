@@ -12,6 +12,7 @@ export class OpenAIClient extends EventTarget {
   #captions = { you: '', agent: '' }; #captionTimers = {}; #quietWaiters = []; #closed = false; #closing = false; #closedWaiters = [];
   constructor(base = '') { super(); this.#base = base; }
   get active() { return this.#live; }
+  get sessionId() { return this.#sid; }
   #emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
   async #api(p, body) {
     const r = await fetch(this.#base + p, { method: body === undefined ? 'GET' : 'POST', headers: { 'x-rune-call': '1', 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -46,7 +47,9 @@ export class OpenAIClient extends EventTarget {
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
       await this.#iceComplete(pc, 4000);
+      if (this.#pc !== pc) return; // hung up while calling
       const r = await this.#api('/api/openai/call', { runeBotId, model, voiceId, voiceModel, instructions, sdp: pc.localDescription?.sdp ?? '' });
+      if (this.#pc !== pc) { if (r.ok && r.data?.session_id) await this.#api(`/api/end/${r.data.session_id}`, {}).catch(() => {}); return; } // the call exists: end it, quietly
       if (!r.ok) { this.#emit('error', `call ${r.status}: ${JSON.stringify(r.data)}`); await this.stop(); return; }
       this.#mode = r.data?.mode === 'live' ? 'live' : 'realtime';
       this.#sid = r.data?.session_id ?? null;
@@ -55,6 +58,7 @@ export class OpenAIClient extends EventTarget {
       if (this.#sid) this.#poll(this.#sid);
       if (this.#mode !== 'live' && dc.readyState === 'open') { this.#open = true; this.#greet(); }
     } catch (e) {
+      if (!this.#live) return; // hung up: the closed connection is what failed
       this.#emit('error', String(e?.message || e));
       await this.stop();
     }

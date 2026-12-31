@@ -5,7 +5,8 @@ import { ElevenLabsClient } from './elevenlabs-provider.mjs';
 import { GrokClient } from './grok-provider.mjs';
 import { FishRealtimeClient } from './fish-realtime-provider.mjs';
 import { inAppWindow, closeAppWindow, onlyOne } from './appwindow.mjs';
-import { sendCallLog } from './calllog.mjs';
+import { sendCallLog, leaveCall } from './calllog.mjs';
+import { setPressed, resetMic, applySpeaker, approvalText, errorText, MIC_LABELS, SPEAKER_LABELS } from './callcontrols.mjs';
 import { darkSelectAll, closeDarkSelect } from './darkselect.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -23,6 +24,7 @@ const client = {
   voiceSample: (id, provider) => (provider === 'elevenlabs' ? fetch(`/api/voice-sample/${id}?provider=elevenlabs`).then((r) => r.json()).then((j) => j.url || '').catch(() => '') : clients.fish.voiceSample(id)),
   start(opts) { running = pick(opts.provider); return running.start(opts); },
   stop: () => running?.stop(),
+  get sessionId() { return running?.sessionId ?? null; },
   setMuted: (m) => running?.setMuted(m),
   sendText: (t) => running?.sendText(t),
   decide: (id, d) => running?.decide(id, d),
@@ -228,6 +230,7 @@ function setState(value) {
   $('txt').querySelector('button').disabled = !live;
   $('botChip').disabled = value !== 'idle';
   if (live) {
+    resetMic($('mute'));
     startTimer();
     setAgent(phone.dataset.agent);
     log('sys', 'Call started');
@@ -404,7 +407,11 @@ async function refreshLook() {
 }
 setInterval(refreshLook, 4000);
 window.addEventListener('focus', () => { resync(); refreshLook(); });
-window.addEventListener('pagehide', flushCfg); // the tab may close right after an edit (hang-up closes it)
+window.addEventListener('pagehide', () => {
+  flushCfg(); // the tab may close right after an edit (hang-up closes it)
+  // Closed in the middle of a call: the hang-up and the transcript go out now, or the call leaves no trace in the chat.
+  if (store.state !== 'idle') leaveCall(client.sessionId, takeCallLog());
+});
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') resync(); });
 
 let callTranscript = [];
@@ -412,7 +419,10 @@ let callConnectedAt = 0;
 
 client.addEventListener('state', (e) => setState(e.detail));
 client.addEventListener('agentState', (e) => setAgent(e.detail));
-client.addEventListener('track', (e) => spectrum.attach(e.detail.kind, e.detail.track, e.detail.read));
+client.addEventListener('track', (e) => {
+  spectrum.attach(e.detail.kind, e.detail.track, e.detail.read);
+  if (e.detail.kind === 'agent') applySpeaker($('speaker'), document.querySelectorAll('audio[data-agent]'));
+});
 client.addEventListener('transcript', (e) => {
   const { who, text, interim } = e.detail || {};
   if (!text) return;
@@ -468,7 +478,8 @@ client.addEventListener('approval', (e) => {
   head.textContent = `⚠ ${q.bot || 'The bot'} needs your OK`; // untrusted text: textContent only
   const what = document.createElement('pre');
   what.className = 'aw';
-  what.textContent = [q.action, ...(q.resources || [])].filter(Boolean).join('\n');
+  what.textContent = approvalText(q);
+  what.tabIndex = 0; // it scrolls: the keyboard must reach the end too
   const actions = document.createElement('div');
   actions.className = 'apr-actions';
   const allow = document.createElement('button'); allow.type = 'button'; allow.className = 'apr-allow'; allow.textContent = 'Allow once';
@@ -501,20 +512,24 @@ client.addEventListener('state', (e) => { if (e.detail === 'idle') for (const id
 // so its error stays readable. window.close() is a no-op where the browser refuses it.
 let callStarted = false;
 let callErrored = false;
-function flushCallLog() {
-  if (!callConnectedAt && callTranscript.length === 0) return;
+function takeCallLog() {
+  if (!callConnectedAt && callTranscript.length === 0) return null;
   const durationSec = callConnectedAt ? Math.max(0, Math.round((Date.now() - callConnectedAt) / 1000)) : 0;
   const transcript = callTranscript.slice();
   callTranscript = [];
   callConnectedAt = 0;
-  if (transcript.length === 0 && durationSec < 2) return;
-  sendCallLog({
+  if (transcript.length === 0 && durationSec < 2) return null;
+  return {
     botId: store.bot?.id || '',
     botName: store.bot?.name || '',
     provider: store.provider || 'fish',
     durationSec,
     transcript,
-  }).then((ok) => { if (!ok) log('sys', '⚠ The transcript of this call could not be saved.'); });
+  };
+}
+function flushCallLog() {
+  const entry = takeCallLog();
+  if (entry) sendCallLog(entry).then((ok) => { if (!ok) log('sys', '⚠ The transcript of this call could not be saved.'); });
 }
 client.addEventListener('state', (e) => {
   if (e.detail === 'connecting') { callStarted = true; callTranscript = []; callConnectedAt = 0; }
@@ -534,7 +549,7 @@ client.addEventListener('state', (e) => { if (e.detail === 'connected' && store.
 // Start errors must be visible: the chat is hidden by default, so they also go to the caption.
 const MIC_HINT = 'Allow the microphone for this page (the mic icon in the address bar), then tap to call again.';
 function callFailed(value) {
-  const detail = String(value?.message || value || 'unknown error').replace(/\s+/g, ' ').trim();
+  const detail = errorText(value);
   const mic = /microphone|permission|denied|notallowed|mediadevices/i.test(detail); // getUserMedia rejected
   const lead = store.state === 'connected' ? 'Call error' : 'Could not start the call';
   $('captionText').textContent = mic ? `${lead}: the microphone is blocked. ${MIC_HINT}` : `${lead}: ${detail}`;
@@ -617,15 +632,12 @@ $('voicePlay').addEventListener('click', async () => {
 
 $('mute').addEventListener('click', async () => {
   const muted = $('mute').getAttribute('aria-pressed') !== 'true';
-  $('mute').setAttribute('aria-pressed', String(muted));
-  $('mute').setAttribute('aria-label', muted ? 'Unmute microphone' : 'Mute microphone');
+  setPressed($('mute'), muted, MIC_LABELS);
   try { await client.setMuted(muted); } catch (err) { log('sys', '⚠ ' + String(err?.message || err)); }
 });
 $('speaker').addEventListener('click', () => {
-  const speakerOff = $('speaker').getAttribute('aria-pressed') !== 'true';
-  $('speaker').setAttribute('aria-pressed', String(speakerOff));
-  $('speaker').setAttribute('aria-label', speakerOff ? 'Unmute speaker' : 'Mute speaker');
-  for (const audio of document.querySelectorAll('audio[data-agent]')) audio.muted = speakerOff;
+  setPressed($('speaker'), $('speaker').getAttribute('aria-pressed') !== 'true', SPEAKER_LABELS);
+  applySpeaker($('speaker'), document.querySelectorAll('audio[data-agent]'));
 });
 function setCaptions(on) {
   phone.classList.toggle('captions-off', !on);

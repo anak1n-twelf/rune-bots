@@ -270,3 +270,11 @@ test("the pipeline: lastUserTexts fed into build keeps the user's words literal"
 	const text = Handoff.build({}, { now: AT, Model, lastUserMessages: Handoff.lastUserTexts(messages, Model) });
 	assert.equal(text, "# Handoff\n2026-12-13\n\n## Last requests from the user\n- please do not summarise this\n- and keep tabs\n");
 });
+
+test("a key or password the user pasted is not copied to the handoff", () => {
+	const Model = require("../model");
+	const lastUserMessages = ["use sk-abcdefghijklmnop12345678 for this", "my password is hunter2hunter2", "book the flight"];
+	const text = Handoff.build({}, { now: AT, Model, lastUserMessages });
+	assert.ok(text.includes("- book the flight"));
+	assert.ok(!text.includes("sk-abc") && !text.includes("hunter2"));
+});

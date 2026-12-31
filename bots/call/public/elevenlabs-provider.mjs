@@ -23,9 +23,11 @@ export class ElevenLabsClient extends EventTarget {
   #conv = null; #sid = null; #base = '';
   #live = false; #ended = false; #connected = false; #thinking = false; #polling = false;
   #stream = null; #mic = null;
+  #turn = 0; // grows on each start and each end: a start that finds another number was hung up while it waited
 
   constructor(base = '') { super(); this.#base = base; }
   get active() { return this.#live; }
+  get sessionId() { return this.#sid; }
   #emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
   async #api(p, body) {
     const r = await fetch(this.#base + p, { method: body === undefined ? 'GET' : 'POST', headers: { 'x-rune-call': '1', 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -39,21 +41,24 @@ export class ElevenLabsClient extends EventTarget {
   async start({ runeBotId, model, voiceId, voiceModel, instructions } = {}) {
     if (this.#live) return;
     this.#live = true;
+    const turn = ++this.#turn;
+    const gone = () => this.#turn !== turn;
     this.#emit('state', 'connecting');
     try {
       // Our own capture: the SDK keeps its mic stream private but the page needs a real track.
-      this.#stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-      if (!this.#live) { this.#stopMic(); return; }
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      if (gone()) { for (const t of stream?.getTracks?.() || []) t.stop(); return; }
+      this.#stream = stream;
       this.#mic = this.#stream?.getAudioTracks?.()[0] || null;
       if (this.#mic) this.#emit('track', { kind: 'mic', track: this.#mic });
       const r = await this.#api('/api/elevenlabs/session', { runeBotId, model, voiceId, voiceModel, instructions });
-      if (!r.ok) { this.#emit('error', `session ${r.status}: ${JSON.stringify(r.data)}`); await this.stop(); return; }
-      if (!this.#live) { this.#stopMic(); return; }
       const sid = r.data?.session_id ?? null;
+      if (gone()) { if (r.ok && sid) await this.#api(`/api/end/${sid}`, {}).catch(() => {}); return; }
+      if (!r.ok) { this.#emit('error', `session ${r.status}: ${JSON.stringify(r.data)}`); await this.stop(); return; }
       this.#sid = sid;
       const { Conversation } = await ElevenLabsClient.loader();
-      if (!this.#live) { this.#stopMic(); return; }
-      this.#conv = await Conversation.startSession({
+      if (gone()) return;
+      const conv = await Conversation.startSession({
         conversationToken: r.data?.conversation_token ?? '',
         connectionType: 'webrtc',
         overrides: r.data?.overrides,
@@ -76,15 +81,19 @@ export class ElevenLabsClient extends EventTarget {
             return JSON.stringify(payload);
           },
         },
-        onConnect: () => this.#onConnect(),
-        onDisconnect: (info) => this.#onDisconnect(info),
-        onMessage: (m) => this.#onMessage(m),
-        onModeChange: (m) => this.#onMode(m),
-        onStatusChange: (s) => this.#onStatus(s),
-        onError: (m) => this.#onError(m),
-        onDebug: (e) => this.#onDebug(e),
+        onConnect: () => { if (!gone()) this.#onConnect(); },
+        onDisconnect: (info) => { if (!gone()) this.#onDisconnect(info); },
+        onMessage: (m) => { if (!gone()) this.#onMessage(m); },
+        onModeChange: (m) => { if (!gone()) this.#onMode(m); },
+        onStatusChange: (s) => { if (!gone()) this.#onStatus(s); },
+        onError: (m) => { if (!gone()) this.#onError(m); },
+        onDebug: (e) => { if (!gone()) this.#onDebug(e); },
       });
+      // Hung up while the session was opening: nobody else holds it, so it would keep the microphone and the bill running.
+      if (gone()) { try { await conv?.endSession(); } catch {} return; }
+      this.#conv = conv;
     } catch (e) {
+      if (gone()) return;
       this.#emit('error', String(e?.message || e));
       await this.stop();
     }
@@ -175,6 +184,7 @@ export class ElevenLabsClient extends EventTarget {
   }
 
   #cleanup() {
+    this.#turn++;
     const was = this.#live || !!this.#conv || !!this.#sid;
     const sid = this.#sid;
     this.#live = false; this.#ended = false; this.#connected = false; this.#thinking = false; this.#polling = false;
@@ -186,6 +196,7 @@ export class ElevenLabsClient extends EventTarget {
 
   // Billing is per minute, so the session is ended on every path, even after an error.
   async stop() {
+    this.#turn++;
     const conv = this.#conv; const sid = this.#sid;
     this.#ended = true; // the disconnect caused by endSession is not a hangup
     try { await conv?.endSession(); } catch {}

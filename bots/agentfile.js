@@ -387,10 +387,11 @@ F.configDir = async function configDir(process) {
     return "~/.config/opencode";
   }
   if ((await F.platform(process)) === "windows") {
-    if (home === "") {
+    const folder = await F.home(process);
+    if (folder === "") {
       return "~/.config/opencode";
     }
-    configRoot = (await F.home(process)) + "\\.config\\opencode";
+    configRoot = folder + "\\.config\\opencode";
     return configRoot;
   }
   const [err, text] = await run(process, POSIX_CONFIG, {});
@@ -407,18 +408,23 @@ F.home = async function homeFolder(process) {
   if (remote != null) {
     if (home == null) {
       const info = await F.remoteInfo();
-      home = info != null ? info.home || "" : "";
-      if (info != null) configRoot = info.configDir;
+      if (info == null) return "";
+      home = info.home || "";
+      configRoot = info.configDir;
     }
     return home;
   }
   if (home == null) {
     const isWindows = (await F.platform(process)) === "windows";
     const [err, text] = await run(process, isWindows ? HOME_WINDOWS : POSIX_HOME, {});
-    home = err == null ? Model.trim(text) : "";
-    if (isWindows && home !== "") {
+    const found = err == null ? Model.trim(text) : "";
+    if (found === "") {
+      return ""; // not kept: the next caller asks again
+    }
+    home = found;
+    if (isWindows) {
       configRoot = home + "\\.config\\opencode";
-    } else if (!isWindows) {
+    } else {
       await F.configDir(process);
     }
   }
@@ -468,9 +474,12 @@ F.write = async function write(process, bot, main, options) {
   const env = { BOT_ID: bot.agentId };
   if (!isWindows) {
     await F.configDir(process);
-    if (configRoot == null || configRoot === "") {
-      return "no config folder";
-    }
+  }
+  // Without it the agent file would name "~" in its permissions and prompt instead of the real folder.
+  if (configRoot == null || configRoot === "") {
+    return "no config folder";
+  }
+  if (!isWindows) {
     env.CONFIG_DIR = configRoot;
   }
   let pack = Model.writePack(bot);
@@ -801,9 +810,16 @@ F.writeKnowledgeDocs = async function writeKnowledgeDocs(process, agentId, docsT
   return err;
 };
 
-F.importKnowledgeFiles = async function importKnowledgeFiles(process, agentId, filePaths) {
+F.importKnowledgeFiles = async function importKnowledgeFiles(process, agentId, filePaths, existing) {
   if (!validAgentId(agentId)) {
     return [[], "invalid agent id"];
+  }
+  const named = []; // each file with its name among the bot's documents and the ones before it
+  for (const path of filePaths ?? []) {
+    const name = Model.knowledgeName(path, [...(existing ?? []), ...named]);
+    if (name !== "") {
+      named.push({ path, name, source: Model.knowledgeSource(path) });
+    }
   }
   const isWindows = (await F.localPlatform(process)) === "windows";
   if (remote != null || !isWindows) {
@@ -811,17 +827,15 @@ F.importKnowledgeFiles = async function importKnowledgeFiles(process, agentId, f
     // The caller writes the index afterwards.
     const docs = [];
     const lines = [];
-    for (const p of filePaths ?? []) {
-      const fname = Model.knowledgeFileName(p);
-      if (fname === "") continue;
-      const [text, readErr] = await F.readTextFile(process, p);
+    for (const { path, name: fname, source } of named) {
+      const [text, readErr] = await F.readTextFile(process, path);
       if (readErr != null) {
         return [[], readErr];
       }
       if (Utf8.byteLength(text) > 524288) {
         return [[], "file too large (max 512 KB): " + fname];
       }
-      docs.push({ name: fname, size: Utf8.byteLength(text), content: text });
+      docs.push({ name: fname, source, size: Utf8.byteLength(text), content: text });
       lines.push(fname + "\t" + Model.base64(text));
     }
     if (docs.length === 0) {
@@ -838,15 +852,9 @@ F.importKnowledgeFiles = async function importKnowledgeFiles(process, agentId, f
       return [[], err];
     }
     const now = Date.now();
-    return [docs.map((d) => ({ name: d.name, size: d.size, summary: Model.knowledgeSummary(d.content), addedAt: now })), undefined];
+    return [docs.map((d) => ({ name: d.name, source: d.source, size: d.size, summary: Model.knowledgeSummary(d.content), addedAt: now })), undefined];
   }
-  const pairs = [];
-  for (const p of filePaths ?? []) {
-    const fname = Model.knowledgeFileName(p);
-    if (fname !== "") {
-      pairs.push({ src: p, name: fname });
-    }
-  }
+  const pairs = named.map(({ path, name }) => ({ src: path, name }));
   if (pairs.length === 0) {
     return [[], undefined];
   }
@@ -860,6 +868,7 @@ F.importKnowledgeFiles = async function importKnowledgeFiles(process, agentId, f
     const now = Date.now();
     return [list.map((d) => ({
       name: d.name,
+      source: named.find((file) => file.name === d.name)?.source,
       size: typeof d.size === "number" ? d.size : 0,
       summary: Model.knowledgeSummary(d.content),
       addedAt: now,

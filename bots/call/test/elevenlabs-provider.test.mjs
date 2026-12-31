@@ -257,6 +257,24 @@ assert.deepEqual(of(log6, 'state'), ['connecting', 'idle']);
 sessionStatus = 200;
 sessionReply = { session_id: 'conv_1', conversation_token: 'tok-1', overrides: {} };
 
+// ---------- hung up while the session was still opening ---------------------------------
+{
+  const late = makeConv();
+  let open;
+  nextConversation = new Promise((resolve) => { open = () => resolve(late); });
+  const client7 = new ElevenLabsClient();
+  const log7 = watch(client7);
+  const starting = client7.start({ runeBotId: 'bot-7' });
+  while (ops.at(-1) !== 'startSession') await tick(1);
+  await client7.stop();
+  open();
+  await starting;
+  assert.equal(late.ended, 1, 'a session that opens after the hang-up is closed');
+  sessionArgs.onConnect({});
+  assert.deepEqual(of(log7, 'state'), ['connecting', 'idle'], 'it never shows as connected');
+  assert.equal(client7.active, false);
+}
+
 // ---------- no key leakage -------------------------------------------------------------
 const src = readFileSync(new URL('../public/elevenlabs-provider.mjs', import.meta.url), 'utf8');
 assert.ok(/static loader\s*=/.test(src), 'the SDK is loaded through the swappable static loader');

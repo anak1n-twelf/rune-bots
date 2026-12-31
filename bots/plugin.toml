@@ -1,6 +1,6 @@
 id = "bots"
 name = "Bots"
-version = "0.18.0"
+version = "0.23.0"
 contract = "1.22"
 description = "Persistent bots built on OpenCode agents: one continuous chat, avatars, routines and memory."
 authors = ["anak1n-twelf"]
@@ -14,3 +14,18 @@ name = "bots"
 
 [[stores]]
 name = "prefs"
+
+[[stores]]
+name = "dashboard"
+
+[[stores]]
+name = "dashboardPast"
+
+[[stores]]
+name = "dashboardHistory"
+
+[[stores]]
+name = "dashboardLost"
+
+[[stores]]
+name = "dashboardSkill"

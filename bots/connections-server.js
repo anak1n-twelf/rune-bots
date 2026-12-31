@@ -20,6 +20,7 @@ const folder = new URL("../rune-bots/", import.meta.url)
 const TRASH_TOOL = ${JSON.stringify(Connections.NATIVE.gmail.trash)}
 const RESTORE_TOOL = ${JSON.stringify(Connections.NATIVE.gmail.restore)}
 const isRead = ${Connections.isRead.toString()}
+const isSensitive = ${Connections.isSensitive.toString()}
 // Every server name this plugin may add. One that is not in the document now is refused, never left to other rules.
 const OURS = ${JSON.stringify(Connections.CATALOG.map((service) => Connections.serverName(service.id) + "_"))}
 
@@ -123,7 +124,11 @@ export default {
         return
       }
       const reading = isRead(tool, service.reads, service.names)
-      if (level === "full" || (reading && (level === "read" || level === "ask"))) event.effect = "allow"
+      if (level === "full") event.effect = "allow"
+      else if (reading && (level === "read" || level === "ask")) {
+        event.effect = isSensitive(tool, service.reads) ? "ask" : "allow"
+        if (event.effect === "ask") event.message = "This may hand the bot a key, a password or a link that opens the account."
+      }
       else if (level === "ask") {
         const run = service.grouped?.includes(tool) ? runOf(event.sessionID, event.source, event.action) : undefined
         // Scripts often start ten calls at once: only the first asks, the others wait here for its answer. The access

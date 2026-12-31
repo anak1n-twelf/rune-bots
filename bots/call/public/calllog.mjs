@@ -19,11 +19,23 @@ export function callLogParts({ transcript, ...info }, callId, limit = PART_BYTES
   return groups.map((lines, part) => ({ ...info, callId, part, parts: groups.length, transcript: lines }));
 }
 
+const HEADERS = { 'x-rune-call': '1', 'content-type': 'application/json' };
+
+/**
+ * The page is closing in the middle of a call. Nothing after an await would run, so everything is sent at once: the
+ * hang-up first, as it is small, then the transcript (the server waits for its parts in any order).
+ */
+export function leaveCall(sid, entry, { post = fetch, callId = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}` } = {}) {
+  const send = (url, body) => { Promise.resolve(post(url, { method: 'POST', headers: HEADERS, body: JSON.stringify(body), keepalive: true })).catch(() => {}); };
+  if (sid) send(`/api/end/${sid}`, {});
+  if (entry) for (const body of callLogParts(entry, callId)) send('/api/call-log', body);
+}
+
 /** Resolves with true when the server has all of it. */
 export async function sendCallLog(entry, { post = fetch, callId = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}` } = {}) {
   let ok = true;
   for (const body of callLogParts(entry, callId)) {
-    const send = (keepalive) => post('/api/call-log', { method: 'POST', headers: { 'x-rune-call': '1', 'content-type': 'application/json' }, body: JSON.stringify(body), keepalive });
+    const send = (keepalive) => post('/api/call-log', { method: 'POST', headers: HEADERS, body: JSON.stringify(body), keepalive });
     const r = await send(true).catch(() => send(false)).catch(() => null); // over the keepalive quota: a plain request still works while the page is open
     ok = !!r?.ok && ok;
   }

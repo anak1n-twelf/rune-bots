@@ -218,7 +218,8 @@ function build(bot, options) {
 			continue;
 		}
 		const text = oneLineText(Model, raw);
-		if (text === "") {
+		// A key or password pasted in the chat must not be copied to the bot's files.
+		if (text === "" || (Model != null && typeof Model.looksLikeSecret === "function" && Model.looksLikeSecret(text))) {
 			continue;
 		}
 		requestTexts.push(truncateChars(text, 300));

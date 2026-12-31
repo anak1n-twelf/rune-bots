@@ -82,7 +82,7 @@ const answers = (() => {
   const origAdd = store.add;
   store.add = (sid, item) => {
     const saved = origAdd(sid, item);
-    if (saved && saved.kind !== 'call-summary' && !saved.inPersistentSession && typeof saved.text === 'string' && saved.text.trim() !== '') {
+    if (saved && !saved.failed && saved.kind !== 'call-summary' && !saved.inPersistentSession && typeof saved.text === 'string' && saved.text.trim() !== '') {
       liveAnswers.push({
         botId: store.bot(sid) || '',
         by: saved.by || '',

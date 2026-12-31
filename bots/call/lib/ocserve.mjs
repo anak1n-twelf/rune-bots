@@ -68,7 +68,7 @@ export async function keepOpenCode({ start, onUp, onDown, baseMs = 1000, maxMs =
   await up();
   return { stop: () => { stopped = true; current?.stop(); } };
 }
-function api(base, pw, proc, agent) {
+export function api(base, pw, proc, agent) {
   const auth = 'Basic ' + Buffer.from('opencode:' + pw).toString('base64');
   const call = async (p, body, signal) => {
     const r = await fetch(base + p, { method: 'POST', headers: { authorization: auth, 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}), signal });
@@ -109,16 +109,21 @@ function api(base, pw, proc, agent) {
   const textOf = (msg) => (msg?.content || []).filter((c) => c?.type === 'text' && typeof c.text === 'string').map((c) => c.text).join('\n').trim();
   /**
    * Runs the REAL agent loop (tools, skills, memory) of an OpenCode agent, e.g. a Rune bot, in its own directory.
-   * Permission requests nobody can approve by voice are rejected, and reported through `onDenied`.
+   * Permission requests nobody can approve by voice are rejected, and reported through `onDenied`. A form (a question,
+   * Gmail's list to approve) has no card in a call: it is cancelled at once, never answered, and told to `onForm`.
    * Resolves with the agent's final reply text. `signal` aborts and interrupts the session.
    * With `sessionId` the call already owns a session (created once by `createSession`) and is just prompted,
    * keeping what that creation set; without it a session is created here, as before.
    */
-  async function run({ model, agent: ag = agent, directory, text, signal, onDenied, onPermission, permissions, sessionId, pollMs = 800 }) {
+  async function run({ model, agent: ag = agent, directory, text, signal, onDenied, onPermission, onForm, permissions, sessionId, pollMs = 800 }) {
     const id = sessionId ? String(sessionId) : await createSession({ model, agent: ag, directory, permissions });
     const newest = (limit) => get(`/api/session/${id}/message?type=assistant&order=desc&limit=${limit}`, signal);
     // A session that already has turns: its last reply is not the answer to this prompt.
     const before = sessionId ? await newest(1).then((m) => (Array.isArray(m) ? m[0]?.id : undefined), () => undefined) : undefined;
+    // Forms that were open before this prompt belong to the chat: only new ones are this run's to cancel. Not knowing
+    // which were there, none is touched.
+    const formsOf = () => get(`/api/session/${id}/form`, signal).then((f) => (Array.isArray(f) ? f : []));
+    const formsSeen = await formsOf().then((f) => new Set(f.map((x) => x?.id)), () => null);
     const stop = () => call(`/api/session/${id}/interrupt`, {}).catch(() => {});
     signal?.addEventListener('abort', stop, { once: true });
     await call(`/api/session/${id}/prompt`, { text }, signal);
@@ -144,6 +149,13 @@ function api(base, pw, proc, agent) {
           if (decision === 'reject') onDenied?.(req);
         });
       }
+      for (const form of formsSeen ? await formsOf().catch(() => []) : []) {
+        if (!form?.id || formsSeen.has(form.id) || (form.state?.status && form.state.status !== 'pending')) continue;
+        formsSeen.add(form.id);
+        await fetch(`${base}/api/session/${id}/form/${form.id}`, { method: 'DELETE', headers: { authorization: auth }, signal })
+          .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); onForm?.(form); })
+          .catch((e) => { formsSeen.delete(form.id); if (signal?.aborted) throw e; }); // still open: tried again on the next round
+      }
       if (!waitDone) continue; // still running
       const listed = await newest(3).catch(() => null);
       if (waitFailed && listed === null) { if (++lost >= 5) throw new Error('opencode stopped answering'); continue; }
@@ -157,6 +169,7 @@ function api(base, pw, proc, agent) {
         if (settledId !== last.id) { settledId = last.id; settled = 0; }
         if (++settled < 4) continue;
       }
+      if (last?.error && !pending.length) throw new Error(String(last.error.message || last.error.type || 'the step failed'));
       if (last && last.time?.completed && !pending.length) { const out = textOf(last) || textOf(msgs.find((m) => textOf(m))); if (out) return out; }
       if (before !== undefined && !last) await sleep(pollMs); // the turn may not have started yet
       if (++idle > 6 && (last?.time?.completed || (before !== undefined && !last))) return textOf(last); // the agent is idle and has nothing more to say

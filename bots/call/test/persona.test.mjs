@@ -15,7 +15,7 @@ test('sharedPart drops only the identity line and keeps the think rule', () => {
 
 test('buildPersona names the bot, pins the language and keeps instructions', () => {
   const p = buildPersona({ name: 'Bonni-E', description: 'Pspspsps' }, 'en', 'Habla como una coneja.', AGENT);
-  assert.match(p.system_prompt, /Eres Bonni-E, «Pspspsps»/);
+  assert.match(p.system_prompt, /You are Bonni-E, «Pspspsps»/);
   assert.match(p.system_prompt, /Speak English by default/);
   assert.match(p.system_prompt, /strictly in English/i);
   assert.match(p.system_prompt, /question.*context.*English.*think_with_opencode/);

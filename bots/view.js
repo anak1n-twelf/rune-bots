@@ -11,7 +11,9 @@ const Utf8 = require("./utf8");
 // handlers here are plain functions. The `view` object is still passed through to the panel helpers.
 
 const ui = require("@opencode/ui");
+const Fields = require("./fields");
 const Model = require("./model");
+const Side = require("./dashboard-side");
 const Sprite = require("./sprite");
 const Avatar = require("./avatar");
 const Panel = require("./panel");
@@ -29,6 +31,7 @@ const Lists = require("./lists")({
   tail: () => tail(),
   newsMark: (bot, size) => newsMark(bot, size),
   spokenRow: (bot, face, node) => spokenRow(bot, face, node),
+  byNeed: (bots) => byNeed(bots),
 });
 
 const V = {};
@@ -183,9 +186,19 @@ function botTile(view, bot, size, order, master, passive) {
   return Sprite.memo(view, "tile:" + bot.id, version, () => botTileBody(view, bot, size, order, master, state, age, blend, gaze, follow, passive === true));
 }
 
+/** How soon a bot's face moves when there are more than can move at once (avatar.js). */
+function rankOf(bot, state) {
+  return deps.hovered() === bot.id || selected(bot) ? Avatar.RANK.open : state === "idle" ? Avatar.RANK.idle : Avatar.RANK.active;
+}
+
 /** Whether this bot's chat is the one open. */
 function selected(bot) {
   return !preview && bot.sessionId != null && deps.routedSession() === bot.sessionId;
+}
+
+/** The colour of a state written in words: only the two that need the user stand out. */
+function stateColor(state) {
+  return state === "blocked" ? "status-danger" : state === "waiting" ? "status-warning" : "text-weaker";
 }
 
 /** The "!" of a bot that waits for the user: a thick bar and its dot, drawn as shapes so it is as bold in any font. */
@@ -211,6 +224,7 @@ function botTileBody(view, bot, size, order, master, state, age, blend, gaze, fo
   const sprite = Sprite.node({
     key: "sprite",
     owner: "side:" + bot.id,
+    rank: rankOf(bot, state),
     avatar: avatarId,
     material: bot.material ?? "solid",
     color,
@@ -311,7 +325,7 @@ function stillTile(bot, size, master, passive) {
 }
 
 function sidebar(view, _props) {
-  return Sprite.memo(view, "sidebar", [deps.version(), deps.animVersion(), deps.routedSession() ?? ""].join("|"), () => sidebarBody(view));
+  return Sprite.memo(view, "sidebar", [deps.version(), deps.animVersion(), deps.routedSession() ?? "", deps.dashboard?.inSidebar() === true ? Side.key(dashboardSide(deps.dashboard)) : ""].join("|"), () => sidebarBody(view));
 }
 
 // The eyes follow the pointer across the whole bots section, not only on a tile: one grid behind everything,
@@ -338,6 +352,51 @@ function bandCells() {
     bandRows.push(ui.row({ key: "br" + String(gy), grow: 1, w: "full" }, cells));
   }
   return ui.col({ key: "band", pin: { left: 0, right: 0, top: 0, bottom: 0 } }, bandRows);
+}
+
+/** Takes the dashboard's row off the sidebar, and says where to bring it back. */
+function hideDashboard() {
+  deps.setPref("dashboard", "panel");
+  deps.ctx.GetService("Toast").Show({
+    title: deps.t("dashboard.hidden"),
+    description: deps.t("dashboard.hidden.where"),
+    variant: "default",
+    actions: [{ label: deps.t("dashboard.undo"), run: () => deps.setPref("dashboard", "on") }],
+  });
+}
+
+/** The way into it, under the bots in every layout: the user's own boards and the bots with cards. Without bots there is none. */
+function dashboardSide(dashboard) {
+  const mine = dashboard.mine();
+  return {
+    t: deps.t, count: dashboard.count(), menuKey: "dashboard-menu", open: deps.getPrefs().dashboardFolded !== true,
+    items: [
+      ...(mine === null ? [] : mine.boards().map((item) => ({
+        ...item, id: "mine:" + item.id, press: act(() => dashboard.openMine(item.id)),
+      }))),
+      ...dashboard.keepers().map(({ bot, count }) => ({
+        id: bot.id, name: bot.name, count, look: [bot.avatarId, bot.material, bot.color].join(","), press: act(() => dashboard.open(bot)),
+        mark: () => ui.box({ key: "m", w: 14, h: 18, center: true, shrink: false }, [dashboard.face(bot)]),
+      })),
+    ],
+    press: act(() => dashboard.open()),
+    fold: (open) => deps.setPref("dashboardFolded", !open),
+    service: () => deps.ctx.GetService("Menu"),
+    waiting: () => dashboard.waiting() + (mine?.waiting() ?? 0),
+    update: () => {
+      dashboard.update();
+      mine?.update();
+    },
+    addTitle: deps.t(mine === null ? "dashboard.newTab" : "dashboard.menu.new"),
+    // A new one is the user's own when there is where to keep it.
+    add: async () => {
+      await (mine === null ? dashboard.open() : dashboard.openMine());
+      await task.wait(0.4); // the panel has to be there to take the name
+      (mine ?? dashboard).add();
+    },
+    full: () => dashboard.full(),
+    hide: hideDashboard,
+  };
 }
 
 function sidebarBody(view) {
@@ -373,6 +432,7 @@ function sidebarBody(view) {
       ? view.Memo("band", "", bandCells)
       : ui.box({ key: "band", w: 0, h: 0 }),
     ...body,
+    ...(deps.dashboard?.inSidebar() !== true ? [] : [Side.draw(dashboardSide(deps.dashboard))]),
   ]);
 }
 
@@ -388,14 +448,18 @@ function composerBefore(view, props) {
   if (sessionId === "") {
     return undefined;
   }
-  const bot = Model.botForSession(deps.getBots(), sessionId);
-  if (bot == null) {
+  const owner = Model.botForSession(deps.getBots(), sessionId);
+  if (owner == null) {
     return undefined;
   }
-  return Sprite.memo(view, "composer:" + sessionId, version, () => composerStrip(bot));
+  const bot = Model.botForAgent(deps.getBots(), deps.composerAgent(), owner);
+  return Sprite.memo(view, "composer:" + sessionId + ":" + bot.id, version, () => composerStrip(bot, sessionId));
 }
 
-function composerStrip(bot) {
+// A bot without a chat, chosen in the composer of another bot's chat, whose panel was asked for there: { sessionId, botId }.
+let asked = null;
+
+function composerStrip(bot, sessionId) {
   const state = deps.statusOf(bot);
   const [avatarId, color] = avatarAndColor(bot);
   const buttons = [
@@ -406,6 +470,7 @@ function composerStrip(bot) {
       variant: "ghost",
       size: "small",
       onPress: () => {
+        asked = bot.sessionId == null ? { sessionId, botId: bot.id } : null;
         if (typeof deps.openBotPanel === "function") {
           deps.openBotPanel(bot);
         }
@@ -428,8 +493,8 @@ function composerStrip(bot) {
       },
     }));
   }
-  return ui.row({
-    key: "bot-strip-" + bot.id,
+  const strip = ui.row({
+    key: "strip",
     w: "full",
     gap: 8,
     px: 10,
@@ -453,9 +518,13 @@ function composerStrip(bot) {
         label: bot.name,
       }),
       ui.text(bot.name, { key: "name", size: 12, weight: "semibold", color: "text-strong", noWrap: true, truncate: true }),
-      ui.text(deps.t("status." + state), { key: "state", size: 11, color: "text-weaker", noWrap: true }),
+      ui.text(deps.t("status." + state), { key: "state", size: 11, color: stateColor(state), noWrap: true }),
     ]),
     ...buttons,
+  ]);
+  // Fills are see-through here: over a full-screen panel, whatever the panel draws would show among the bar's words.
+  return ui.box({ key: "bot-strip-" + bot.id, w: "full", fill: "bg-base", radius: 8 }, [
+    ui.box({ key: "ground", w: "full", fill: "bg-base", radius: 8 }, [strip]),
   ]);
 }
 
@@ -479,7 +548,7 @@ function layoutBody(view, list, [layout, names], size, order, fallbackMain) {
   const area = needy.length === 0 ? [] : [Lists.needs(needy, face, tile)];
   // Under the big ones only the layout knows where they end, so it places the list itself.
   const below = needsPlace() === "below" && rest.length > 0;
-  const [header, ...rows] = rest.length === 0 ? [Lists.header(0, openFleet)] : draw(view, rest, size, order, isMaster, isPinned, openFleet, names, below ? area : []);
+  const [header, ...rows] = rest.length === 0 ? [Lists.header([], openFleet)] : draw(view, rest, size, order, isMaster, isPinned, openFleet, names, below ? area : []);
   return [header, ...(below ? [] : area), ...rows];
 }
 
@@ -617,7 +686,7 @@ function miniFace(view, bot, mini, order, opts) {
   // Asleep it is a still picture: only its look counts.
   if (!awake && !preview) {
     const [avatarId, color] = avatarAndColor(bot);
-    const version = [bot.name, avatarId, bot.material, color, mini, opts.bright === true, newsOf(bot) !== null, selected(bot), pinText(opts.pin), deps.envVersion()].join("|");
+    const version = [bot.name, avatarId, bot.material, color, mini, opts.bright === true, opts.asleep === true, newsOf(bot) !== null, selected(bot), pinText(opts.pin), deps.envVersion()].join("|");
     return Sprite.memo(view, "mini:" + bot.id, version, () => faceBody(bot, mini, order, opts, state, age, blend, awake));
   }
   return faceBody(bot, mini, order, opts, state, age, blend, awake);
@@ -633,6 +702,7 @@ function faceBody(bot, mini, order, opts, state, age, blend, awake) {
     Sprite.node({
       key: "sprite",
       owner: "mini:" + bot.id,
+      rank: rankOf(bot, state),
       avatar: avatarId,
       material: bot.material ?? "solid",
       color,
@@ -696,11 +766,11 @@ function stateOf(bot) {
   return preview ? bot.previewState ?? "idle" : deps.statusOf(bot);
 }
 
-/** Who needs the user first, then who works, then the rest in their order: a small group never hides a bot that waits. */
+/** Who needs the user first, then who has a new message, then who works, then the rest in their order: a small group never hides a bot that waits. */
 function byNeed(bots) {
   const rank = (bot) => {
     const state = stateOf(bot);
-    return needsYou(state) ? 0 : isBusy(state) ? 1 : 2;
+    return needsYou(state) ? 0 : newsOf(bot) !== null ? 1 : isBusy(state) ? 2 : 3;
   };
   return bots.map((bot, index) => ({ bot, index, rank: rank(bot) })).sort((a, b) => a.rank - b.rank || a.index - b.index).map((entry) => entry.bot);
 }
@@ -844,7 +914,7 @@ function bigRows(view, bots, size, order, isMaster, names) {
 function awakeBody(view, list, size, order, isMaster, isPinned, openAll, names, area) {
   const { big, rest } = castOf(list, isMaster, isPinned, WRITERS_UP, fills("awake") ? AWAKE : 0);
   return [
-    Lists.header(rest.length - Math.min(rest.length, BUNK_MAX), openAll),
+    Lists.header(byNeed(rest).slice(BUNK_MAX), openAll),
     ...bigRows(view, big, size, order, isMaster, names),
     ...area,
     ...bunk(view, "sidebar.asleep", rest, size, order, { asleep: true }),
@@ -862,7 +932,7 @@ function pileBody(view, list, size, order, isMaster, isPinned, openAll, names, a
   const first = [...news, ...byNeed(rest).filter((bot) => !news.includes(bot))];
   const kept = first.slice(0, PILE_ROWS);
   const rows = [
-    Lists.header(open ? rest.length - kept.length : 0, openAll),
+    Lists.header(open ? first.slice(PILE_ROWS) : [], openAll),
     ...bigRows(view, big, size, order, isMaster, names),
     ...area,
   ];
@@ -930,7 +1000,7 @@ function startersBody(view, list, size, order, isMaster, isPinned, openAll, name
   const lead = Math.round(size * LEAD);
   const side = (key, bot) => ui.box({ key, grow: 1, w: 0, minW: 0, align: "center", justify: "center" }, bot === undefined ? [] : [bigFace(view, bot, size, order, false, names, (ROW_W - lead - 12) / 2)]);
   return [
-    Lists.header(bench.length - Math.min(bench.length, BUNK_MAX), openAll),
+    Lists.header(byNeed(bench).slice(BUNK_MAX), openAll),
     ui.row({ key: "podium", w: "full", px: 6, pt: 2, align: "end" }, [
       side("left", starters[0]),
       ui.box({ key: "lead", w: lead + 12, align: "center", justify: "center" }, [bigFace(view, main, lead, order, isMaster(main), names, lead + 12)]),
@@ -953,7 +1023,7 @@ function recentBody(view, list, size, order, isMaster, isPinned, openAll, names,
   const lead = Math.round(size * LEAD);
   const face = Math.round(size * 0.7);
   return [
-    Lists.header(earlier.length - Math.min(earlier.length, BUNK_MAX), openAll),
+    Lists.header(byNeed(earlier).slice(BUNK_MAX), openAll),
     ui.row({ key: "latest", w: "full", px: 6, pt: 2, align: "center" }, [
       ui.box({ key: "lead", grow: 1, w: 0, minW: 0, align: "center", justify: "center" }, [bigFace(view, main, lead, order, isMaster(main), names, ROW_W / 2)]),
       ...(rest.length === 0 ? [] : [ui.col({ key: "chats", grow: 1, w: 0, minW: 0 },
@@ -972,7 +1042,7 @@ function gridBody(view, list, size, order, isMaster, isPinned, openAll, _names, 
   const loose = list.filter((bot) => !isPinned(bot));
   const shown = byNeed(loose).slice(0, cols * GRID_ROWS);
   return [
-    Lists.header(loose.length - shown.length, openAll),
+    Lists.header(loose.filter((bot) => !shown.includes(bot)), openAll),
     ...slots("pinned", list.filter(isPinned).map((bot) => bigFace(view, bot, size, order, isMaster(bot), false, ROW_W / 3)), 3, 6, 2),
     ...area,
     ...slots("grid", loose.filter((bot) => shown.includes(bot)).map((bot) => bigFace(view, bot, Math.round(size * 0.9), order, isMaster(bot), false, ROW_W / cols)), cols, 6, 4),
@@ -1003,7 +1073,7 @@ function teamsBody(view, list, size, order, isMaster, isPinned, openAll, names, 
     ]),
     ...end,
   ]));
-  const rows = [Lists.header(0, openAll)];
+  const rows = [Lists.header([], openAll)];
   for (const leader of list.filter((bot) => leaderIds.has(bot.id))) {
     const members = teams[leader.id] ?? [];
     const squad = byNeed(members.filter((bot) => !isPinned(bot)));
@@ -1012,6 +1082,7 @@ function teamsBody(view, list, size, order, isMaster, isPinned, openAll, names, 
     const help = deps.t(open ? "sidebar.team.close" : "sidebar.team.open", { name: leader.name });
     const under = open || squad.length === 0 ? [] : [ui.row({ key: "squad", w: "full", gap: 3, align: "center" }, [
       ...shown.map((bot) => miniFace(view, bot, mini, order, { bright: true })),
+      ...(squad.slice(shown.length).some((bot) => newsOf(bot) !== null) ? [Lists.dot("accent", "news")] : []),
       ...(squad.length > shown.length ? [ui.text("+" + String(squad.length - shown.length), { key: "more", size: 11, color: "text-weaker", noWrap: true })] : []),
     ])];
     rows.push(bigRow(leader, under, squad.length === 0 ? [] : [ui.iconButton({
@@ -1046,7 +1117,7 @@ function spotlightBody(view, list, size, order, isMaster, isPinned, openAll, nam
   const loose = byNeed(rest.filter((bot) => !isPinned(bot)));
   const shown = loose.slice(0, AUDIENCE_MAX);
   const rows = [
-    Lists.header(loose.length - shown.length, openAll),
+    Lists.header(loose.slice(AUDIENCE_MAX), openAll),
     ui.row({ key: "stage", w: "full", px: 8, pb: 4 }, [names
       ? Lists.leadRow(view, star, size, order, isMaster(star), { border: "border-weak" })
       : ui.row({ key: "plate", w: "full", py: 4, radius: 10, border: "border-weak", align: "center", justify: "center" }, [bigFace(view, star, size, order, isMaster(star), false, ROW_W)])]),
@@ -1092,7 +1163,7 @@ function orbitBody(view, list, size, order, isMaster, isPinned, openAll, names, 
     faces.push(ui.box({ key: "ring", pin: { left: (FIELD_W - ring) / 2, top: middle - ring / 2 }, w: ring, h: ring, radius: ring / 2, border: "border-weak" }));
   }
   return [
-    Lists.header(rest.length - around.length, openAll),
+    Lists.header(rest.slice(ORBIT_MAX), openAll),
     ...slots("pinned", pinned.map((bot) => bigFace(view, bot, size, order, false, names, ROW_W / 3)), Math.min(3, pinned.length), 6, 2),
     ui.row({ key: "orbit", w: "full", justify: "center" }, [ui.frame({ key: "faces", w: FIELD_W, h: height }, faces)]),
     ...(names ? [caption("name", main.name)] : []),
@@ -1107,7 +1178,7 @@ function dockBody(view, list, size, order, isMaster, isPinned, openAll, names, a
   const line = [...first, ...byNeed(list.filter((bot) => !first.includes(bot)))].slice(0, Math.max(cols, first.length));
   const face = Math.min(size, names ? 40 : 38);
   return [
-    Lists.header(list.length - line.length, openAll),
+    Lists.header(list.filter((bot) => !line.includes(bot)), openAll),
     ...slots("dock", line.map((bot) => bigFace(view, bot, isPinned(bot) ? Math.min(size, 48) : face, order, isMaster(bot), names, ROW_W / Math.min(cols, line.length))), Math.min(cols, line.length), 6, 2),
     ...area,
   ];
@@ -1117,10 +1188,10 @@ const FACES = { awake: awakeBody, pile: pileBody, starters: startersBody, recent
 function newDialog(view, _props) {
   if (draftEditors === null) {
     draftEditors = {
-      name: deps.ctx.CreateEditor(""),
-      description: deps.ctx.CreateEditor(""),
-      instructions: deps.ctx.CreateEditor(""),
-      agentId: deps.ctx.CreateEditor(""),
+      name: Fields.create(deps.ctx, ""),
+      description: Fields.create(deps.ctx, ""),
+      instructions: Fields.create(deps.ctx, ""),
+      agentId: Fields.create(deps.ctx, ""),
     };
   }
   const face = [draft.avatar, draft.material, draft.color, deps.envVersion(), deps.animVersion()].join("|");
@@ -1137,6 +1208,9 @@ function newDialog(view, _props) {
   ]);
 }
 
+// Everything but who the bot is has a default that works and can be changed later in its panel.
+let moreOpen = false;
+
 function newForm(view) {
   const editors = draftEditors;
   const dialog = deps.ctx.GetService("Dialog");
@@ -1147,12 +1221,78 @@ function newForm(view) {
     }
     deps.changed.Fire();
   };
+  const create = async () => {
+    const typedName = Model.trim(editors.name.Text());
+    const adoptId = Model.trim(editors.agentId.Text());
+    const name = typedName !== "" ? typedName : adoptId;
+    if (name === "") {
+      deps.toast.Show({ title: deps.t("toast.error"), description: deps.t("new.nameRequired"), variant: "error" });
+      editors.name.Focus();
+      return;
+    }
+    if (draft.busy) {
+      return;
+    }
+    draft.busy = true;
+    deps.changed.Fire();
+    let made = null;
+    try {
+      made = await deps.createBot({
+        name,
+        agentId: adoptId !== "" ? adoptId : undefined,
+        description: Model.oneLine(editors.description.Text()),
+        instructions: Model.trim(editors.instructions.Text()),
+        model: draft.model,
+        permission: draft.permission,
+        base: draft.base,
+        avatarId: draft.avatar,
+        color: draft.color,
+        material: draft.material,
+      });
+    } catch (e) {
+      deps.toast.Show({ title: deps.t("toast.error"), description: e != null && e.message != null ? String(e.message) : String(e), variant: "error" });
+    } finally {
+      draft.busy = false;
+      deps.changed.Fire();
+    }
+    if (made != null) {
+      editors.name.SetText("");
+      editors.description.SetText("");
+      editors.instructions.SetText("");
+      editors.agentId.SetText("");
+      moreOpen = false;
+      dialog.Close();
+      deps.openChat(made);
+    }
+  };
   return ui.col({ key: "form", w: "full", gap: 12 }, [
-    ui.field({ key: "name", editor: editors.name, placeholder: deps.t("config.name") }),
-    ui.field({ key: "description", editor: editors.description, placeholder: deps.t("config.description") }),
-    ui.field({ key: "agentId", editor: editors.agentId, placeholder: deps.t("new.agentId.placeholder") }),
+    ui.field({ key: "name", editor: editors.name, w: "full", placeholder: deps.t("config.name"), onSubmit: create }),
+    ui.field({ key: "description", editor: editors.description, w: "full", placeholder: deps.t("config.description"), onSubmit: create }),
     Panel.multilineField(view, "instructions", editors.instructions, 96, deps.t("config.instructions.placeholder")),
     Panel.avatarGrid(view, "new", draft.avatar, draft.material, draft.color, pickAvatar),
+    ...(moreOpen ? newOptions(view, pickAvatar) : []),
+    ui.row({ key: "actions", w: "full", gap: 8, justify: "between", align: "center" }, [
+      ui.button({
+        key: "more",
+        text: deps.t(moreOpen ? "new.less" : "new.more"),
+        variant: "ghost",
+        onPress: () => {
+          moreOpen = !moreOpen;
+          deps.changed.Fire();
+        },
+      }),
+      ui.button({
+        text: draft.busy ? deps.t("new.creating") : deps.t("new.create"),
+        variant: "primary",
+        loading: draft.busy,
+        onPress: create,
+      }),
+    ]),
+  ]);
+}
+
+function newOptions(view, pickAvatar) {
+  return [
     Panel.materialChips(view, "new", draft.avatar, draft.material, (material) => {
       draft.material = material;
       deps.changed.Fire();
@@ -1161,9 +1301,8 @@ function newForm(view) {
       draft.color = hex;
       deps.changed.Fire();
     }),
-    ui.row({ gap: 8, align: "center" }, [
-      ui.text(deps.t("new.base"), { size: 12, color: "text-weak" }),
-      ui.select({
+    ui.settingsList({ key: "options" }, [
+      ui.settingsRow({ id: "base", title: deps.t("new.base"), description: deps.t("config.base.description") }, ui.select({
         key: "base",
         value: draft.base,
         options: [
@@ -1180,18 +1319,8 @@ function newForm(view) {
           }
           deps.changed.Fire();
         },
-      }),
-      ui.select({
-        key: "model",
-        value: draft.model,
-        options: Panel.modelOptions(),
-        grow: 1,
-        onChange: (event) => {
-          draft.model = event.value ?? "";
-          deps.changed.Fire();
-        },
-      }),
-      ui.select({
+      })),
+      ui.settingsRow({ id: "permission", title: deps.t("config.permissions"), description: deps.t("perm." + draft.permission + ".about") }, ui.select({
         key: "permission",
         value: draft.permission,
         options: Panel.permissionOptions(),
@@ -1199,58 +1328,19 @@ function newForm(view) {
           draft.permission = event.value ?? "ask";
           deps.changed.Fire();
         },
-      }),
-    ]),
-    ui.row({ gap: 8, justify: "end" }, [
-      ui.button({
-        text: draft.busy ? deps.t("new.creating") : deps.t("new.create"),
-        variant: "primary",
-        loading: draft.busy,
-        onPress: async () => {
-          const typedName = Model.trim(editors.name.Text());
-          const adoptId = Model.trim(editors.agentId.Text());
-          const name = typedName !== "" ? typedName : adoptId;
-          if (name === "") {
-            deps.toast.Show({ title: deps.t("toast.error"), description: deps.t("new.nameRequired"), variant: "error" });
-            return;
-          }
-          if (draft.busy) {
-            return;
-          }
-          draft.busy = true;
+      })),
+      ui.settingsRow({ id: "model", title: deps.t("config.model") }, ui.select({
+        key: "model",
+        value: draft.model,
+        options: Panel.modelOptions(),
+        onChange: (event) => {
+          draft.model = event.value ?? "";
           deps.changed.Fire();
-          let made = null;
-          try {
-            made = await deps.createBot({
-              name,
-              agentId: adoptId !== "" ? adoptId : undefined,
-              description: Model.oneLine(editors.description.Text()),
-              instructions: Model.trim(editors.instructions.Text()),
-              model: draft.model,
-              permission: draft.permission,
-              base: draft.base,
-              avatarId: draft.avatar,
-              color: draft.color,
-              material: draft.material,
-            });
-          } catch (e) {
-            deps.toast.Show({ title: deps.t("toast.error"), description: e != null && e.message != null ? String(e.message) : String(e), variant: "error" });
-          } finally {
-            draft.busy = false;
-            deps.changed.Fire();
-          }
-          if (made != null) {
-            editors.name.SetText("");
-            editors.description.SetText("");
-            editors.instructions.SetText("");
-            editors.agentId.SetText("");
-            dialog.Close();
-            deps.openChat(made);
-          }
         },
-      }),
+      })),
     ]),
-  ]);
+    ui.field({ key: "agentId", editor: draftEditors.agentId, w: "full", placeholder: deps.t("new.agentId.placeholder") }),
+  ];
 }
 
 // The fleet list: every bot, searchable, one press from its chat. The sidebar is an access strip and stays capped, so
@@ -1259,7 +1349,7 @@ let fleetEditor = null;
 
 function fleet(view, _props) {
   if (fleetEditor === null) {
-    fleetEditor = deps.ctx.CreateEditor("");
+    fleetEditor = Fields.create(deps.ctx, "");
   }
   return Sprite.memo(view, "fleet", deps.version() + "|" + editorsVersion([fleetEditor]), () => fleetBody(view));
 }
@@ -1279,7 +1369,7 @@ function fleetRowBody(bot) {
     Sprite.node({ key: "face", avatar: faceAvatar, material: bot.material ?? "solid", color: faceColor, state: "idle", age: 0, size: 30, t: 0, still: true, label: bot.name }),
     ui.col({ key: "text", grow: 1, gap: 1, minW: 0 }, [
       ui.text(bot.name, { key: "name", size: 13, weight: "medium", color: "text-strong", noWrap: true, truncate: true }),
-      ui.text(deps.t("status." + status), { key: "status", size: 11, color: "text-weaker", noWrap: true }),
+      ui.text(deps.t("status." + status), { key: "status", size: 11, color: stateColor(status), noWrap: true }),
     ]),
   ];
   if (deps.isMain(bot)) {
@@ -1313,6 +1403,7 @@ function fleetRowBody(bot) {
     radius: 8,
     hover: "surface-2",
     role: "button",
+    focusable: true,
     label: bot.name,
     onPress: () => {
       deps.ctx.GetService("Dialog").Close();
@@ -1325,18 +1416,29 @@ function fleetBody(view) {
   const query = Model.trim(fleetEditor.Text()).toLowerCase();
   const dialog = deps.ctx.GetService("Dialog");
   const rows = [];
-  for (const bot of sortedBots()) {
+  // With many bots, the ones that wait for the user come first.
+  const all = sortedBots();
+  const waits = (bot) => needsYou(deps.statusOf(bot));
+  let firstHit = null;
+  for (const bot of [...all.filter(waits), ...all.filter((one) => !waits(one))]) {
     const hay = ((bot.name ?? "") + " " + (bot.description ?? "") + " " + (bot.agentId ?? "")).toLowerCase();
     if (query !== "" && hay.indexOf(query) < 0) {
       continue;
     }
+    firstHit = firstHit ?? bot;
     rows.push(fleetRow(view, bot));
   }
   if (rows.length === 0) {
     rows.push(ui.text(deps.t("fleet.empty"), { key: "empty", size: 12, color: "text-weak", px: 2, py: 6 }));
   }
   return ui.col({ key: "fleet", w: "full", gap: 10, pad: 14 }, [
-    ui.field({ key: "query", editor: fleetEditor, w: "full", placeholder: deps.t("fleet.search") }),
+    ui.field({ key: "query", editor: fleetEditor, w: "full", placeholder: deps.t("fleet.search"), onSubmit: () => {
+      // Enter opens the first match: name, Enter, and you are in its chat.
+      if (query !== "" && firstHit !== null) {
+        dialog.Close();
+        deps.openChat(firstHit);
+      }
+    } }),
     ui.col({ key: "list", w: "full", maxH: 360, minH: 0, scrollY: true, gap: 1 }, rows),
     // The strip no longer carries a plus: creating a bot is the one rare action, and it belongs at the end of the list
     // of bots rather than in the section's eyebrow.
@@ -1622,7 +1724,7 @@ function callBotSection(view, bot) {
   const set = (patch) => saveCall({ bots: { [bot.id]: patch } });
   const savedInstr = typeof stored.instructions === "string" ? stored.instructions : "";
   if (callUi.instr[bot.id] == null) {
-    callUi.instr[bot.id] = deps.ctx.CreateEditor(savedInstr);
+    callUi.instr[bot.id] = Fields.create(deps.ctx, savedInstr);
     callUi.instrSaved[bot.id] = savedInstr;
   }
   const editor = callUi.instr[bot.id];
@@ -1839,7 +1941,7 @@ function keyStatus(key, isSet) {
 
 function callKeyRow(name) {
   if (callUi.keyEditors[name] == null) {
-    callUi.keyEditors[name] = deps.ctx.CreateEditor("");
+    callUi.keyEditors[name] = Fields.create(deps.ctx, "");
   }
   const editor = callUi.keyEditors[name];
   const isSet = callUi.keys != null && callUi.keys[name] === true;
@@ -1973,7 +2075,7 @@ function dockOptions() {
 const SETTINGS_TABS = ["bots", "sidebar", "calls", "advanced"];
 const SETTINGS_TAB_OF = {
   new: "bots", material: "bots",
-  layout: "sidebar", names: "sidebar", size: "sidebar", follow: "sidebar", composerBot: "sidebar",
+  layout: "sidebar", dashboard: "sidebar", names: "sidebar", size: "sidebar", follow: "sidebar", composerBot: "sidebar",
   callOpenMode: "calls", callFrame: "calls",
   root: "advanced", remote: "advanced", edgeDock: "advanced", bloodpi: "advanced",
 };
@@ -2027,13 +2129,15 @@ function botsTab(view) {
     ];
     // Only with the host's confirmation dialog: on 1.13 the two-press remove stays in the bot's panel.
     if (canConfirm) {
-      buttons.push(ui.button({
+      buttons.push(ui.iconButton({
         key: "remove",
-        text: deps.t("config.remove"),
-        variant: "danger",
+        icon: "trash",
+        label: deps.t("config.remove") + " " + bot.name,
+        help: deps.t("config.remove"),
+        variant: "ghost",
         onPress: async () => {
           const ok = await dialog.ConfirmAsync({
-            title: deps.t("config.remove"),
+            title: deps.t("config.remove.title", { name: bot.name }),
             body: deps.t("config.remove.description"),
             confirmLabel: deps.t("config.remove"),
             destructive: true,
@@ -2083,6 +2187,7 @@ function botsTab(view) {
       description: deps.t("settings.botLine", {
         status: deps.t("status." + status),
         memories: (bot.memories ?? []).length,
+        count: (bot.memories ?? []).length,
         agent: bot.agentId,
       }),
     }, ui.row({ gap: 6, align: "center" }, buttons)));
@@ -2126,6 +2231,7 @@ function botsTab(view) {
 function sidebarTab(view) {
   const prefs = deps.getPrefs();
   const [layout, names] = layoutOf(prefs);
+  const mode = Model.dashboardMode(prefs);
   return [ui.settingsList({}, [
     ui.settingsRow({ id: "layoutPreview", title: deps.t("settings.preview") }, layoutPreview(view, [layout, names])),
     ui.settingsRow({ id: "layout", title: deps.t("settings.layout"), description: deps.t("settings.layout." + layout + ".about") }, ui.select({
@@ -2134,6 +2240,14 @@ function sidebarTab(view) {
       options: LAYOUTS.map((id) => ({ value: id, label: deps.t("settings.layout." + id) })),
       onChange: (event) => {
         deps.setPref("sidebarLayout", event.value ?? DEFAULT_LAYOUT);
+      },
+    })),
+    ui.settingsRow({ id: "dashboard", title: deps.t("dashboard.title"), description: deps.t("settings.dashboard." + mode + ".about") }, ui.select({
+      key: "dashboard",
+      value: mode,
+      options: ["on", "panel", "off"].map((id) => ({ value: id, label: deps.t("settings.dashboard." + id) })),
+      onChange: (event) => {
+        deps.setPref("dashboard", event.value ?? "on");
       },
     })),
     ...(NAMES[layout] === undefined ? [] : [ui.settingsRow({ id: "names", title: deps.t("settings.names"), description: deps.t("settings.names.description") }, ui.switch({
@@ -2208,7 +2322,7 @@ function advancedTab() {
   const prefs = deps.getPrefs();
   const savedRoot = typeof prefs.botsRoot === "string" ? prefs.botsRoot : "";
   if (rootEditor === null) {
-    rootEditor = deps.ctx.CreateEditor(savedRoot);
+    rootEditor = Fields.create(deps.ctx, savedRoot);
     rootEditorSavedRoot = savedRoot;
   } else if (savedRoot !== rootEditorSavedRoot) {
     // The saved value changed elsewhere (e.g. prepareFolder stored the companion
@@ -2220,8 +2334,8 @@ function advancedTab() {
   const savedRemoteUrl = typeof prefs.botsRemoteUrl === "string" ? prefs.botsRemoteUrl : "";
   const savedRemoteToken = deps.remoteToken();
   if (remoteUrlEditor === null) {
-    remoteUrlEditor = deps.ctx.CreateEditor(savedRemoteUrl);
-    remoteTokenEditor = deps.ctx.CreateEditor(savedRemoteToken);
+    remoteUrlEditor = Fields.create(deps.ctx, savedRemoteUrl);
+    remoteTokenEditor = Fields.create(deps.ctx, savedRemoteToken);
     remoteTokenSaved = savedRemoteToken;
   } else if (savedRemoteToken !== remoteTokenSaved) {
     // The keyring answered after this page was first drawn, or the token was saved: follow it, unless the user is typing
@@ -2302,6 +2416,25 @@ V.forgetBot = function (id) {
   Panel.forgetBot(id);
 };
 
+/** The bot the panel shows: the one whose chat it stands beside, and the selected one in any other chat. */
+function panelBot(sessionId) {
+  const chosen = asked !== null && asked.sessionId === sessionId ? deps.getBots()[asked.botId] : null;
+  if (chosen != null && chosen.sessionId == null) {
+    return chosen;
+  }
+  return Model.botForSession(deps.getBots(), sessionId) ?? deps.selectedBot();
+}
+
+/** The panel before the first bot: what a bot is, and the way to make one. */
+function noBots() {
+  return ui.col({ key: "no-bots", w: "full", px: 16, py: 60, gap: 10, center: true }, [
+    ui.icon("brain", { key: "i", size: 28, color: "text-weaker" }),
+    ui.text(deps.t("settings.none"), { key: "t", size: 14, weight: "medium", color: "text-strong" }),
+    ui.text(deps.t("new.description"), { key: "d", size: 12, color: "text-weak", wrap: true, maxW: 380, textAlign: "center" }),
+    ui.button({ key: "new", icon: "plus", text: deps.t("new.create"), variant: "primary", onPress: () => deps.ctx.GetService("Dialog").Open("new") }),
+  ]);
+}
+
 V.new = function (nextDeps) {
   deps = nextDeps;
   Panel.init(deps);
@@ -2313,9 +2446,9 @@ V.new = function (nextDeps) {
     fleet,
     connectDialog: Panel.connectDialog,
     panel: (view, props) => {
-      const bot = deps.selectedBot();
+      const bot = panelBot(props?.sessionId);
       if (bot == null) {
-        return undefined;
+        return noBots();
       }
       return Panel.render(view, bot, props);
     },

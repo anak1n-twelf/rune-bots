@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // Prompt bases vendored from anomalyco/opencode
 // packages/opencode/src/session/prompt/*.txt at commit 9976269ab1accfc9f9dc98a4a688c516934de422 (MIT).
-// Wrapped in a JS object by Bots; the prompt strings are kept as they are. OpenCode picks them by model,
+// Wrapped in a JS object by Bots; the prompt strings are kept as they are, except beast's "# Memory" section: it sends the
+// memory to a file of the repository, against the bot's own memory rules. OpenCode picks them by model,
 // exactly as SystemPrompt.provider does. Keep them in sync when the host updates; the plugin only uses them
 // when a bot declares a base (build/plan). See THIRD_PARTY_NOTICES.md.
 const P = {};
@@ -324,18 +325,6 @@ Always communicate clearly and concisely in a casual, friendly yet professional 
 - Always write code directly to the correct files.
 - Do not display code to the user unless they specifically ask for it.
 - Only elaborate when clarification is essential for accuracy or user understanding.
-
-# Memory
-You have a memory that stores information about the user and their preferences. This memory is used to provide a more personalized experience. You can access and update this memory as needed. The memory is stored in a file called \`.github/instructions/memory.instruction.md\`. If the file is empty, you'll need to create it. 
-
-When creating a new memory file, you MUST include the following front matter at the top of the file:
-\`\`\`yaml
----
-applyTo: '**'
----
-\`\`\`
-
-If the user asks you to remember something or add something to your memory, you can do so by updating the memory file.
 
 # Reading Files and Folders
 

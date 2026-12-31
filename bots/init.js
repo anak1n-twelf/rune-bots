@@ -9,6 +9,8 @@ const Routines = require("./routines");
 const Chat = require("./chat");
 const View = require("./view");
 const Avatar = require("./avatar");
+const Sprite = require("./sprite");
+const DashboardModel = require("./dashboard-model");
 const Activity = require("./activity");
 const AgentFile = require("./agentfile");
 const Workspace = require("./workspace");
@@ -22,6 +24,8 @@ const Handoff = require("./handoff");
 const Connections = require("./connections");
 const createConnections = require("./connections-runner");
 const BloodPi = require("./bloodpi");
+const createDashboard = require("./dashboard");
+const createLent = require("./lent");
 
 // The phone feature in call/ is internal and optional: a missing folder, a broken module or an older host leaves the
 // plugin exactly as it was.
@@ -57,6 +61,7 @@ module.exports = plugin.defineWindow((ctx) => {
 	// Pin the file and path backends from the host's OS before any bot write. "App" is absent on older hosts, so guard
 	// the read: each backend then keeps its own PowerShell-first probe as the fallback. setPlatform ignores values it
 	// does not know ("web"), so those also fall back to the probe.
+	let composerAgent = null;
 	let appService = null;
 	let value;
 	try {
@@ -509,12 +514,13 @@ module.exports = plugin.defineWindow((ctx) => {
 		if (bot == null) {
 			return;
 		}
+		// Before the server is asked for, which can take seconds: the panel must not show the bot chosen before meanwhile.
+		rememberBot(bot.id);
 		await connectBotServer(bot);
 		bot = fresh(bot);
 		if (bot == null) {
 			return;
 		}
-		rememberBot(bot.id);
 		if (bot.sessionId != null) {
 			markBotOwner(bot, bot.sessionId);
 		}
@@ -572,9 +578,13 @@ module.exports = plugin.defineWindow((ctx) => {
 	// When a bot's session this window does not hold last showed new messages (reviewMemories reads those by HTTP).
 	const externalActivity = {};
 
+	// "on", "panel" (without its row in the sidebar) or "off".
+	const dashboardMode = () => Model.dashboardMode(getPrefs());
+	const stampNow = () => Model.promptStamp(profile(), dashboardMode() !== "off");
+
 	async function writeFiles(bot) {
 		const started = Math.floor(Date.now() / 1000);
-		const stamp = Model.promptStamp(profile());
+		const stamp = stampNow();
 		const err = await writeFilesNow(bot);
 		if (err == null) {
 			if (bot.owned === true && getBots()[bot.id]?.promptStamp !== stamp) {
@@ -604,6 +614,7 @@ module.exports = plugin.defineWindow((ctx) => {
 		return await AgentFile.write(process, bot, getPrefs().mainBot === bot.id, {
 			call: call != null && call.available() === true,
 			profile: profile(),
+			dashboard: dashboardMode() !== "off",
 		});
 	}
 
@@ -611,6 +622,9 @@ module.exports = plugin.defineWindow((ctx) => {
 	// another pass with the latest record and gets the same promise, so every caller waits for its change to be on disk
 	// and hears about a failure. `fallback` covers a bot created but not stored yet.
 	const writing = {};
+	// Bots whose last write failed: how many in a row, and when flushPrompts may try again. Told once per streak.
+	const writeFailures = {};
+	const WRITE_RETRY_S = [60, 300, 900];
 	// Bots being removed: a write asked for now would only put the files back after `AgentFile.remove`.
 	const removing = {};
 	function writeBot(id, fallback) {
@@ -649,6 +663,13 @@ module.exports = plugin.defineWindow((ctx) => {
 			err = errorText(e);
 		} finally {
 			delete writing[id];
+		}
+		if (err == null) {
+			delete writeFailures[id];
+		} else {
+			const count = (writeFailures[id]?.count ?? 0) + 1;
+			const wait = WRITE_RETRY_S[Math.min(count, WRITE_RETRY_S.length) - 1];
+			writeFailures[id] = { count, retryAt: Math.floor(Date.now() / 1000) + wait };
 		}
 		return err;
 	}
@@ -1227,17 +1248,25 @@ module.exports = plugin.defineWindow((ctx) => {
 			fail(writeErr);
 			return null;
 		}
-		if (!adopting && !(await waitAgent(id))) {
-			fail(t("toast.agentNotLoaded"));
-			return null;
-		}
+		const loaded = adopting || (await waitAgent(id));
 		if (typeof spec.sessionId === "string") {
-			const moveErr = await Chat.setAgent(deps, spec.sessionId, id);
+			const moveErr = loaded ? await Chat.setAgent(deps, spec.sessionId, id) : t("toast.agentNotLoaded");
 			if (moveErr != null) {
 				fail(moveErr);
+				// The chat stays with the agent it had, so the new one's files have no use.
+				if (!adopting) {
+					try {
+						await AgentFile.remove(process, id);
+					} catch (e) {
+						fail(errorText(e));
+					}
+				}
 				return null;
 			}
 			bot.sessionId = spec.sessionId;
+		} else if (!loaded) {
+			// As with the folder below: its files are written, so it is kept, and opening it asks for the chat again.
+			fail(t("toast.agentNotLoaded"));
 		} else {
 			const [directory, folderErr] = await prepareFolder(id, spec.name, null);
 			if (folderErr != null || directory == null) {
@@ -1278,9 +1307,16 @@ module.exports = plugin.defineWindow((ctx) => {
 		if (bot == null) {
 			return null;
 		}
-		const [agentFound] = await Chat.agent(deps, bot.agentId);
+		const [agentFound, agentErr] = await Chat.agent(deps, bot.agentId);
+		if (agentErr != null) {
+			// Without it the copy would lose the agent's instructions, model and limits.
+			fail(agentErr);
+			return null;
+		}
 		const agent = agentFound ?? {};
+		const permission = Model.agentReadOnly(agent) ? "readonly" : undefined;
 		const made = await createBot({
+			permission,
 			name: bot.name,
 			description: Model.agentDescription(agent),
 			instructions: Model.agentInstructions(agent),
@@ -1294,17 +1330,32 @@ module.exports = plugin.defineWindow((ctx) => {
 			createdAt: bot.createdAt,
 		});
 		if (made != null) {
+			// Everything the bot had, as it is now (the steps above take seconds), except what the copy defines itself.
+			const { id, agentId, owned, base, sessionId, createdAt, description, instructions, model, permission: _permission, connections, promptStamp, ...rest } = fresh(bot) ?? bot;
+			if ((rest.knowledge ?? []).length > 0) {
+				const [docs, readErr] = await AgentFile.readKnowledgePack(process, bot.agentId);
+				const listed = Model.listedDocs(docs, rest.knowledge);
+				const docsErr = readErr ?? (await AgentFile.writeKnowledgeDocs(process, made.agentId, listed, rest.knowledge));
+				if (docsErr != null) {
+					fail(docsErr);
+					rest.knowledge = [];
+				}
+			}
 			const nextBots = { ...getBots() };
 			delete nextBots[bot.id];
 			setBots(nextBots);
 			setPref("selected", made.id);
+			if (getPrefs().mainBot === bot.id) {
+				setMain(made.id);
+			}
 			// The old agent loses its access now, and the bot keeps what the user gave it.
 			const held = Object.fromEntries(Connections.granted(bot).map((service) => [service.id, Connections.level(bot, service.id)]));
 			if (Object.keys(held).length > 0) {
-				saveBot(made.id, { connections: held }, true, "connections");
+				rest.connections = permission === "readonly" ? Connections.readOnly(held) : held;
 			} else {
 				syncConnections();
 			}
+			saveBot(made.id, rest, true, "connections");
 		}
 		return made;
 	}
@@ -1425,12 +1476,12 @@ module.exports = plugin.defineWindow((ctx) => {
 	// Memory (Rakazo's MEMORY.md, OpenBot's agent memories). A topic key rewrites that fact and archives the old
 	// line. Origin "manual" is the user's; automatic review and other bots do not replace or delete it.
 	// Returns [saved, reason] with reason "secret" | "empty" | "protected".
-	function addMemory(id, text, origin, by, topic) {
+	function addMemory(id, text, origin, by, topic, confirmed) {
 		const bot = getBots()[id];
 		if (bot == null) {
 			return [false, "empty"];
 		}
-		const [memories, archive, reason] = Model.remember(bot.memories ?? [], bot.archive ?? [], text, origin, topic, by);
+		const [memories, archive, reason] = Model.remember(bot.memories ?? [], bot.archive ?? [], text, origin, topic, by, confirmed);
 		if (memories == null) {
 			return [false, reason];
 		}
@@ -1441,8 +1492,8 @@ module.exports = plugin.defineWindow((ctx) => {
 	// What all the bots know about the user (Settings are one record, so it is one list for all). The bots' files catch up
 	// in flushPrompts, when each chat rests. Returns [saved, reason] with reason "secret" | "empty" | "protected" | "full".
 	const profile = () => Model.profileOf(getPrefs());
-	function addProfile(text, origin, topic) {
-		const [next, reason] = Model.rememberProfile(profile(), text, origin, topic);
+	function addProfile(text, origin, topic, confirmed) {
+		const [next, reason] = Model.rememberProfile(profile(), text, origin, topic, confirmed);
 		if (next == null) {
 			return [false, reason];
 		}
@@ -1466,9 +1517,10 @@ module.exports = plugin.defineWindow((ctx) => {
 	}
 
 	// Keeps a fact a bot learned: in the profile when it is for everyone, else (or when the profile is full) its own.
-	function learn(id, text, topic, shared) {
+	// `confirmed`: the user typed it or said yes, so it may change a line they wrote before.
+	function learn(id, text, topic, shared, confirmed) {
 		if (shared) {
-			const [saved, reason] = addProfile(text, "automatic", topic);
+			const [saved, reason] = addProfile(text, "automatic", topic, confirmed);
 			if (saved || reason !== "full") {
 				const rest = saved ? Model.withoutTopic(getBots()[id] ?? {}, topic) : undefined;
 				if (rest != null) {
@@ -1477,16 +1529,17 @@ module.exports = plugin.defineWindow((ctx) => {
 				return [saved, reason];
 			}
 		}
-		return addMemory(id, text, "automatic", null, topic);
+		return addMemory(id, text, "automatic", null, topic, confirmed);
 	}
-	// A fact from a turn that used outside tools: the user says yes (it becomes a memory) or no (it is dropped).
+	// A fact the user's own words do not back, after outside tools or against a line of theirs: the user says yes (it
+	// becomes a memory) or no (it is dropped).
 	// Returns [saved, reason] like addMemory.
 	function resolvePending(id, factId, keep) {
 		const fact = (getBots()[id]?.pending ?? []).find((entry) => entry.id === factId);
 		if (fact == null) {
 			return [false, null];
 		}
-		const result = keep ? learn(id, fact.text, fact.topic, fact.shared === true) : [false, null];
+		const result = keep ? learn(id, fact.text, fact.topic, fact.shared === true, true) : [false, null];
 		updateBot(id, { pending: (getBots()[id]?.pending ?? []).filter((entry) => entry.id !== factId) });
 		return result;
 	}
@@ -1626,7 +1679,9 @@ module.exports = plugin.defineWindow((ctx) => {
 					const unread = Model.unreadFrom(messages, cursor);
 					let asked = 0;
 					let userTurn = false;
-					let outside = false;
+					// Once outside text is in a chat it stays in the bot's context, so it can be behind any later reply, not only
+					// the one of its turn. The record keeps the session: the message itself leaves this window in time.
+					let outside = bot.outsideSession === bot.sessionId;
 					let said = "";
 					for (const [index, message] of messages.entries()) {
 						const messageId = typeof message === "object" && message !== null ? String(message.id ?? "") : "";
@@ -1638,20 +1693,26 @@ module.exports = plugin.defineWindow((ctx) => {
 						}
 						if (role === "user") {
 							userTurn = isUserTurn(message);
-							outside = false;
 							said = Model.textOf(message);
+						} else if (role === "synthetic") {
+							// What the host or a plugin puts in the chat, such as a routine's prompt: a turn, but not the user's.
+							userTurn = false;
+							said = "";
 						}
 						outside = outside || (role === "assistant" && Model.usedOutsideTools(message));
 						if (index >= unread && role === "assistant" && userTurn) {
 							for (const fact of Model.rememberTags(Model.textOf(message))) {
 								// After outside tools, somebody else's text may be behind the bot's wording (mail, a web page): only
 								// the user's own sentence is kept without asking. For the rest, the user decides.
-								const text = outside ? Model.userWords(fact.quote, said) : fact.text;
+								const words = Model.userWords(fact.quote, said);
+								const text = outside ? words : fact.text;
 								if (text != null) {
-									learn(bot.id, text, fact.topic, fact.shared === true);
-									continue;
+									const [, reason] = learn(bot.id, text, fact.topic, fact.shared === true, words != null);
+									if (reason !== "protected") {
+										continue;
+									}
 								}
-								const pending = Model.queueFact(getBots()[bot.id] ?? bot, fact.text, fact.topic, fact.shared === true ? profile() : undefined);
+								const pending = Model.queueFact(getBots()[bot.id] ?? bot, fact.text, fact.topic, fact.shared === true ? profile() : undefined, true);
 								if (pending != null) {
 									updateBot(bot.id, { pending });
 									asked += 1;
@@ -1664,6 +1725,9 @@ module.exports = plugin.defineWindow((ctx) => {
 					}
 					if (asked > 0) {
 						toast.Show({ title: t("memory.pending.toast", { name: bot.name }), description: t("memory.pending.toast.description"), variant: "default" });
+					}
+					if (outside && bot.outsideSession !== bot.sessionId) {
+						updateBot(bot.id, { outsideSession: bot.sessionId });
 					}
 					if (newest !== cursor) {
 						updateBot(bot.id, { memoryCursor: newest });
@@ -1723,24 +1787,11 @@ module.exports = plugin.defineWindow((ctx) => {
 		return true;
 	}
 
-	// Shared loader for OpenCode automations: Resource answers from cache and fetches in the background,
-	// so handlers wait briefly for the read to land instead of mistaking "loading" for "no routines".
-	async function loadAutomations(directory) {
-		let path = "/api/experimental/automation";
-		if (typeof directory === "string" && directory !== "") {
-			path = path + "?directory=" + server.EncodeUri(directory);
-		}
+	// The bot's automations as the server has them now. A read that fails is an error, never "no routines": moving or
+	// removing a bot by an empty list would leave its routines running where nobody sees them.
+	function loadAutomations(directory) {
 		server.Invalidate("/api/experimental/automation");
-		// One version for the whole read: two versions of one path would make the host read it over and over, and a
-		// fresh bucket between Resource and the read below would return an empty list while it loads.
-		const version = routinesVersion();
-		for (let attempt = 0; attempt < 30; attempt++) {
-			if (server.Resource(path, version).status !== "loading") {
-				break;
-			}
-			await task.wait(0.1);
-		}
-		return Chat.automations(deps, directory, version);
+		return Chat.automationsNow(deps, directory);
 	}
 
 	// The version of the routines list: it moves when the plugin changes one, when the Routines tab opens, and every
@@ -1782,6 +1833,11 @@ module.exports = plugin.defineWindow((ctx) => {
 				? automation.action.prompt
 				: "";
 			if (trigger == null || prompt === "") {
+				// Code, a command or an event: the server only makes those from a tool call the user allowed. It stays where it
+				// is, and in the record, so the Routines tab still shows it and removing the bot removes it.
+				meta[automation.id] = stored ?? Routines.fromTrigger(automation.trigger);
+				changedMeta = true;
+				toast.Show({ title: t("routines.stayed", { name: String(automation.name ?? automation.id) }), variant: "default" });
 				continue;
 			}
 			const runIn = Routines.runInOf(
@@ -1797,23 +1853,34 @@ module.exports = plugin.defineWindow((ctx) => {
 				trigger,
 				newSessionId,
 				runIn,
-				bot.agentId,
+				automation.action?.to?.subagent ?? bot.agentId,
 				directory,
+				{ model: automation.action?.to?.model, expires: automation.expires },
 			);
 			if (createErr != null || typeof newId !== "string" || newId === "") {
 				if (createErr != null) {
 					fail(createErr);
 				}
+				meta[automation.id] = stored ?? { ...Routines.fromTrigger(trigger), runIn };
+				changedMeta = true;
+				continue;
+			}
+			// Paused before the old one goes: a routine the user stopped must never come back running.
+			const pauseErr = automation.status === "paused" ? await Chat.automationAction(deps, "pause", newId) : null;
+			if (pauseErr != null) {
+				await Chat.deleteAutomation(deps, newId);
+				fail(pauseErr);
+				meta[automation.id] = stored ?? { ...Routines.fromTrigger(trigger), runIn };
+				changedMeta = true;
 				continue;
 			}
 			const deleteErr = await Chat.deleteAutomation(deps, automation.id);
 			if (deleteErr != null) {
 				await Chat.deleteAutomation(deps, newId);
 				fail(deleteErr);
+				meta[automation.id] = stored ?? { ...Routines.fromTrigger(trigger), runIn };
+				changedMeta = true;
 				continue;
-			}
-			if (automation.status === "paused") {
-				await Chat.automationAction(deps, "pause", newId);
 			}
 			const schedule = stored ?? Routines.fromTrigger(trigger);
 			delete meta[automation.id];
@@ -1829,7 +1896,19 @@ module.exports = plugin.defineWindow((ctx) => {
 		return changedMeta ? meta : (bot.routineMeta ?? {});
 	}
 
+	// A second press while the first is still at work joins it, instead of making a second chat.
+	const renewing = {};
 	async function newConversation(held) {
+		const { id } = held;
+		renewing[id] ??= renewChat(held);
+		try {
+			await renewing[id];
+		} finally {
+			delete renewing[id];
+		}
+	}
+
+	async function renewChat(held) {
 		let bot = fresh(held);
 		if (bot == null) {
 			return;
@@ -2080,13 +2159,16 @@ module.exports = plugin.defineWindow((ctx) => {
 		delete externalSeen[bot.id];
 		delete pendingRename[bot.id];
 		delete pendingReasons[bot.id];
+		delete writeFailures[bot.id];
 		setBots(nextBots);
 		delete removing[bot.id];
 		// A bot made later with the same id must not find this one's access.
 		syncConnections();
 		// Clear the deleted bot's session ownership after the record is gone (other bots sharing it keep theirs).
 		clearBotOwner(sessionId);
-		setPref("selected", undefined);
+		if (getPrefs().selected === bot.id) {
+			setPref("selected", undefined);
+		}
 		if (getPrefs().mainBot === bot.id) {
 			setPref("mainBot", undefined);
 		}
@@ -2103,8 +2185,16 @@ module.exports = plugin.defineWindow((ctx) => {
 	// or MEMORY.md comes back.
 	task.spawn(async () => {
 		await AgentFile.home(process);
+		let failed = null;
 		for (const id of Object.keys(getBots())) {
-			await writeBot(id);
+			const err = await writeBot(id);
+			if (err != null && getBots()[id] != null) {
+				failed ??= err;
+				promptPending = { ...promptPending, [id]: { pendingSince: 0, reasons: ["load"] } }; // flushPrompts tries again
+			}
+		}
+		if (failed != null) {
+			fail(failed); // once: when the disk or the server is out of reach, every bot fails the same way
 		}
 		server.Invalidate("/api/agent");
 		refreshAgents();
@@ -2123,11 +2213,10 @@ module.exports = plugin.defineWindow((ctx) => {
 
 	// A routine that fails only showed in the Routines tab, so nobody knew unless they opened it. Each failed run is
 	// told once. The list is read every five minutes, and only for bots that have routines.
-	const toldFailures = {};
+	// What was told is kept in the record (`routineMeta[id].seen`), so a restart or another window does not repeat it.
 	async function reportFailedRoutines() {
 		for (const bot of Object.values(getBots())) {
-			const meta = bot.routineMeta ?? {};
-			if (Object.keys(meta).length === 0) {
+			if (Object.keys(bot.routineMeta ?? {}).length === 0) {
 				continue;
 			}
 			const [automations, listErr] = await loadAutomations(bot.directory);
@@ -2136,16 +2225,61 @@ module.exports = plugin.defineWindow((ctx) => {
 			}
 			for (const automation of automations) {
 				const id = automation?.id;
-				if (typeof id !== "string" || meta[id] == null || automation.lastOutcome !== "failed") {
+				const known = getBots()[bot.id]?.routineMeta?.[id];
+				if (typeof id !== "string" || known == null) {
 					continue;
 				}
 				const run = String(automation.lastRunAt ?? automation.runCount ?? "");
-				if (toldFailures[id] !== run) {
-					toldFailures[id] = run;
-					toast.Show({ title: t("toast.routineFailed"), description: bot.name + ": " + String(automation.name ?? id), variant: "error" });
+				const paused = automation.status === "paused";
+				const outcome = String(automation.lastOutcome ?? "");
+				const before = known.seen;
+				const same = before != null && before.run === run && before.outcome === outcome;
+				if (same && (before.paused === true) === paused) {
+					continue;
+				}
+				let error;
+				if (outcome === "failed") {
+					error = String(automation.lastOutput ?? "");
+				} else if (same) {
+					error = before.error;
+				} else if ((outcome === "fired" || outcome === "late") && typeof automation.lastRunAt === "number") {
+					error = await runErrorOf(bot, automation);
+					if (error === undefined && Date.now() - automation.lastRunAt < 86400000) {
+						continue; // still at work: the next check looks again
+					}
+					error = error === "" ? undefined : error;
+				} else {
+					continue;
+				}
+				// Read again: another window may have told it while the messages were read.
+				const meta = getBots()[bot.id]?.routineMeta ?? {};
+				if (meta[id] == null || JSON.stringify(meta[id].seen) !== JSON.stringify(before)) {
+					continue;
+				}
+				updateBot(bot.id, { routineMeta: { ...meta, [id]: { ...meta[id], seen: { run, outcome, paused, error } } } });
+				// A routine the user resumed, or paused after a run that answered, is not a new failure.
+				if (error !== undefined && !(same && (!paused || outcome !== "failed"))) {
+					const why = paused ? t("routines.pausedBy", { reason: error }) : error;
+					toast.Show({
+						title: t("toast.routineFailed"),
+						description: bot.name + ": " + String(automation.name ?? id) + (why === "" ? "" : ". " + why),
+						variant: "error",
+					});
 				}
 			}
 		}
+	}
+	// Why the last run of a routine failed ("" when it answered, undefined while nothing says so). The server names the
+	// run's message and, for a subagent, its session.
+	async function runErrorOf(bot, automation) {
+		const run = automation.id + "_" + String(automation.runCount);
+		const to = automation.action?.to;
+		const session = to?.subagent != null ? "ses_" + run : (to?.session ?? bot.sessionId);
+		if (typeof session !== "string") {
+			return undefined;
+		}
+		const [messages] = await Chat.recent(deps, session, 50);
+		return Routines.runError(messages, "msg_" + run);
 	}
 	task.spawn(async () => {
 		while (!disposed) {
@@ -2187,7 +2321,7 @@ module.exports = plugin.defineWindow((ctx) => {
 	// Marks the agent files written with another profile (or older memory rules) as due. The mark is in the bot's record,
 	// so a reload, or another window, does not lose it.
 	function holdStalePrompts() {
-		const stamp = Model.promptStamp(profile());
+		const stamp = stampNow();
 		for (const bot of Object.values(getBots())) {
 			const held = PromptSync.pending(promptPending, bot.id);
 			if (bot.owned !== true || bot.promptStamp === stamp) {
@@ -2210,11 +2344,14 @@ module.exports = plugin.defineWindow((ctx) => {
 			}
 			const session = bot.sessionId != null ? sessions.Get(bot.sessionId) : null;
 			const busy = sessionBusy(session);
-			if (busy) {
+			if (busy && !PromptSync.urgent(promptPending, id)) {
 				// Never mid-turn: the next step would pay for the whole prompt again. A fold stays noted for later.
 				continue;
 			}
 			const now = Math.floor(Date.now() / 1000);
+			if (writeFailures[id] != null && now < writeFailures[id].retryAt) {
+				continue;
+			}
 			// A session this window does not hold has no measured activity: count from the later of when the change was
 			// held back and when that chat last moved, so a busy chat elsewhere keeps its cache too.
 			const held = PromptSync.pending(promptPending, id);
@@ -2228,7 +2365,7 @@ module.exports = plugin.defineWindow((ctx) => {
 				// writeFiles clears the pending entry once the write lands; a failed write keeps it for the next check.
 				const err = await writeBot(id);
 				server.Invalidate("/api/agent");
-				if (err != null) {
+				if (err != null && writeFailures[id]?.count === 1) {
 					fail(err);
 				}
 			}
@@ -2393,11 +2530,18 @@ module.exports = plugin.defineWindow((ctx) => {
 
 	// Held in a variable so the optional call module can be attached after it is created (the panel reads deps.call).
 	// --- Per-bot knowledge docs, bot-owned skills, and shareable templates ---
+	// One change of a bot's documents at a time: each reads the list, writes the files and their index, and saves the list.
+	const docTurns = {};
+	function docTurn(botId, change) {
+		const turn = (docTurns[botId] ?? Promise.resolve()).then(() => {
+			const bot = getBots()[botId];
+			return bot == null ? false : change(bot);
+		});
+		docTurns[botId] = turn.catch(() => {});
+		return turn;
+	}
+
 	async function uploadKnowledge(botId) {
-		const bot = getBots()[botId];
-		if (bot == null) {
-			return false;
-		}
 		const [paths, pickErr] = await AgentFile.pickFiles(process, { title: t("knowledge.upload") });
 		if (pickErr != null) {
 			fail(pickErr);
@@ -2406,13 +2550,17 @@ module.exports = plugin.defineWindow((ctx) => {
 		if (!Array.isArray(paths) || paths.length === 0) {
 			return false;
 		}
+		return docTurn(botId, (bot) => importDocs(bot, paths));
+	}
+
+	async function importDocs(bot, paths) {
 		const existing = Array.isArray(bot.knowledge) ? bot.knowledge.slice() : [];
 		const room = Math.max(0, Model.KNOWLEDGE_MAX_FILES - existing.length);
 		if (room === 0) {
 			fail(t("knowledge.limit", { max: Model.KNOWLEDGE_MAX_FILES }));
 			return false;
 		}
-		const [added, impErr] = await AgentFile.importKnowledgeFiles(process, bot.agentId, paths.slice(0, room));
+		const [added, impErr] = await AgentFile.importKnowledgeFiles(process, bot.agentId, paths.slice(0, room), existing);
 		if (impErr != null) {
 			fail(impErr);
 			return false;
@@ -2435,17 +2583,17 @@ module.exports = plugin.defineWindow((ctx) => {
 			fail(idxErr);
 			return false;
 		}
-		await saveBot(botId, { knowledge: next }, true);
+		saveBot(bot.id, { knowledge: next }, true);
 		toast.Show({ title: t("knowledge.title"), description: t("knowledge.uploaded", { n: added.length }), variant: "success" });
 		return true;
 	}
 
-	async function addKnowledgeNote(botId, rawName, content) {
-		const bot = getBots()[botId];
-		if (bot == null) {
-			return false;
-		}
-		const fname = Model.knowledgeFileName(rawName);
+	function addKnowledgeNote(botId, rawName, content) {
+		return docTurn(botId, (bot) => saveNote(bot, rawName, content));
+	}
+
+	async function saveNote(bot, rawName, content) {
+		const fname = Model.knowledgeName(rawName, bot.knowledge);
 		const body = String(content ?? "").trim();
 		if (fname === "" || body === "") {
 			fail(t("knowledge.noteInvalid"));
@@ -2456,7 +2604,7 @@ module.exports = plugin.defineWindow((ctx) => {
 			return false;
 		}
 		const existing = Array.isArray(bot.knowledge) ? bot.knowledge.slice() : [];
-		const entry = { name: fname, size: body.length, summary: Model.knowledgeSummary(body), addedAt: Date.now() };
+		const entry = { name: fname, source: Model.knowledgeSource(rawName), size: body.length, summary: Model.knowledgeSummary(body), addedAt: Date.now() };
 		const next = existing.filter((d) => d && d.name !== fname);
 		if (next.length >= Model.KNOWLEDGE_MAX_FILES) {
 			fail(t("knowledge.limit", { max: Model.KNOWLEDGE_MAX_FILES }));
@@ -2468,23 +2616,23 @@ module.exports = plugin.defineWindow((ctx) => {
 			fail(err);
 			return false;
 		}
-		await saveBot(botId, { knowledge: next }, true);
+		saveBot(bot.id, { knowledge: next }, true);
 		toast.Show({ title: t("knowledge.title"), description: t("knowledge.saved", { name: fname }), variant: "success" });
 		return true;
 	}
 
-	async function removeKnowledge(botId, name) {
-		const bot = getBots()[botId];
-		if (bot == null) {
-			return false;
-		}
+	function removeKnowledge(botId, name) {
+		return docTurn(botId, (bot) => removeDoc(bot, name));
+	}
+
+	async function removeDoc(bot, name) {
 		const next = (Array.isArray(bot.knowledge) ? bot.knowledge : []).filter((d) => d && d.name !== name);
 		const err = await AgentFile.removeKnowledgeDoc(process, bot.agentId, name, next);
 		if (err != null) {
 			fail(err);
 			return false;
 		}
-		await saveBot(botId, { knowledge: next }, true);
+		saveBot(bot.id, { knowledge: next }, true);
 		return true;
 	}
 
@@ -2544,7 +2692,8 @@ module.exports = plugin.defineWindow((ctx) => {
 			fail(readErr);
 			return false;
 		}
-		const tpl = Model.buildTemplate(bot, docs, Array.isArray(bot.ownSkills) ? bot.ownSkills : []);
+		// Only what the bot lists: its folder can hold the documents of a removed bot that had the same name.
+		const tpl = Model.buildTemplate(bot, Model.listedDocs(docs, bot.knowledge), Array.isArray(bot.ownSkills) ? bot.ownSkills : []);
 		const [saved, saveErr] = await AgentFile.saveTextFile(process, bot.id + ".bot.json", t("template.export"), JSON.stringify(tpl, null, 2));
 		if (saveErr != null) {
 			fail(saveErr);
@@ -2606,15 +2755,21 @@ module.exports = plugin.defineWindow((ctx) => {
 				if (!skillIds.includes(sid)) {
 					skillIds.push(sid);
 				}
+			} else {
+				fail(sErr);
 			}
 		}
-		const knowledgeMeta = [];
+		let knowledgeMeta = [];
 		if ((tpl.knowledge ?? []).length > 0) {
 			const now = Date.now();
 			for (const d of tpl.knowledge) {
-				knowledgeMeta.push({ name: d.name, size: d.content.length, summary: d.summary, addedAt: now });
+				knowledgeMeta.push({ name: d.name, source: d.source, size: d.content.length, summary: d.summary, addedAt: now });
 			}
-			await AgentFile.writeKnowledgeDocs(process, created.agentId, tpl.knowledge, knowledgeMeta);
+			const docsErr = await AgentFile.writeKnowledgeDocs(process, created.agentId, tpl.knowledge, knowledgeMeta);
+			if (docsErr != null) {
+				fail(docsErr);
+				knowledgeMeta = [];
+			}
 		}
 		if (ownSkills.length > 0 || knowledgeMeta.length > 0) {
 			server.Invalidate("/api/skill");
@@ -2753,9 +2908,14 @@ module.exports = plugin.defineWindow((ctx) => {
 		exportTemplate,
 		importTemplate,
 		// Composer strip action: opens this bot's settings panel beside its chat, the same call the menu and sidebar make.
+		composerAgent: () => composerAgent,
 		openBotPanel: (held) => {
 			const bot = fresh(held);
 			const sessionId = bot != null && typeof bot.sessionId === "string" ? bot.sessionId : null;
+			// The panel shows the selected bot, and a chat opened from a tab selects nobody.
+			if (bot != null && getPrefs().selected !== bot.id) {
+				rememberBot(bot.id);
+			}
 			try {
 				if (sessionId != null) {
 					layout.OpenPanel(PANEL, { sessionId });
@@ -2795,8 +2955,11 @@ module.exports = plugin.defineWindow((ctx) => {
 	}
 	const view = View.new(viewDeps);
 
+	Routines.useClock((at) => i18n.Date(at, "monthDayTime"));
 	Team.init({
 		chat: deps,
+		sessions,
+		disposed: () => disposed,
 		getBots,
 		getPrefs,
 		saveBot,
@@ -2816,6 +2979,77 @@ module.exports = plugin.defineWindow((ctx) => {
 		},
 	});
 
+	// The page of cards the bots fill and the user arranges (dashboard.js), and beside it the user's own boards while the
+	// Fridge plugin is on: it keeps those and lends them here (lent.js), so there is one Fridge for everything.
+	const frame = { full: null };
+	const boardHost = {
+		ctx, deps, t, i18n, toast, sessions, layout, fail, openChat, frame,
+		icon: "fridge",
+		botsChanged: bots.Changed,
+		mode: dashboardMode,
+		modeChanged: prefs.Changed,
+		busy: sessionBusy,
+		routedSession: () => routedSessionId(),
+		disposed: () => disposed,
+		send: (session, text) => Chat.send(deps, session, text),
+		project: () => DashboardModel.projectOf(sessions.Get(routedSessionId() ?? "")),
+	};
+	let contracts = null;
+	let lent = null;
+	try {
+		contracts = ctx.GetService("Contracts");
+		lent = createLent({
+			...boardHost, live: contracts.Use("fridge"),
+			here: () => {
+				const session = sessions.Get(routedSessionId() ?? "");
+				return session == null ? null : { session: session.id, name: session.title || "OpenCode" };
+			},
+		});
+	} catch (e) {
+		lent = null; // no contracts in this version: each keeps to itself
+	}
+	const boardFace = (bot) => Sprite.node({
+		key: "who", avatar: bot.avatarId ?? "cat", material: bot.material ?? "solid", color: bot.color ?? Avatar.defaultColor(bot.avatarId),
+		state: "idle", age: 0, size: 18, pad: 0, t: 0, still: true, label: bot.name,
+	});
+	const mine = () => (lent !== null && lent.on() ? lent.board : null);
+	const dashboard = createDashboard({
+		...boardHost, getBots, mine,
+		isMain: Team.isMain,
+		memo: Sprite.memo,
+		face: boardFace,
+		elsewhere: () => (mine() === null ? null : "This chat is not a bot's. Its cards go on the user's own boards: use fridge_write instead."),
+		skill: {
+			write: async (id, text) => { await remoteReady; return AgentFile.writeBotSkill(process, id, text); },
+			remove: async (id) => { await remoteReady; return AgentFile.removeBotSkill(process, id); },
+		},
+	});
+	viewDeps.dashboard = { ...dashboard, mine, face: boardFace, count: () => dashboard.count() + (mine()?.count() ?? 0) };
+	lent?.board.changed.Connect(() => {
+		dashboard.changed.Fire();
+		changed.Fire();
+	});
+	if (contracts !== null) {
+		// A plain fact, given again when it changes: a signal of this plugin does not reach the other.
+		let given = null;
+		let said;
+		const tell = () => {
+			if (dashboard.on() !== said && !disposed) {
+				said = dashboard.on();
+				given?.Withdraw();
+				given = contracts.Provide("bots.dashboard", {
+					version: 2, on: said,
+					open: (tab) => { dashboard.openMine(tab); },
+					/** Whether a chat is a bot's, whose cards go on its own page. */
+					isBot: (session, agent) => Object.values(getBots()).some((bot) => bot.sessionId === session || (agent != null && bot.agentId === agent)),
+				});
+			}
+		};
+		bots.Changed.Connect(tell);
+		prefs.Changed.Connect(tell);
+		tell();
+	}
+
 	// The bots' tools on the app's client MCP server. Every call checks who is calling (the bot whose session it is), so
 	// a tool another agent sees cannot reach further than the rules below allow.
 	function addTool(spec) {
@@ -2833,7 +3067,7 @@ module.exports = plugin.defineWindow((ctx) => {
 	addTool({
 		name: "bots_list",
 		description:
-			"List the user's bots (persistent agents with their own chat): id, name, what each does, whether it is busy, which one is the main bot, and which one you are.",
+			"List the user's bots (persistent agents, each with its own chat): id, name, what it does, status now, and a note when something limits it. you is your own id. Use it to pick who to ask; skip it when you already know the bot's name.",
 		inputSchema: { type: "object", properties: {}, additionalProperties: false },
 		call: (_args, context) => {
 			tickLive();
@@ -2843,16 +3077,16 @@ module.exports = plugin.defineWindow((ctx) => {
 	addTool({
 		name: "bots_ask",
 		description:
-			"Send a message to another bot and get its reply. The bot answers in its own chat with its own memory and skills. Give it the context it needs. If it takes long, its reply is delivered to your chat later.",
+			"Ask another bot to do or answer something, and get its reply. Use it when that bot's role, memory or connected accounts fit the task better than yours; not for what you can do yourself, and not to answer a bot that asked you (your normal reply goes back to it). Returns the reply, or says that it will come to this chat on its own: then do not ask again.",
 		inputSchema: {
 			type: "object",
 			properties: {
 				bot: { type: "string", description: "The bot's id or name, from bots_list." },
-				message: { type: "string", description: "What you need from it, with enough context to act alone." },
+				message: { type: "string", description: "It cannot see your chat. Say the goal, the facts and paths it needs, what to leave alone, and what to send back. Example: 'Check F:/shop/orders.csv for orders without an invoice since 1 June. Do not change the file. Send back their numbers and the total.'" },
 				wait: {
 					type: "boolean",
 					description:
-						"Wait up to 24 s for the reply (default true). False only sends it; the reply comes to your chat later.",
+						"Default true: wait up to 24 s. False for long work: it returns at once and the reply comes to this chat later.",
 				},
 			},
 			required: ["bot", "message"],
@@ -2865,7 +3099,7 @@ module.exports = plugin.defineWindow((ctx) => {
 	addTool({
 		name: "bots_call",
 		description:
-			"Start a real phone-style voice call with the user, as yourself: they talk out loud, they hear your voice, and you keep your OpenCode agent, tools and memory for the whole call. Use it when the user asks to talk by voice, or when talking is clearly better than typing. It returns the call page URL, which you then open with your browser tool in this session's pane; the user presses the green button to start. Never claim you cannot call or that voice is not available: use this tool.",
+			"Start a voice call with the user, as yourself, with your tools and memory. Use it when the user asks to call or to talk by voice; never say you cannot. Returns the URL of the call page: open it with your browser tool in this session's pane (if it is `browse`, pass browser: \"in-app\").",
 		inputSchema: {
 			type: "object",
 			properties: {
@@ -2901,7 +3135,7 @@ module.exports = plugin.defineWindow((ctx) => {
 			const url = auto ? base + (base.includes("?") ? "&" : "?") + "autocall=1" : base;
 			return (
 				"Call screen ready. Open this URL NOW with your built-in browser tool (Rune's browser, this session's side pane; " +
-				"not the system browser, not curl). If a rune-call tab is already open, navigate that tab to it instead of opening a new one: " +
+				"not the system browser, not curl; with `browse`, pass browser: \"in-app\"). If a rune-call tab is already open, navigate that tab to it instead of opening a new one: " +
 				url + " . It is a real phone-style voice call page for you. " +
 				(auto
 					? "It dials by itself as it loads: after it opens, tell the user in one short sentence that you are calling and to talk out loud."
@@ -2913,15 +3147,15 @@ module.exports = plugin.defineWindow((ctx) => {
 	addTool({
 		name: "bots_get",
 		description:
-			"Read a bot's settings: description, instructions, model, permission, skills and memories. The main bot may read any bot; others only themselves.",
+			"Read a bot's settings: description, instructions, model, permission, skills, connected accounts and memories with their ids. The main bot may read any bot; others only themselves. Read a bot before you change its instructions or remove a memory.",
 		inputSchema: {
 			type: "object",
 			properties: { bot: { type: "string", description: "The bot's id or name." } },
 			required: ["bot"],
 			additionalProperties: false,
 		},
-		call: (args, context) => {
-			const [value, err] = Team.get(context.sessionId, args.bot);
+		call: async (args, context) => {
+			const [value, err] = await Team.get(context.sessionId, args.bot);
 			if (err != null) {
 				throw new Error(err);
 			}
@@ -2931,17 +3165,20 @@ module.exports = plugin.defineWindow((ctx) => {
 	addTool({
 		name: "bots_update",
 		description:
-			"Main bot only: change another bot. Pass only the fields to change. permission may be 'ask' or 'readonly' (full access is the user's decision). skills is a list of skill ids, or \"all\".",
+			"Main bot only: change another bot for good. Pass only the fields to change; the rest stays. The user is asked to approve each call, so put every change to a bot in one call and tell the user first what you will change. To have a bot do a task, use bots_ask instead.",
 		inputSchema: {
 			type: "object",
 			properties: {
 				bot: { type: "string", description: "The bot's id or name." },
 				name: { type: "string" },
 				description: { type: "string" },
-				instructions: { type: "string", description: "Its whole new system prompt." },
+				instructions: { type: "string", description: "Its whole new instructions: they replace the old ones, so read those with bots_get and keep what still holds." },
 				model: { type: "string", description: "provider/model, or empty for the agent's default." },
-				permission: { type: "string", enum: ["ask", "readonly"] },
-				skills: { description: 'Skill ids it may use, or "all".' },
+				permission: { type: "string", enum: ["ask", "readonly"], description: "ask: the user approves edits and commands. readonly: none. Full access is only the user's to give." },
+				skills: {
+					description: 'The only skills it may use, by id, or "all".',
+					anyOf: [{ type: "array", items: { type: "string" } }, { type: "string", enum: ["all"] }],
+				},
 				addMemory: {
 					type: "string",
 					description:
@@ -2955,26 +3192,26 @@ module.exports = plugin.defineWindow((ctx) => {
 			required: ["bot"],
 			additionalProperties: false,
 		},
-		call: (args, context) => {
-			return result(...Team.update(context.sessionId, args));
+		call: async (args, context) => {
+			return result(...(await Team.update(context.sessionId, args)));
 		},
 	});
 	addTool({
 		name: "bots_create",
 		description:
-			"Main bot only: create a new bot with its own chat. It inherits Build or Plan and starts with permission 'ask' (readonly for Plan).",
+			"Main bot only: create a lasting new bot with its own chat, when the user wants one. For a single task ask a bot that exists, or do it yourself. The user is asked to approve it. It starts with permission 'ask' (readonly for Plan) and without connected accounts. Returns its id.",
 		inputSchema: {
 			type: "object",
 			properties: {
 				name: { type: "string" },
-				description: { type: "string", description: "What it does, one line." },
-				instructions: { type: "string", description: "Its system prompt." },
+				description: { type: "string", description: "What it does, one line. The other bots choose by it who to ask." },
+				instructions: { type: "string", description: "How it should work: its role, what it does and does not do, and how it answers. Memory and team rules are added by themselves." },
 				base: {
 					type: "string",
 					enum: ["build", "plan"],
 					description: "Base prompt it inherits: Build or Plan (default build).",
 				},
-				avatar: { type: "string", description: "Optional avatar id. Open Bot Avatar: cat, ghost, rocket and the like. Flat Bloub: bloub:<shape>:<expression>, such as bloub:ghost:happy. Plush Bloub: plush:<body>:<face>, such as plush:nexo:own or plush:octopus:curious, where <body> is a character (nexo, vita, cloe, malu, yoshi, fred) or a shape and <face> is an expression or own (the character's own face). Sticker and Matrix Bloub: sticker:<shape>:<expression> and matrix:<shape>:<expression>, such as sticker:ghost:happy. Shapes: circle, pebble, squircle, capsule, triangle, hexagon, cloud, droplet, square, diamond, pentagon, ghost, jellyfish, octopus, spark, flower. Expressions: neutral, attentive, surprised, excited, happy, laughing, angry, sad, scared, wary, confused, curious, proud, shy, unimpressed, sleepy." },
+				avatar: { type: "string", description: "Leave it out for an automatic one. Otherwise cat, ghost, rocket, star, book, mug or similar, or <style>:<shape>:<expression> with style bloub (flat), plush, sticker or matrix, such as plush:ghost:happy. plush also takes a character with its own face: plush:nexo:own (nexo, vita, cloe, malu, yoshi, fred). Shapes: circle, pebble, squircle, capsule, triangle, hexagon, cloud, droplet, square, diamond, pentagon, ghost, jellyfish, octopus, spark, flower. Expressions: neutral, attentive, surprised, excited, happy, laughing, angry, sad, scared, wary, confused, curious, proud, shy, unimpressed, sleepy." },
 			},
 			required: ["name"],
 			additionalProperties: false,
@@ -2984,10 +3221,46 @@ module.exports = plugin.defineWindow((ctx) => {
 		},
 	});
 
+	dashboard.TOOLS.forEach(addTool);
+
 	if (has114) {
 		ctx.AddSlot({ id: "bots", at: "sidebar.section", order: 10, render: view.sidebar });
 	} else {
 		ctx.AddSlot({ id: "bots", at: "window.bottom", render: view.sidebar });
+	}
+
+	// The agent chosen in the composer, for the strip: another bot can be picked in a bot's chat. OpenCode tells when its
+	// picker closes but not when the agent changes in another way, so it is also asked twice a second in a bot's chat.
+	let composer = null;
+	try {
+		composer = ctx.GetService("Composer");
+	} catch (e) {
+		// A host without it: the strip shows the chat's own bot.
+	}
+	function readAgent() {
+		let agent = null;
+		try {
+			agent = composer.Active() === true ? composer.Agent() : null;
+		} catch (e) {
+			agent = null;
+		}
+		if (agent !== composerAgent) {
+			composerAgent = agent;
+			changed.Fire();
+		}
+	}
+	if (composer != null && typeof composer.Agent === "function") {
+		if (composer.PickerChanged != null) {
+			composer.PickerChanged.Connect(readAgent);
+		}
+		task.spawn(async () => {
+			while (!disposed) {
+				await task.wait(0.5);
+				if (!disposed && focused && Model.botForSession(getBots(), routedSessionId()) !== null) {
+					readAgent();
+				}
+			}
+		});
 	}
 
 	// Compact bot strip above the composer when the active session is a bot's chat (slot composer.before, contract
@@ -3036,6 +3309,13 @@ module.exports = plugin.defineWindow((ctx) => {
 		render: view.panel,
 	});
 
+	ctx.AddPanel(dashboard.panel);
+	try {
+		ctx.AddSlot({ id: "dashboardStage", at: "composer.before", order: 11, render: () => dashboard.stage() });
+	} catch {
+		// Without this slot a free card is only tried out while the dashboard is open.
+	}
+
 	ctx.AddDialog({
 		id: "new",
 		title: t("new.title"),
@@ -3049,6 +3329,9 @@ module.exports = plugin.defineWindow((ctx) => {
 		size: "medium",
 		render: view.fleet,
 	});
+
+	dashboard.dialogs.forEach((spec) => ctx.AddDialog(spec));
+	lent?.board.dialogs.filter((spec) => spec.id === "mineHistory").forEach((spec) => ctx.AddDialog(spec));
 
 	ctx.AddDialog({
 		id: "connect",
@@ -3066,6 +3349,7 @@ module.exports = plugin.defineWindow((ctx) => {
 			{ id: "bots", title: t("settings.bots") },
 			// view.js opens the tab of the entry being revealed (SETTINGS_TAB_OF).
 			{ id: "material", title: t("settings.material") },
+			{ id: "dashboard", title: t("dashboard.title"), keywords: "dashboard cards hide disable tablero tarjetas ocultar desactivar" },
 			{ id: "layout", title: t("settings.layout"), keywords: "sidebar names preview barra lateral diseño nombres" },
 			{ id: "size", title: t("settings.size") },
 			{ id: "follow", title: t("settings.follow") },
@@ -3110,10 +3394,19 @@ module.exports = plugin.defineWindow((ctx) => {
 		},
 	});
 
+	ctx.AddCommand({
+		id: "dashboard",
+		title: t("dashboard.command"),
+		description: t("dashboard.description"),
+		keywords: "bots dashboard cards panel tablero tarjetas",
+		hidden: () => !dashboard.on(),
+		run: () => dashboard.open(),
+	});
+
 	ctx.AddMenuItem({
 		menu: "session.panel",
 		id: "open",
-		order: 20,
+		order: 19,
 		title: t("panel.title"),
 		icon: "brain",
 		keybind: `${ctx.id}.open`,
@@ -3358,7 +3651,7 @@ module.exports = plugin.defineWindow((ctx) => {
 			const err = await Chat.send(
 				deps,
 				fresh.sessionId,
-				"[Call request] The user pressed the green phone in the Bots panel: they are calling you now. Run your bots_call tool with autocall true and open the URL it returns with your browser tool in this session's pane (navigate the rune-call tab if one is already open, instead of opening another). The page dials by itself. Reply in one short sentence.",
+				"[Call request] The user pressed the green phone in the Bots panel: they are calling you now. Run your bots_call tool with autocall true and open the URL it returns with your browser tool in this session's pane (if it is `browse`, pass browser: \"in-app\"; navigate the rune-call tab if one is already open, instead of opening another). Reply in one short sentence.",
 			);
 			if (err != null) {
 				fail(err);

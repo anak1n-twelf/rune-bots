@@ -18,7 +18,7 @@ const CHAT_FACE = { 32: 26, 48: 34, 60: 44 };
 const NAME_FACE = { 32: 16, 48: 20, 60: 26 };
 
 /**
- * @param h { deps(), preview(), tile(view, bot, size, order, master, resting), act(fn), needsYou(state), isBusy(state), mark(state, size), news(bot), bubble(bot, room), tail(), newsMark(bot, size), spokenRow(bot, face, node) }
+ * @param h { deps(), preview(), tile(view, bot, size, order, master, resting), act(fn), needsYou(state), isBusy(state), mark(state, size), news(bot), bubble(bot, room), tail(), newsMark(bot, size), spokenRow(bot, face, node), byNeed(bots) }
  */
 module.exports = function lists(h) {
   const t = (key, args) => h.deps().t(key, args);
@@ -74,8 +74,10 @@ module.exports = function lists(h) {
 
   /** The hour for today, the day for anything older. */
   function when(at) {
-    const day = (ms) => new Date(ms).toDateString();
-    return h.deps().i18n.Date(at, day(at) === day(Date.now()) ? "time" : "monthDay");
+    const { i18n } = h.deps();
+    // The host's own days: the runtime's Date works in UTC, where the evening is already tomorrow.
+    const day = i18n.Date(at, "monthDay");
+    return Date.now() - at < 86400000 && day === i18n.Date(Date.now(), "monthDay") ? i18n.Date(at, "time") : day;
   }
 
   /** What a bot is about right now: its state while it works or waits, else its last message, else what it is for. */
@@ -186,36 +188,38 @@ module.exports = function lists(h) {
       bots.map((bot) => card(view, bot, size, order, isMaster(bot), false, { w: size + 24 }, size + 24)))];
   }
 
-  /** The section's title. The whole line is the way into All bots, once and in the same place in every layout. */
-  function header(more, openAll) {
+  /** The section's title. The whole line is the way into All bots, once and in the same place in every layout. `hidden`: the bots left out, counted, with a dot when one of them has a new message. */
+  function header(hidden, openAll) {
+    const news = hidden.some((bot) => h.news(bot) !== null);
     return ui.row({
       key: "all", w: "full", h: 26, pl: 10, pr: 8, gap: 4, align: "center", radius: 6,
-      hover: h.preview() ? undefined : "surface-hover", role: "button", focusable: !h.preview(), label: t("fleet.title"), help: t("fleet.title"), onPress: openAll,
+      hover: h.preview() ? undefined : "surface-hover", role: "button", focusable: !h.preview(), label: t("fleet.title") + (news ? ", " + t("settings.news") : ""), help: t("fleet.title"), onPress: openAll,
     }, [
       ui.box({ key: "text", grow: 1, minW: 0 }, [ui.text(t("sidebar.title"), { key: "t", size: 11, weight: "semibold", color: "text-weaker", noWrap: true })]),
-      ...(more > 0 ? [ui.text("+" + String(more), { key: "n", size: 11, color: "text-weaker", noWrap: true })] : []),
+      ...(news ? [dot("accent", "news")] : []),
+      ...(hidden.length > 0 ? [ui.text("+" + String(hidden.length), { key: "n", size: 11, color: "text-weaker", noWrap: true })] : []),
       ui.icon("chevron-right", { key: "go", size: 14, color: "text-weaker" }),
     ]);
   }
 
   const column = (rows) => ui.col({ key: "rows", w: "full", px: 4, gap: 1 }, rows);
 
-  /** Splits off the big ones, and keeps `room` of the rest. */
+  /** Splits off the big ones, and keeps `room` of the rest, in their order: one with a new message is not left out for one without. */
   function split(list, isBig, room) {
     const rest = list.filter((bot) => !isBig(bot));
-    const shown = rest.slice(0, room);
-    return { big: list.filter(isBig), shown, more: rest.length - shown.length };
+    const kept = new Set(h.byNeed(rest).slice(0, room));
+    return { big: list.filter(isBig), shown: rest.filter((bot) => kept.has(bot)), hidden: rest.filter((bot) => !kept.has(bot)) };
   }
 
   return {
     // The layouts that are lists. `cards` is the grid with names (view.js).
     ids: ["chats", "names", "status"],
-    header, nameRow, nameText, card, leadRow, needs,
+    header, nameRow, nameText, card, leadRow, needs, dot,
 
     chats(view, list, size, order, isMaster, isPinned, openAll, _names, area) {
-      const { big, shown, more } = split(list, (bot) => isMaster(bot) || isPinned(bot), CHAT_ROWS);
+      const { big, shown, hidden } = split(list, (bot) => isMaster(bot) || isPinned(bot), CHAT_ROWS);
       return [
-        header(more, openAll),
+        header(hidden, openAll),
         ...topCards(view, big, size, order, isMaster, chatRow),
         ...area,
         column(shown.map((bot) => chatRow(view, bot, size, order, isMaster(bot)))),
@@ -223,9 +227,9 @@ module.exports = function lists(h) {
     },
 
     names(view, list, size, order, isMaster, isPinned, openAll, _names, area) {
-      const { big, shown, more } = split(list, isPinned, NAME_ROWS);
+      const { big, shown, hidden } = split(list, isPinned, NAME_ROWS);
       return [
-        header(more, openAll),
+        header(hidden, openAll),
         ...topCards(view, big, size, order, isMaster, leadRow),
         ...area,
         column(shown.map((bot) => nameRow(view, bot, size, order, isMaster(bot)))),
@@ -233,7 +237,7 @@ module.exports = function lists(h) {
     },
 
     cards(view, list, size, order, isMaster, isPinned, openAll, _names, area) {
-      const { big, shown, more } = split(list, isPinned, CARD_CELLS);
+      const { big, shown, hidden } = split(list, isPinned, CARD_CELLS);
       const face = Math.round(size * 0.8);
       const rows = [];
       for (let i = 0; i < shown.length; i += CARD_COLS) {
@@ -243,7 +247,7 @@ module.exports = function lists(h) {
         }
         rows.push(ui.row({ key: "cards" + String(i / CARD_COLS), w: "full", gap: 2, align: "end" }, cells));
       }
-      return [header(more, openAll), ...topCards(view, big, size, order, isMaster), ...area, column(rows)];
+      return [header(hidden, openAll), ...topCards(view, big, size, order, isMaster), ...area, column(rows)];
     },
 
     status(view, list, size, order, isMaster, isPinned, openAll, _names, area) {
@@ -260,7 +264,7 @@ module.exports = function lists(h) {
       };
       group("busy", busy, nameRow);
       group("recent", calm.shown, nameRow);
-      return [header(calm.more, openAll), ...topCards(view, big, size, order, isMaster, leadRow), ...area, column(rows)];
+      return [header(calm.hidden, openAll), ...topCards(view, big, size, order, isMaster, leadRow), ...area, column(rows)];
     },
   };
 };

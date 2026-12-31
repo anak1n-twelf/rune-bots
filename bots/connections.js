@@ -255,6 +255,20 @@ C.isRead = function isRead(tool, reads, names) {
     || words[words.length - 1] === "search";
 };
 
+// A tool whose name says it hands over a key, a password or a way in: reading it gives more than data, so the user is
+// asked, whatever the level below Full access. Whole name parts only, and "key" only at the end, where it is the thing
+// returned: get_key_results and list_keyframes are ordinary reads. Shared with the server half, like isRead.
+C.isSensitive = function isSensitive(tool, reads) {
+  if (Array.isArray(reads)) {
+    return false;
+  }
+  const words = String(tool).replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z]+/).filter(Boolean);
+  const has = (list) => words.some((word) => list.includes(word));
+  return has(["secret", "secrets", "credential", "credentials", "password", "passwords", "token", "tokens", "access", "env", "variables"])
+    || (has(["connection"]) && has(["string", "strings", "uri", "url"]))
+    || ["key", "keys"].includes(words[words.length - 1]);
+};
+
 // The document the server half reads: the servers to add and what each agent may do with them.
 C.document = function document(enabled, bots, clients) {
   const services = [];

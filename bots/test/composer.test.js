@@ -55,6 +55,18 @@ describe("botForSession", () => {
 	});
 });
 
+describe("botForAgent", () => {
+	const x = { id: "x", agentId: "bot-x" };
+	const cyber = { id: "c", agentId: "bot-cyber" };
+
+	test("is the bot chosen in the composer, or the chat's own", () => {
+		assert.equal(Model.botForAgent({ x, c: cyber }, "bot-cyber", x), cyber);
+		assert.equal(Model.botForAgent({ x, c: cyber }, "bot-x", x), x);
+		assert.equal(Model.botForAgent({ x, c: cyber }, "build", x), x);
+		assert.equal(Model.botForAgent({ x, c: cyber }, null, x), x);
+	});
+});
+
 describe("composerBotVisible", () => {
 	test("is visible by default, including saved prefs without the key", () => {
 		assert.equal(Model.composerBotVisible(undefined), true);

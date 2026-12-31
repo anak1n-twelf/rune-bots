@@ -111,10 +111,12 @@ function loadInitDeps(ctx) {
     if (parent && parent.filename === INIT && Object.prototype.hasOwnProperty.call(stubs, request)) {
       return stubs[request];
     }
+    // Modules that draw: nothing is drawn here, they only have to load.
+    if (request === "@opencode/ui") return {};
     return originalLoad.call(this, request, parent, isMain);
   };
   // Background file rewrites must not add process calls to this test's spec list.
-  globalThis.task = { spawn() {}, wait: async () => {} };
+  globalThis.task = { spawn() {}, delay() {}, wait: async () => {} };
   try {
     for (const file of [AGENTFILE, WORKSPACE, INIT]) {
       delete require.cache[require.resolve(file)];
@@ -133,12 +135,14 @@ function loadInitDeps(ctx) {
 }
 
 function fakeContext(state, processService) {
-  const signal = () => ({ Fire() {}, Version: () => 0 });
+  const signal = () => ({ Fire() {}, Version: () => 0, Connect() {} });
   const services = {
     Store: {
       Value: (key, fallback) => ({
         Get: () => (Object.prototype.hasOwnProperty.call(state, key) ? state[key] : fallback),
         Set: (value) => { state[key] = value; },
+        Version: () => 0,
+        Changed: signal(),
       }),
     },
     I18n: { T: (key) => key },
@@ -157,7 +161,7 @@ function fakeContext(state, processService) {
       if (services[name] !== undefined) {
         return services[name];
       }
-      return new Proxy({}, { get: () => () => undefined });
+      return new Proxy({}, { get: (_, key) => (/Changed$/.test(String(key)) ? signal() : () => undefined) });
     },
     CreateSignal: signal,
     Disposing: { Connect() {} },

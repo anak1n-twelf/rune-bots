@@ -91,8 +91,8 @@ messages look.
 A bot keeps one conversation in the main view of the app. A strip above the composer shows its face and state, with
 **Panel** and **Call** buttons.
 
-Its settings page has seven tabs: **Profile**, **Behavior**, **Connections**, **Memory**, **Routines**, **Team** and
-**Chat**. That is where you pick the model, the **Build** or **Plan** base, the permission (`Ask`, `Read-only` or
+Its settings page has a tab each for **Profile**, **Behavior**, **Connections**, **Memory**, **Routines**, **Team**,
+**Chat** and **Fridge**. That is where you pick the model, the **Build** or **Plan** base, the permission (`Ask`, `Read-only` or
 `Full`) and the skills it may use. Saving writes a normal OpenCode agent file.
 
 ### Memory you can read
@@ -122,6 +122,18 @@ starts clean with a handoff, and the memory stays. What reaches your model provi
 
 Daily, weekdays, weekly, every N hours, once, or a cron such as `0 9 * * 1-5`. A routine runs in the bot's chat or in a
 subagent that keeps the work out of it, and **Run now** tests it on the spot.
+
+### Fridge: a page your bots fill
+
+Ask a bot to keep something in view (*"put this month's sales on my fridge"*) and it adds a card: a number with its trend,
+a chart, a table, a to-do, a calendar, a picture or a small page of its own. Open it from under the bots in the sidebar.
+
+- **Notes:** any card can look like a paper note, pinned to the grid or loose and turned as you like.
+- **Yours to edit:** add, change, cross off and delete lines right on the card.
+- **Cards that update themselves** run code you review and allow once, with only the files, sites and commands it lists.
+  They need Node.js 25 or later.
+
+[All the cards and how they work](bots/README.md#fridge-a-dashboard-your-bots-fill).
 
 ### Your apps, bot by bot
 
@@ -225,6 +237,7 @@ Plain JavaScript, no build step. The plugin is in `bots/`:
 | `view.js` · `panel.js` | Sidebar and **Settings › Bots** · the bot's own settings page |
 | `model.js` · `agentfile.js` | Bot record, prompts and memory · writing the agent file and memory folder |
 | `connections*.js` | Service list, sign-in and access levels |
+| `dashboard*.js` | Fridge: its cards, its page and the code that updates cards |
 | `call/` · `remote-server/` | Voice calls · optional remote companion |
 
 ```sh

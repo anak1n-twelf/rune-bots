@@ -36,9 +36,20 @@ function cleanBot(raw, base, voices) {
   return out;
 }
 
+// What is on disk before a save. A file that cannot be read now is not an empty one: saving over it would erase every
+// bot's settings, so the save fails instead. One that is not JSON is kept aside, or nothing could be saved again.
+function rawForSave(file) {
+  let text;
+  try { text = readFileSync(file, 'utf8'); } catch (e) { if (e?.code === 'ENOENT') return {}; throw e; }
+  try { return JSON.parse(text) ?? {}; } catch { renameSync(file, `${file}.corrupt`); return {}; }
+}
+
 export function loadSettings(file, voices) {
   let raw = {};
-  try { if (existsSync(file)) raw = JSON.parse(readFileSync(file, 'utf8')); } catch { raw = {}; }
+  try { if (existsSync(file)) raw = JSON.parse(readFileSync(file, 'utf8')) ?? {}; } catch { raw = {}; }
+  return shape(raw, voices);
+}
+function shape(raw, voices) {
   const bots = {};
   if (raw.bots && typeof raw.bots === 'object') for (const [id, b] of Object.entries(raw.bots)) if (BOT_ID.test(id)) bots[id] = cleanBot(b, {}, voices);
   return { options: cleanOptions(raw.options), bots };
@@ -46,7 +57,7 @@ export function loadSettings(file, voices) {
 
 // patch: { options?: {...}, bots?: { [id]: {...partial} | null } }. null resets that bot to the page defaults.
 export function saveSettings(file, patch, voices) {
-  const cur = loadSettings(file, voices);
+  const cur = shape(rawForSave(file), voices);
   if (patch && typeof patch === 'object') {
     if (patch.options) cur.options = cleanOptions(patch.options, cur.options);
     if (patch.bots && typeof patch.bots === 'object') for (const [id, b] of Object.entries(patch.bots)) {

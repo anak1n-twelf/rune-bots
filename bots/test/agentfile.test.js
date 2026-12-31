@@ -227,3 +227,41 @@ test("remote mode: this computer's scripts keep using this computer's shell", as
   assert.deepEqual(await F.readTextFile(service, "C:\\a.md"), ["text", undefined]);
   assert.equal(specs[0].program, "powershell");
 });
+
+test("a home folder that could not be read is asked for again, and nothing is written with a made-up path", async () => {
+  for (const platform of ["windows", "linux"]) {
+    const { F } = fresh(platform);
+    let works = false;
+    const packs = [];
+    const service = {
+      RunAsync: async (spec) => {
+        if (spec.stdin != null) packs.push(spec.stdin);
+        return works ? { ok: true, stdout: platform === "windows" ? "C:\\Users\\u" : "/home/u", stderr: "" } : { ok: false, error: "timeout", stdout: "", stderr: "" };
+      },
+    };
+    await F.home(service);
+    assert.equal(await F.write(service, bot(), false), "no config folder");
+    assert.deepEqual(packs, []);
+    works = true;
+    assert.equal(await F.write(service, bot(), false), undefined);
+    const agent = Buffer.from(packs[0].split("AGENT\t")[1], "base64").toString();
+    assert.ok(!agent.includes("~/.config"));
+    assert.ok(agent.includes(platform === "windows" ? "C:\\\\Users\\\\u" : "/home/u"));
+  }
+});
+
+test("documents whose names come out equal do not replace each other", async () => {
+  const { F } = fresh("windows");
+  const sent = [];
+  const service = {
+    RunAsync: async (spec) => {
+      const items = JSON.parse(spec.stdin);
+      sent.push(...items.map((item) => item.name));
+      return { ok: true, stderr: "", stdout: JSON.stringify(items.map((item) => ({ name: item.name, size: 1, content: "x" }))) };
+    },
+  };
+  const [first] = await F.importKnowledgeFiles(service, "alpha", ["C:\\文档.md", "C:\\報告.md"], []);
+  assert.deepEqual(first.map((doc) => [doc.name, doc.source]), [["document.md", "文档.md"], ["document-2.md", "報告.md"]]);
+  const [again] = await F.importKnowledgeFiles(service, "alpha", ["D:\\報告.md"], first);
+  assert.equal(again[0].name, "document-2.md", "the same document is written again");
+});

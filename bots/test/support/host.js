@@ -103,6 +103,7 @@ function createHost(options = {}) {
     requests: [],
     resources: [],
     resourceVersions: {},
+    keptTexts: options.keptTexts,
     toasts: [],
     opened: [],
     written: [],
@@ -277,7 +278,7 @@ function createHost(options = {}) {
   const disposing = signal();
   Object.assign(services, {
     disposing,
-    I18n: { T: (key, args) => key + (args ? JSON.stringify(args) : ""), Date: (at) => String(at), Locale: () => ({ id: "en" }), Changed: signal() },
+    I18n: { T: (key, args) => key + (args ? JSON.stringify(args) : ""), Date: (at) => String(at), Number: (value) => String(value), Locale: () => ({ id: "en" }), Changed: signal() },
     Theme: { Changed: signal(), IsDark: () => true, Resolve: () => "#000000ff" },
     Models: { Changed: signal(), List: () => [], Get: () => ({ contextLimit: 200000 }) },
     Server: {
@@ -303,9 +304,9 @@ function createHost(options = {}) {
       },
     },
     Layout: { OpenPanel: (...args) => h.opened.push(["panel", ...args]), PanelState: () => "closed", OpenSession: (id) => h.opened.push(["session", id]) },
-    Store: { Value: storeValue },
+    Store: { Value: storeValue, Memory: storeValue },
     Toast: { Show: (toast) => h.toasts.push(toast) },
-    Sessions: { Get: (id) => h.sessions[id] ?? null, Routed: () => null, SetOwner() {}, Changed: signal() },
+    Sessions: { Get: (id) => h.sessions[id] ?? null, Routed: () => null, Open: () => Object.values(h.sessions), SetOwner() {}, Changed: signal() },
     Process: options.process ?? {},
     System: { RandomId: () => "id", Reveal() {} },
     App: {
@@ -340,6 +341,7 @@ function createHost(options = {}) {
       },
     },
   });
+  Object.assign(services, options.services); // what only one test has, such as Embeds
   h.routeChanged = services.App.RouteChanged;
   if (h.secrets !== null) {
     services.Secrets = {
@@ -358,7 +360,7 @@ function createHost(options = {}) {
   }
 
   const editor = (initial) => {
-    let text = initial ?? "";
+    let text = h.keptTexts?.shift() ?? initial ?? ""; // after a reload Rune gives back the old texts, in order
     let version = 0;
     const changed = signal();
     const set = (next) => {

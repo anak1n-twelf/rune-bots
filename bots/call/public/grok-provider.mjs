@@ -37,6 +37,7 @@ export class GrokClient extends EventTarget {
 
   constructor(base = '') { super(); this.#base = base; }
   get active() { return this.#live; }
+  get sessionId() { return this.#sid; }
 
   #emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
 

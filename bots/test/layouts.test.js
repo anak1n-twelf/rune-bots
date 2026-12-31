@@ -315,3 +315,60 @@ test("every layout has its name and what it is for in both languages, and the sa
   const samples = JSON.parse(/PREVIEW_AVATARS = (\[[^\]]+\])/.exec(source)[1]);
   assert.deepEqual(samples.filter((id) => !require("../oba_rigs").order.includes(id)), []);
 });
+
+for (const layout of [...LISTS, ...FACES]) {
+  test(layout + ": a new message of the last bot of many is in sight, and one more than fits puts a dot on the count", async () => {
+    const bots = fleetOf(24);
+    const h = await openWindow({
+      bots,
+      sessions: Object.fromEntries(Object.values(bots).map((b) => [b.sessionId, { id: b.sessionId, messagesVersion: 1 }])),
+      prefs: { sidebarLayout: layout, sidebarSize: "medium", mainBot: "b0" },
+      messages: Object.fromEntries(Object.values(bots).map((b) => [b.sessionId, [said("m1", "assistant", "Listo")]])),
+    });
+    const write = async (id) => {
+      h.messages["ses_" + id].push(said("m2", "assistant", "Hola"));
+      h.sessions["ses_" + id].messagesVersion = 2;
+    };
+    const header = () => keyed(h.render("slot", "bots", {}), "all")[0];
+    await h.run(80);
+    await write("b23");
+    await h.run(80);
+    assert.ok(labelled(h.render("slot", "bots", {}), "b23").length > 0);
+    assert.equal(keyed(header(), "news").length, 0, "nothing hidden has news");
+    Object.keys(bots).forEach(write);
+    await h.run(80);
+    const hidden = keyed(header(), "n").length;
+    assert.equal(keyed(header(), "news").length, hidden);
+    assert.equal(header().props.label.includes("settings.news"), hidden === 1);
+    h.dispose();
+  });
+}
+
+test("teams: the count of a squad has a dot when one it leaves out has a new message", async () => {
+  const h = await writing("teams", { sidebarNews: "icon" }, ["b3", "b4", "b5", "b6", "b7"]);
+  h.setStore("bots", Object.fromEntries(Object.entries(h.store("bots")).map(([id, b]) => [id, { ...b, pinned: undefined }])));
+  const squad = () => keyed(h.render("slot", "bots", {}), "squad")[0];
+  assert.equal(squad().children.filter((n) => n.props.key === "news").length, 1);
+  h.setStore("prefs", { ...h.store("prefs"), sidebarNews: "off" });
+  assert.equal(squad().children.filter((n) => n.props.key === "news").length, 0);
+  h.dispose();
+});
+
+test("the sleeping faces open their eyes in a layout where nobody sleeps", async () => {
+  const faces = async (h) => {
+    const draw = () => h.render("slot", "bots", {});
+    draw();
+    await h.run(0.3, draw);
+    const face = find(draw(), (n) => n.type === "frame" && n.props.key === "m:b7")[0];
+    return h.images.get(find(face, (n) => n.type === "image")[0].props.image).src;
+  };
+  const h = await open("awake", fleetOf(8));
+  const asleep = await faces(h);
+  h.setStore("prefs", { ...h.store("prefs"), sidebarLayout: "recent" });
+  const after = await faces(h);
+  h.dispose();
+  const plain = await open("recent", fleetOf(8));
+  assert.equal(after, await faces(plain));
+  assert.notEqual(after, asleep);
+  plain.dispose();
+});

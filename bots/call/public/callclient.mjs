@@ -6,8 +6,10 @@ export class CallClient extends EventTarget {
   // Loaded for the call, so a page whose copy fails to load still works with the other providers.
   static loader = () => import('./vendor/livekit-client.mjs');
   #room = null; #sid = null; #base; #starting = false;
+  #turn = 0; // grows on each start and each end: a start that finds another number was hung up while it waited
   constructor(base = '') { super(); this.#base = base; }
   get active() { return !!this.#room; }
+  get sessionId() { return this.#sid; }
   #emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
   async #api(p, body) {
     const r = await fetch(this.#base + p, { method: body === undefined ? 'GET' : 'POST', headers: { 'x-rune-call': '1', 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -20,14 +22,18 @@ export class CallClient extends EventTarget {
   async start({ runeBotId, provider, model, voiceId, voiceModel, instructions } = {}) {
     if (this.#room || this.#starting) return;
     this.#starting = true;
-    try { await this.#start({ runeBotId, provider, model, voiceId, voiceModel, instructions }); } finally { this.#starting = false; }
+    const turn = ++this.#turn;
+    const gone = () => this.#turn !== turn;
+    try { await this.#start({ runeBotId, provider, model, voiceId, voiceModel, instructions }, gone); } finally { if (!gone()) this.#starting = false; }
   }
-  async #start({ runeBotId, provider, model, voiceId, voiceModel, instructions }) {
+  async #start({ runeBotId, provider, model, voiceId, voiceModel, instructions }, gone) {
     this.#emit('state', 'connecting');
     let Room, RoomEvent;
     try { ({ Room, RoomEvent } = await CallClient.loader()); } // before the session, which is billed once it exists
-    catch (e) { this.#emit('error', `voice library: ${String(e?.message || e)}`); this.#emit('state', 'idle'); return; }
+    catch (e) { if (gone()) return; this.#emit('error', `voice library: ${String(e?.message || e)}`); this.#emit('state', 'idle'); return; }
+    if (gone()) return;
     const r = await this.#api('/api/session', { runeBotId, provider, model, voiceId, voiceModel, instructions });
+    if (gone()) { if (r.ok && r.data.session_id) await this.#api(`/api/end/${r.data.session_id}`, {}).catch(() => {}); return; } // hung up while it was made: end what is billed
     if (!r.ok) { this.#emit('error', `session ${r.status}: ${JSON.stringify(r.data)}`); this.#emit('state', 'idle'); return; }
     this.#sid = r.data.session_id;
     const room = new Room({ audioCaptureDefaults: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
@@ -66,24 +72,27 @@ export class CallClient extends EventTarget {
     });
     room.on(RoomEvent.ParticipantAttributesChanged, (c, p) => { if ('lk.agent.state' in c) this.#emit('agentState', p.attributes['lk.agent.state']); });
     room.on(RoomEvent.TrackSubscribed, (t) => { if (t.kind === 'audio') { const el = t.attach(); el.dataset.agent = '1'; document.body.appendChild(el); this.#emit('track', { kind: 'agent', track: t.mediaStreamTrack }); } });
-    room.on(RoomEvent.Disconnected, () => this.#cleanup());
+    room.on(RoomEvent.Disconnected, () => { if (this.#room === room) this.#cleanup(); });
     try {
       await room.connect(r.data.livekit_url, r.data.token);
+      if (gone()) { await room.disconnect(); return; }
       this.#diag('mic: asking', { permission: await micPermission() });
       const askedAt = Date.now();
       const mic = await room.localParticipant.setMicrophoneEnabled(true).catch((e) => {
         this.#diag('mic: failed', { name: e?.name, message: String(e?.message || e), ms: Date.now() - askedAt, permission: 'see next' });
         throw e;
       });
+      if (this.#room !== room) { mic?.track?.stop?.(); await room.disconnect(); return; }
       const track = mic?.track?.mediaStreamTrack;
       this.#diag('mic: on', { ms: Date.now() - askedAt, label: track?.label, state: track?.readyState, muted: track?.muted, enabled: track?.enabled, settings: track?.getSettings?.() });
       if (track) { this.#emit('track', { kind: 'mic', track }); this.#meter(track); }
       // A page that dialed by itself may not play sound until it has the microphone: start the agent's voice now.
       await room.startAudio().catch((e) => this.#diag('audio: blocked', { message: String(e?.message || e) }));
+      if (this.#room !== room) return;
       this.#diag('audio: ready', { canPlay: room.canPlaybackAudio });
       this.#emit('state', 'connected');
       this.#poll(this.#sid);
-    } catch (e) { this.#emit('error', String(e.message || e)); await this.stop(); }
+    } catch (e) { if (gone()) return; this.#emit('error', String(e.message || e)); await this.stop(); }
   }
   // Zero-tunnel Fish Client Tool handler: executes think_with_opencode locally and replies over LiveKit client-event.
   async #handleClientTool(room, ev) {
@@ -156,14 +165,18 @@ export class CallClient extends EventTarget {
   #end(reason) { if (!this.#room) return; this.#emit('ended', { reason }); this.stop(); }
   async stop() {
     const room = this.#room;
+    this.#turn++;
+    if (!room && this.#starting) { this.#starting = false; this.#emit('state', 'idle'); return; } // still calling: the start sees the new number and gives up
+    this.#starting = false;
     if (room) {
       // Tell Fish we are hanging up so the session closes right away (best effort).
       try { await room.localParticipant.publishData(new TextEncoder().encode(JSON.stringify({ type: 'user.hangup' })), { reliable: true, topic: 'client-event' }); } catch {}
       await room.disconnect();
     }
-    this.#cleanup();
+    if (this.#room === room) this.#cleanup();
   }
   #cleanup() {
+    this.#starting = false;
     if (this.#sid) this.#api(`/api/end/${this.#sid}`, {});
     document.querySelectorAll('audio[data-agent]').forEach((a) => a.remove());
     const was = this.#room; this.#room = this.#sid = null; if (was) this.#emit('state', 'idle');

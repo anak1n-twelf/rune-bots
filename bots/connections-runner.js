@@ -514,6 +514,7 @@ module.exports = function create(host) {
     },
     hasKeys: (kind) => keys[kind] === true,
     keysInUse: (kind) => usedBy(kind).length > 0,
+    keyUsers: (kind) => usedBy(kind),
     connect,
     cancel,
     disconnect,

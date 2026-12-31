@@ -1,5 +1,118 @@
 # Changelog
 
+## 0.23.0 - 2026-12-31
+
+- **Fixed:** a call opened by the bot in the session panel could land in your own browser; the bot is now told to use OpenCode's pane.
+- **Notes.** Any card can have the look of a paper note, from its menu. With its pin in it is on the grid and stays put; take the pin out and leave it anywhere, turned as you like. Chats can make them too, when you ask.
+- **Yours to write on.** Add, change, cross off and delete the lines of a list or a to-do, and rewrite a text, right on the card: double-click it.
+- **Pictures.** Paste one, choose a file, or give a chat its path. The card keeps a copy.
+- **Fixed:** a skill from a connected server, like the browser's `browse:browse`, was refused in a bot that had it selected; OpenCode checks it by its versioned name too, which the bot's rules did not allow.
+- **The Bot Dashboard is now called Fridge.** Same place, same cards, one page for each bot.
+- **One Fridge for everything.** With the new Fridge plugin, which gives these boards to any chat, there is still one row and one page: your own boards under **Mine**, and each bot's beside them. Each plugin keeps its own cards, so turning one off takes nothing from the other.
+- **The sidebar lists what is inside:** your boards and the bots with cards. The arrow folds the list, and the dots of the row make a board, bring every card up to date, open it full screen or hide it.
+- **It opens where there are cards** instead of on an empty first tab.
+- **Safer cards that update themselves.** Their code could open SQLite files that were not on its list; now it cannot. A key repeated by its site in an address no longer reaches the code, changing the kind of a card asks for your yes again, and a run asks for six things at a time at most.
+- **Fixed:** a damaged saved card could hang the page; a version you put back could be written over by a bot that had not seen it; a tab called "Home" was drawn as chosen together with the first one; small figures on a chart's axis were rounded to wrong ones; two equal tasks shared one tick; and in time zones like Australia's, a date in numbers could be read a day off.
+- **Easier to read:** calendars, charts and tasks say what they hold to a screen reader, and a long title shows whole under the pointer.
+- **Tabs do more.** Rename also the first one, move them left or right, or keep one only for the project you are in: the dots next to them.
+
+## 0.22.0 - 2026-12-30
+
+- **Dashboard cards that update themselves.** When the figures always come out the same way, a bot can write the code that gets them. It runs every few minutes, hours or days while OpenCode is open, with no model and without the bot's chat.
+- **You allow it once, knowing what it can do.** Review shows the code and everything it reaches: which files it reads, which sites it talks to, which commands it runs. It runs shut in Node.js and can do nothing that is not on that list. If the bot changes anything, you are asked again.
+- **Keys stay with you.** Code that needs one asks for it by name. You type it when you allow it, it goes to your system's keyring, and it is sent only to its site. Neither the bot nor the code sees it.
+- **When it fails,** the card keeps its last data, says why, and offers to ask its bot for the fix. No model is called unless you press.
+- **History.** Number, gauge, stats, progress, ranking and funnel cards keep the values they have had, with their dates. See them in the card's menu; a number without a trend draws its own.
+- Needs Node.js 25 or newer, only for these cards.
+
+## 0.21.1 - 2026-12-30
+
+- **Fixed: a bot's panel could show another bot's name, description or instructions.** After the plugin reloaded, OpenCode gave each text field the text of an earlier one by order, so saving there could have renamed the wrong bot. Every field now starts with its own text.
+- **Hide the Bot Dashboard from its own row:** the dots at its end. Settings > Bots > Sidebar brings it back.
+
+## 0.21.0 - 2026-12-30
+
+A second review, only about how easy it is to use, for you and for the bots.
+
+**For you**
+
+- **The Bot Dashboard can be turned off.** Settings > Bots > Sidebar > Bot Dashboard: on, without its row in the sidebar, or off everywhere. Your cards are kept.
+- **Hours are yours again.** The app gives plugins a clock without your time zone, so the dashboard's calendar could mark tomorrow as today in the evening, countdowns could be hours off, and a one-time routine could show another hour.
+- **Making a bot asks for less:** name, one line, instructions and avatar. The rest is under More options, with labels.
+- **Correct a memory** with its pencil, without deleting it. From then on it is yours and bots do not change it. What waits for your yes comes first.
+- **A routine says when it runs next** while you write it, or what is wrong with the hour.
+- **Permissions say what they allow,** for the level you picked.
+- **Needs you** and **Error** are said in words and colour in the panel, the bar over the chat and All bots, where those bots come first.
+- Documents and a bot's own skills ask for a second press before they go. Removing a bot names it and says what goes with it.
+- Plainer words in some 30 texts, and an explanation instead of an empty panel when there are no bots.
+
+**For the bots**
+
+- They say what is blocked and what you have to do, never that something is done without having seen it, and never that they scheduled something: they give you the routine ready to paste.
+- Every tool says when to use it, when not to, and what it returns. Errors say how to put it right, with the valid names.
+- A bot that asks another one is told when that one is stopped waiting for you.
+- The main bot is told what it could not change and why, and cannot make two bots with the same name.
+- **Calls:** the voice asks again only for what it did not catch, and wants a yes before it sends, deletes or pays. Calls in English no longer have lines in Spanish.
+- Each bot's instructions are written again once, when its chat rests.
+
+## 0.20.0 - 2026-12-30
+
+A review of the whole plugin: the dashboard first, then every other part.
+
+**Bot Dashboard**
+
+- **Bots change a part of a card instead of sending it whole:** add a point to a chart, tick a task, move a board card, keep the last 30. It costs fewer tokens and cannot lose the rest.
+- **Your changes win.** A bot that did not see what you ticked, moved or renamed is told to read the card again before replacing it. Your own tasks stay in the list, and a title you wrote is kept.
+- **Do more by hand:** add tasks, clear the done ones, drag board cards between columns (or use their menu) and rename a card.
+- **Earlier versions** of each card (the last five) and **Recently removed** cards can be brought back.
+- **Old data says so.** A bot can say how long its data is good for; after that the card shows its age. Point at a title to see the source.
+- **Refresh the whole page** with one button and one message per bot. A card no longer waits for ever: if the bot finishes without updating it, it says so.
+- A page that cannot be read is set aside instead of being written over.
+
+**Bots and memory**
+
+- **Only you teach a bot.** The prompt of a routine no longer counts as you, and once a chat has used the shell, the web or a connection, what the bot wants to remember waits for your yes unless you typed it. You may see that notice more often.
+- Correcting a fact you wrote before now replaces it. Passwords and keys are caught better, with fewer false alarms, also in the handoff between chats.
+- A slow start of OpenCode no longer loses a bot being created. **Make editable** keeps everything the bot had.
+- When the disk cannot be written, one notice and calmer retries instead of one per bot. A bot changed to Read only gets it at once, not after its chat rests.
+- Documents with names in other alphabets or with the same name no longer replace each other. A template exports only the documents on the bot's list.
+
+**Routines and teams**
+
+- **A failed routine says why,** once, also after a restart. **Run now** reports what really happened.
+- Editing a routine keeps what the plugin does not know about it, and a paused one stays paused when you start a new conversation.
+- **Late answers between bots arrive,** even in a new chat, and a bot that fails or never answers is reported to the one that asked. Limits on chains of bots hold across windows and restarts.
+- Subagents and routine runs are recognised as their bot. Two bots with the same name are no longer confused.
+
+**Panel and sidebar**
+
+- **Many bots, smooth again.** With 28 or more moving faces the window could stop drawing. Now 14 move at a time and the rest stand still.
+- The panel shows the bot of its chat, follows changes made elsewhere and never writes over what you are typing.
+- Bots with unread messages are always in sight. Buttons and lists work with the keyboard.
+
+**Connections and calls**
+
+- A tool that hands over a key, a password or a connection string asks first, also with Read only. Full access is unchanged.
+- **Gmail cleanup tells the truth:** what moved, what Gmail refused and what it did not confirm; the undo covers all of it, and a busy history file is never emptied.
+- Saving Google keys names the other services that use them and asks first.
+- **In a call:** the approval card shows the whole message, hanging up while it is still calling really hangs up, the microphone button tells the truth, questions that only the chat can show no longer block it for ten minutes, and work that failed is not announced as done.
+- PRIVACY.md now explains voice calls.
+
+## 0.19.0 - 2026-12-30
+
+- **Bot Dashboard: a page of cards your bots fill.** Ask any bot to put something there: a number with its trend, a chart (bars, plain or stacked columns, lines, area or ring), a table, a calendar, a board, a to-do list you tick, a timeline, a gauge, a heat map, a funnel, a ranking, a countdown, service states, links, buttons that ask the bot for something... 21 kinds of card. Open it from under your bots in the sidebar, from the + of the side panel or with the Open Bot Dashboard command, beside the chat or on the whole page.
+- **The bots know how to use it.** While you have bots, the plugin keeps a `bots-dashboard` skill in your OpenCode skills folder: which card fits what, layouts and recipes. It goes with your last bot.
+- **Free cards: the bot programs what is not on the list.** A calculator, a game, a simulator, a chart of its own: it writes a small web page and the card runs it, with your theme's colours, its own saved state and buttons that write to the bot. The page is tried out as soon as it is written and the bot is told what fails; if something fails later, the card says so and offers to ask for the fix. It runs shut in: no files, no accounts, and no internet until you press Allow for the sites it names.
+- **You arrange it.** Drag a card by its title to move it, drag its corner to resize it, sort cards into tabs. A bot that updates a card later leaves its place and size as you left them. A removed card can be brought back with Undo.
+- **Everybody's or one bot's.** With two or more bots, All shows every card and each bot has its own page, with its own tabs. It is also the Dashboard tab of the bot's panel. It is the same card everywhere: move or resize it once. With many bots, the ones that fit are shown and the rest are in a menu; tried with 40 bots and 300 cards.
+- **Each card knows its bot.** Its refresh button asks that bot for new data, with the bot's own note of where it came from. A bot changes only its own cards; the main bot can change any. A subagent works for the bot that started it.
+- **BetterUI cards too,** when that plugin is on (0.14.0 or newer): forms of choice, timelines and the rest of its catalog. Their buttons answer to the bot.
+- Without bots there is no dashboard: no sidebar row, panel or command.
+- Every bot's prompt has one more sentence, so each chat's cached prompt is written again once.
+- OpenCode lets a bot use plugin tools only while its chat has a tab. The refresh button opens one in the background; a routine that updates cards needs the bot's chat among your tabs.
+- **Fixed** the bar over a bot's chat: with another bot chosen in the composer it went on showing the chat's own. It now shows who is going to answer, and Panel and Call are that bot's. Over a full-screen panel, what is behind no longer shows through it.
+- **Fixed** Panel, over a bot's chat: it could open another bot, the last one chosen in the sidebar.
+
 ## 0.18.0 - 2026-12-29
 
 - **The skills a bot may use are easy to choose.** Search by name or description, see only those that are on or off with their count, and turn each one on with a switch. Long descriptions no longer run out of the panel. Skills blocked in your OpenCode settings are not listed, unless the bot has them on.

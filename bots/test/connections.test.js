@@ -36,6 +36,24 @@ test("a tool counts as reading only when the vendor or its name says so", () => 
   assert.ok(github.includes("pull_request_read") && !github.includes("mark_all_notifications_read"));
 });
 
+test("a tool that hands over keys or a way in is asked about, even for a read-only bot; ordinary reads are not", async () => {
+  for (const tool of ["get_access_to_vercel_url", "get_connection_string", "get_publishable_keys", "list_api_keys", "getSecret", "read_env", "fetch_token"]) {
+    assert.equal(Connections.isSensitive(tool), true, tool);
+  }
+  for (const tool of ["get_key_results", "list_keyframes", "list_connections", "get_accessibility_report", "search_docs", "get_tokenizer"]) {
+    assert.equal(Connections.isSensitive(tool), false, tool);
+  }
+  assert.equal(Connections.isSensitive("get_access_info", ["get_access_info"]), false, "a vendor list we read decides alone");
+  const bots = { r: bot("r", { connections: { vercel: "read" } }), k: bot("k", { connections: { vercel: "ask" } }), f: bot("f", { connections: { vercel: "full" } }) };
+  const half = await serverHalf(Connections.document(["vercel"], bots, KEYS));
+  for (const agent of [bots.r.agentId, bots.k.agentId]) {
+    assert.equal(half.ask(agent, "bots_vercel_get_access_to_vercel_url"), "ask", agent);
+    assert.equal(half.ask(agent, "bots_vercel_get_key_results"), "allow", agent);
+  }
+  assert.equal(half.ask(bots.f.agentId, "bots_vercel_get_access_to_vercel_url"), "allow", "full access was the user's choice");
+  half.cleanup?.();
+});
+
 test("the mail services never hand a bot credentials, browsers or sign-ups", () => {
   for (const id of ["agentmail", "nightmail"]) {
     const service = Connections.byId(id);
@@ -538,7 +556,7 @@ function gmailHarness(options = {}) {
     },
   };
   const tools = Gmail.createGmailTools(ctx, {
-    readFileSync: fs.readFileSync,
+    readFileSync: options.readFileSync ?? fs.readFileSync,
     writeFileSync: fs.writeFileSync,
     renameSync: fs.renameSync,
     folder,
@@ -712,6 +730,43 @@ test("Gmail batch: failed and unreadable threads are reported, and the rest stil
   assert.equal(none.approved, false);
   assert.equal(none.skipped_already_in_trash, 1);
   assert.equal(h3.state.form, null, "nothing to approve when all are already in Trash");
+});
+
+test("Gmail batch: threads Gmail never answered for stay in the undo, and the message says what really happened", async () => {
+  const h = gmailHarness({ answer: { decision: "all" } });
+  Object.assign(h.threads, { t1: mail("t1"), t2: mail("t2"), t3: mail("t3") });
+  h.state.failTrash.t2 = { status: 503 };
+  h.state.failTrash.t3 = { status: 404 };
+  const out = await h.run(h.tools.trashTool, { threads: ["t1", "t2", "t3"], reason: "r", lang: "en" });
+  assert.equal(out.unconfirmed, 1);
+  assert.match(out.message, /Moved 1 of 3 to Trash\..*refused 1.*did not answer for 1/);
+  h.state.answer = { decision: "restore" };
+  await h.run(h.tools.restoreTool, { lang: "en" });
+  assert.deepEqual(h.calls.untrash.map((call) => call.id).sort(), ["t1", "t2"]);
+
+  const none = gmailHarness({ answer: { decision: "all" } });
+  Object.assign(none.threads, { t1: mail("t1") });
+  none.state.failTrash.t1 = { status: 403 };
+  const failed = await none.run(none.tools.trashTool, { threads: ["t1"], reason: "r", lang: "en" });
+  assert.equal(failed.moved, 0);
+  assert.match(failed.message, /^Nothing was confirmed as moved/);
+  assert.doesNotMatch(failed.message, /Undo with/);
+});
+
+test("Gmail batch: a record file that cannot be read stops the cleanup instead of being replaced", async () => {
+  // Another program holds the file: reading fails, and not because there is nothing there.
+  const busy = (file, ...rest) => {
+    if (String(file).includes("gmail-batches.json")) throw Object.assign(new Error("busy"), { code: "EBUSY" });
+    return fs.readFileSync(file, ...rest);
+  };
+  const h = gmailHarness({ answer: { decision: "all" }, readFileSync: busy });
+  Object.assign(h.threads, { t1: mail("t1") });
+  const record = path.join(h.dir, "gmail-batches.json");
+  fs.writeFileSync(record, "[1]");
+  const said = await h.run(h.tools.trashTool, { threads: ["t1"], reason: "r", lang: "en" }).then((out) => JSON.stringify(out), (error) => error.message);
+  assert.match(said, /nothing was moved/);
+  assert.equal(h.calls.trash.length, 0);
+  assert.equal(fs.readFileSync(record, "utf8"), "[1]", "the earlier batches are still there");
 });
 
 test("Gmail batch: reuses the stored connection, retries a 401 with a fresh token, and refuses a read-only grant", async () => {
@@ -919,6 +974,33 @@ test("saved app keys can be replaced, which signs in again, and deleted once not
   h.dispose();
 });
 
+test("replacing shared app keys names the other services first, and a no keeps the old keys", async () => {
+  const { h, s, button } = await connected({ host: { secrets: {} } });
+  const type = (id) => {
+    button("clientId").props.editor.SetText(id);
+    button("clientSecret").props.editor.SetText("x");
+  };
+  button("connect-gmail").props.onPress();
+  await h.run(1, () => {});
+  type("1.apps.googleusercontent.com");
+  button("save").props.onPress();
+  await h.run(8, () => {});
+  s.polls = 1;
+  button("connect-drive").props.onPress();
+  await h.run(8, () => {});
+  const asked = [];
+  h.ctx.GetService("Dialog").ConfirmAsync = async (question) => { asked.push(question); return false; };
+  const before = JSON.stringify(h.secrets);
+  button("keys-gmail").props.onPress();
+  type("2.apps.googleusercontent.com");
+  button("save").props.onPress();
+  await h.run(2, () => {});
+  assert.equal(asked.length, 1);
+  assert.match(asked[0].body, /Google Drive/);
+  assert.equal(JSON.stringify(h.secrets), before, "nothing was saved");
+  h.dispose();
+});
+
 test("disconnecting changes nothing here until OpenCode has forgotten the session", async () => {
   const { h, s, button } = await connected();
   button("connect-notion").props.onPress();
@@ -1116,6 +1198,13 @@ test("a turn that read outside content is told apart from one that only used the
 test("only the main bot's file asks before it changes or creates a bot", () => {
   const rules = (main) => Model.agentFrontmatter(bot("m"), "C:\\mem", main).includes("rune_bots_update");
   assert.deepEqual([rules(true), rules(false)], [true, false]);
+});
+
+test("a skill from an MCP server allows its versioned form too", () => {
+  // OpenCode checks an MCP skill by "server:name" and by "server:name@version"; the exact rule covers only the first.
+  const file = Model.agentFrontmatter(bot("m", { skillsMode: "selected", skills: ["browse:browse", "x-posting"] }), "C:\\mem", false);
+  assert.match(file, /- action: skill\n    resource: "browse:browse@\*"\n    effect: allow/);
+  assert.doesNotMatch(file, /resource: "x-posting@\*"/);
 });
 
 test("a blocked tool is refused at every level, Full access included", async () => {

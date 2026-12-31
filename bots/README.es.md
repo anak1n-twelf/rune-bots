@@ -313,6 +313,44 @@ Son Automations de OpenCode creadas desde el panel: diaria, días laborables, se
 Cada una envía un prompt al chat del bot según el horario, con **Run now** para probarla. El prompt guardado lleva una
 marca `[Routine: …]` que el editor oculta y que impide que ese turno enseñe memoria.
 
+## Fridge
+
+Pide a un bot que deje algo a la vista (*«pon las ventas de este mes en mi fridge»*) y añade una tarjeta: un número con
+su tendencia, varios números, una gráfica, una tabla, una lista, un texto o barras de progreso. Con el plugin BetterUI
+encendido, también sus componentes. Se abre debajo de los bots en la barra lateral, desde el **+** del panel lateral o
+con el comando **Abrir Fridge**. En la barra lateral, la flecha muestra o recoge la lista de lo que hay dentro.
+
+Hay 22 tipos de tarjeta: `image`, `number`, `stats`, `chart`, `table`, `list`, `text`, `progress`, `gauge`, `status`, `timeline`,
+`calendar`, `heatmap`, `board`, `todo`, `countdown`, `callout`, `funnel`, `ranking`, `links`, `buttons` y `app`, además de las de
+BetterUI cuando está activo. Lo que marcas en un `todo` se guarda y el bot puede leerlo. El plugin escribe la skill
+`bots-dashboard` en `~/.config/opencode/skills/`, que enseña a los bots qué tarjeta usar, y la quita con tu último bot.
+
+- **Las tarjetas libres** (`app`) son para todo lo demás: el bot escribe una pequeña página web, con su HTML, CSS y
+  JavaScript, y la tarjeta la ejecuta. Se prueba al escribirla y el bot recibe lo que falle. No ve tus archivos ni el resto
+  de la app, y no tiene internet hasta que pulsas **Permitir** para los sitios que nombra; el menú de la tarjeta lo retira.
+- **Tarjetas que se actualizan solas:** para cifras que se sacan siempre igual, el bot escribe el código que las consigue. Pulsa
+  **Revisar** para leerlo y ver qué archivos, webs y comandos pide, y permítelo una vez. Se ejecuta en Node.js (25 o más nuevo)
+  con todo lo demás cerrado, mientras OpenCode está abierto, y no gasta modelo. Cualquier cambio necesita otra vez tu permiso.
+- **Historial**, en el menú de la tarjeta, enseña los valores que ha tenido.
+- **Todos** enseña las tarjetas de todos los bots; pulsa un bot para ver solo las suyas. Esa página es también la pestaña **Fridge** de su panel.
+- **Con el plugin Fridge**, que deja que cualquier chat llene tableros, los tuyos salen aquí también, en **Míos**.
+- Arrastra el título para mover una tarjeta y su esquina para cambiar el tamaño. Las tarjetas se ordenan en pestañas y
+  los bots respetan cómo las dejaste.
+- El botón de actualizar pide datos nuevos al bot de esa tarjeta: es un turno normal y gasta de tu modelo.
+- Un bot solo cambia sus tarjetas; el bot principal puede cambiar cualquiera.
+- El botón de actualizar de arriba lo pide para toda la página, con un solo mensaje a cada bot. Si un bot termina sin
+  actualizar una tarjeta, la tarjeta lo dice.
+- Añade tú tareas a un `todo` y mueve las tarjetas de un `board` entre columnas, arrastrando o al pulsarlas. Un bot que no ha
+  leído tu cambio no puede escribir encima.
+- Los bots cambian solo una parte de una tarjeta (`edit`: añadir, cambiar, quitar, conservar) en vez de enviarla entera, y así
+  gastan menos tokens.
+- Un bot puede decir cuánto pueden envejecer sus datos (`fresh`); pasado ese tiempo, la tarjeta enseña su edad. Apunta al
+  título para ver la fuente.
+- **Versiones anteriores**, en el menú de la tarjeta, deshace lo que cambió un bot (las cinco últimas). **Quitadas hace poco**,
+  en el menú junto a las pestañas, devuelve tarjetas.
+- Para que se actualicen solas, dale una rutina al bot y deja su chat entre tus pestañas: OpenCode solo deja usar
+  herramientas de plugins a los chats que tienen pestaña.
+
 ## Avatares
 
 ![Todos los Open Bot Avatar en Peluche](docs/images/avatars.png)
@@ -342,7 +380,7 @@ encendidos) son acabados de Bloub, y también son materiales de Open Bot Avatar:
 
 ## Contexto que cabe
 
-- **Compact now** resume la parte antigua del chat (y el bot también compacta solo cuando la ventana llega ~65 % en reposo).
+- **Compact now** resume la parte antigua del chat (y el bot también compacta solo al llegar a 200.000 tokens o a la mitad de la ventana del modelo, o antes tras un descanso largo).
 - **Open work** (`topics/open-work.md`) y **Handoff** (`topics/handoff.md`) permiten empezar una nueva conversación sin
   perder tareas pendientes ni contexto, manteniendo la memoria intacta.
 

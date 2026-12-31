@@ -195,7 +195,11 @@ function createGmailTools(ctx, env) {
   // crash cannot truncate the manifest. A manifest that exists but cannot be parsed is preserved, never overwritten.
   function readBatches() {
     let text;
-    try { text = readFileSync(batchesURL, "utf8"); } catch (error) { return []; }
+    try { text = readFileSync(batchesURL, "utf8"); } catch (error) {
+      if (error && error.code === "ENOENT") return [];
+      // Busy or refused is not empty: writing now would erase every earlier batch.
+      throw error;
+    }
     if (String(text).trim() === "") return [];
     try {
       const parsed = JSON.parse(text);
@@ -224,11 +228,21 @@ function createGmailTools(ctx, env) {
     if (at >= 0) all[at] = batch; else all.push(batch);
     writeBatches(all);
   }
+  // Another program (an antivirus, a backup) may hold the file for a moment.
+  async function keepBatch(batch) {
+    for (let attempt = 0; ; attempt += 1) {
+      try { return saveBatch(batch); } catch (error) {
+        if (attempt >= 2 || error == null || error.code === undefined) throw error;
+      }
+      await sleep(100 * (attempt + 1));
+    }
+  }
   // What is left to take out of Trash. A batch cut off in the middle counts what it moved and the few that were on their
-  // way, never the ones it had not reached.
+  // way, never the ones it had not reached. `unknown` got no answer from Gmail: it may have moved them, and taking out
+  // of Trash one that is not there changes nothing.
   function pendingOf(batch) {
     const listOr = function (value) { return Array.isArray(value) ? value : []; };
-    const moved = batch.done === true ? listOr(batch.ok) : Array.isArray(batch.trying) ? listOr(batch.ok).concat(batch.trying) : batch.ids;
+    const moved = batch.done === true ? listOr(batch.ok).concat(listOr(batch.unknown)) : Array.isArray(batch.trying) ? listOr(batch.ok).concat(batch.trying) : batch.ids;
     const back = listOr(batch.back);
     return moved.filter(function (id) { return !back.includes(id); });
   }
@@ -563,6 +577,7 @@ function createGmailTools(ctx, env) {
       const batch = { id: "g-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 7), at: new Date().toISOString(), reason: reason.slice(0, 200), ids: targets.map(function (item) { return item.id; }), ok: [], moved: 0, failed: [], done: false, restored: false };
       const moved = [];
       const failed = [];
+      const unknown = [];
       let unsaved = "";
       for (let i = 0; i < targets.length; i += 4) {
         if (session.signal && session.signal.aborted) break;
@@ -570,7 +585,7 @@ function createGmailTools(ctx, env) {
         // The record goes first, so whatever moves can be undone even if the app closes in the middle.
         batch.ok = moved.slice();
         batch.trying = chunk.map(function (item) { return item.id; });
-        try { saveBatch(batch); } catch (error) {
+        try { await keepBatch(batch); } catch (error) {
           if (i === 0) throw new Error("Could not save the undo record; nothing was moved. " + errorText(error));
           unsaved = "The undo record could not be saved, so the rest was not moved. " + errorText(error);
           break;
@@ -580,24 +595,34 @@ function createGmailTools(ctx, env) {
           return { id: item.id, result: result };
         }));
         for (const entry of done) {
-          if (entry.result.ok) moved.push(entry.id);
-          else failed.push({ id: entry.id, status: entry.result.status, error: entry.result.error });
+          if (entry.result.ok) { moved.push(entry.id); continue; }
+          if (entry.result.status === 0 || entry.result.status >= 500) unknown.push(entry.id);
+          failed.push({ id: entry.id, status: entry.result.status, error: entry.result.error });
         }
       }
       batch.done = true;
       batch.ok = moved.slice();
       batch.moved = moved.length;
       batch.failed = failed.slice(0, 20);
+      batch.unknown = unknown;
       delete batch.trying;
-      try { saveBatch(batch); } catch (error) { /* the record from the last step still has the ids */ }
+      try { await keepBatch(batch); } catch (error) { /* the record from the last step still has the ids */ }
+      const undo = "Undo with " + RESTORE_TOOL + " (batch " + batch.id + ")";
+      const said = [];
+      if (unsaved !== "") said.push(unsaved);
+      if (moved.length > 0) said.push("Moved " + moved.length + " of " + targets.length + " to Trash. " + undo + "; Gmail empties Trash after 30 days.");
+      else said.push("Nothing was confirmed as moved to Trash. Tell the user it did not work.");
+      if (failed.length > unknown.length) said.push("Gmail refused " + (failed.length - unknown.length) + "; see failed.");
+      if (unknown.length > 0) said.push("Gmail did not answer for " + unknown.length + ", which may be in Trash" + (moved.length > 0 ? "; the undo covers them too." : ". " + undo + "."));
       const summary = Object.assign({
         approved: true,
         moved: moved.length,
         left_flagged: approval.decision === "safe" ? flagged.length : 0,
         failed: failed.slice(0, 10),
+        unconfirmed: unknown.length,
         batch: batch.id,
         aborted: Boolean(session.signal && session.signal.aborted),
-        message: (unsaved === "" ? "" : unsaved + " ") + "Moved to Trash. Undo with " + RESTORE_TOOL + " (batch " + batch.id + "); Gmail empties Trash after 30 days.",
+        message: said.join(" "),
       }, base);
       return { content: JSON.stringify(summary) };
     },

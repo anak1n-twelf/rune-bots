@@ -110,3 +110,35 @@ console.log('OK approvals store');
   srv.close();
 }
 console.log('OK approvals via think');
+
+// 9. a run with no text is a failure; one that fails late says so; a cancelled form sends the user to the chat; the card is whole
+{
+  const t = await boot(async () => '  ');
+  assert.equal((await t.call()).status, 'failed', 'an empty answer is not "done"');
+  t.close();
+}
+{
+  const answers = createAnswers(); answers.setBot('L', 'b'); answers.setModel('L', models[0]);
+  const botFor = () => ({ agent: 'b', directory: 'D:/x', name: 'B', permission: 'full' });
+  let run = async () => { await new Promise((r) => setTimeout(r, 40)); throw new Error('late boom'); };
+  const make = () => createThink({ generate: async () => '', run: (o) => run(o), botFor, answers, token: TOKEN, models, defaultModel: models[0], replyMs: 10 }).execute({ sid: 'L', question: 'q' });
+  assert.equal((await make()).body.status, 'working');
+  await new Promise((r) => setTimeout(r, 80));
+  const [late] = answers.list('L');
+  assert.ok(late?.late && late.failed && late.summary, 'the promised result says that it failed');
+
+  run = async (o) => { o.onForm({ title: 'Trash 3 threads' }); return 'I could not.\nRESUMEN: Hecho.'; };
+  const { body } = await make();
+  assert.match(body.summary, /chat/);
+  assert.match(answers.list('L').at(-1).text, /Trash 3 threads/);
+
+  const command = 'echo ' + 'x'.repeat(900) + ' TAIL';
+  run = async (o) => { o.onPermission({ action: 'bots_gmail_send', message: 'Sends mail', resources: ['1', '2', '3', '4', '5', command], metadata: { input: { to: 'a@example.com', body: command } } }); return 'x'; };
+  await make();
+  const [q] = answers.pendingApprovals('L');
+  assert.equal(q.message, 'Sends mail');
+  assert.deepEqual(q.input, ['to: a@example.com', 'body: ' + command]);
+  assert.equal(q.resources.at(-1), command);
+  answers.decideApproval('L', q.id, 'reject');
+}
+console.log('OK failures, forms and whole cards');

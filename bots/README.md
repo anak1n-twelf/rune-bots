@@ -150,13 +150,49 @@ Routines are OpenCode Automations created from the panel: **daily**, **weekdays*
 testing. The stored prompt carries a hidden `[Routine: …]` marker so a routine turn never teaches memory, and editing a
 routine never stacks the marker.
 
+### Fridge: a dashboard your bots fill
+
+Ask a bot to keep something in view (*"put this month's sales on my fridge"*) and it adds a card: a number with its
+trend, several numbers, a chart, a table, a list, a text or progress bars. With the BetterUI plugin
+on, cards can also use its components. Open it from under the bots in the sidebar, the side panel's **+** or the
+**Open Fridge** command. In the sidebar, the arrow shows or folds the list of what is inside.
+
+There are 22 kinds of card: `image`, `number`, `stats`, `chart`, `table`, `list`, `text`, `progress`, `gauge`, `status`, `timeline`,
+`calendar`, `heatmap`, `board`, `todo`, `countdown`, `callout`, `funnel`, `ranking`, `links`, `buttons` and `app`, plus BetterUI's
+when it is on. What you tick in a `todo` stays, and the bot can read it. The plugin writes a `bots-dashboard` skill to
+`~/.config/opencode/skills/` that teaches the bots which card to use, and removes it with your last bot.
+
+- **Free cards** (`app`) are for everything else: the bot writes a small web page, with its HTML, CSS and JavaScript, and the
+  card runs it. It is tried out as it is written, and the bot is told what fails. It cannot see your files or the rest of the
+  app, and it has no internet until you press **Allow** for the sites it names; the card's menu takes that back.
+- **Cards that update themselves:** for figures that always come out the same way, the bot writes the code that gets them. Press
+  **Review** to read it and see the files, sites and commands it asks for, then allow it once. It runs in Node.js (25 or newer)
+  with everything else shut, while OpenCode is open, and uses no model. Any change needs your yes again.
+- **History**, in a card's menu, shows the values it has had.
+- **All** shows every bot's cards; press a bot to see only its own. That page is also the **Fridge** tab of its panel.
+- **With the Fridge plugin**, which lets any chat fill boards, your own appear here too, under **Mine**.
+- Drag a title to move a card and its corner to resize it. Cards go into tabs. Bots keep your arrangement.
+- The refresh button asks the card's own bot for new data, which is a normal turn and uses your model.
+- A bot changes only its own cards; the main bot can change any.
+- The refresh button at the top asks for the whole page, with one message to each bot. If a bot finishes without updating a
+  card, the card says so.
+- Add tasks to a `todo` yourself and move the cards of a `board` between columns, by dragging or from a press. A bot that has
+  not read your change cannot write over it.
+- Bots change only a part of a card (`edit`: add, set, remove, keep) instead of sending it whole, which costs fewer tokens.
+- A bot can say how old its data may get (`fresh`); past that, the card shows its age. Point at a title to see its source.
+- **Earlier versions**, in the card's menu, takes back what a bot changed (the last five). **Recently removed**, in the menu
+  next to the tabs, brings cards back.
+- For cards that stay fresh by themselves, give the bot a routine. OpenCode only runs plugin tools in chats that have a
+  tab, so keep that bot's chat open.
+
 ### A context that fits
 
 The chat stays continuous, but the prompt does not have to carry all of it. The bot settings show **Context** as
 used / limit tokens and a percentage once a reply reports usage; before that the size is unknown.
 
 - **Compact now** asks OpenCode to summarise the older part of the chat. The bot also does it on its own when the
-  window is about 65 per cent full and the chat is idle, so a long task does not fail halfway through.
+  conversation reaches 200,000 tokens or half of the model's window, or sooner after a long rest, so a long task does
+  not fail halfway through.
 - **Routines** can run in **this chat** or in **a subagent**. A subagent keeps the run out of the transcript. New
   routines start there; a routine created before this option keeps running in the chat.
 - **Open work** is a short checklist that travels with the bot: it is in the prompt, in `topics/open-work.md`, and it
@@ -452,6 +488,8 @@ send that prompt on a schedule. The secret-line check is a best-effort pattern. 
 | `init.js` | Window half: store, adoption, chat, composer slot/menu/mentions, session ownership, routines, memory review, `bots_*` tools |
 | `model.js` | Pure model: bot record, prompts, memory files, open work, handoff, secrets, avatars |
 | `agentfile.js` | File writer for the agent file and the memory folder (PowerShell on Windows, POSIX `sh` on Linux) |
+| `lent.js` | The user's own boards, lent by the Fridge plugin |
+| `dashboard*.js` | Fridge: cards and rules (`-model`), page (`-view`), charts, ready-made cards (`-cards`), the bots' skill (`-skill`), code that updates cards (`-code`), its review and the history (`-dialogs`), `bots_dashboard_*` tools |
 | `panel.js` | Settings panel: behavior, memory, team, routines, open work |
 | `view.js` | Sidebar section and the Settings › Bots page |
 | `team.js` | Bot-to-bot tools and the activity log |
