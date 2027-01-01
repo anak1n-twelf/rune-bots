@@ -23,7 +23,8 @@ const NAME = 130; // a bot's name in the row of bots is cut after this
 const DOUBLE = 500; // ms between the two presses of a double click
 const PAGES = 8; // up to this many free cards run at once wherever they are on the page
 const WHOLE = 40; // up to this many cards a page is drawn whole; a longer one, only around what is on screen
-const MINE = "@mine"; // instead of a bot: the user's own boards, which the Fridge plugin keeps
+const GENERAL = ""; // instead of a bot: the Fridge of none. With the Fridge plugin on, the boards it keeps are there too
+const ALL = "@all"; // every bot's cards on one page, only to look at
 const isHome = (id) => id === HOME || id === "";
 
 /**
@@ -34,8 +35,11 @@ module.exports = function createView(deps, own = false) {
   const pre = own ? "own-" : deps.pre ?? "";
   const { t } = deps;
   let tab = "";
-  // Whose cards are on the page: a bot's id, or "" for everybody's.
-  let who = "";
+  // Whose Fridge is on the page: a bot's id, GENERAL or ALL.
+  let who = GENERAL;
+  let side = ""; // in General, with the Fridge plugin on: "mine", its boards; "bots", the cards kept here; "", the ones with cards
+  let beside = []; // the tabs of the other half of General, drawn with this one's: { id, name, count, press }
+  let together = null; // shows ALL, from the page's menu
   let chosen = false; // until the user picks a tab, the page opens on one with cards
   let picked = false; // the same with whose cards they are
   // The card in the user's hand: { id, mode: "move" | "size", left, top, w, h, index | spanW, spanH }, in points and cells.
@@ -69,18 +73,31 @@ module.exports = function createView(deps, own = false) {
 
   const redraw = () => deps.changed.Fire();
   const plain = deps.number;
-  const seen = (card) => who === "" || deps.botOf(card)?.id === who;
+  const seen = (card) => who === ALL || M.fridge(card) === who;
   const onGrid = (card) => seen(card) && !Note.placed(card);
   const cardsOf = (doc, id) => doc.cards.filter((card) => card.tab === id && seen(card));
-  /** On a bot's page, the tabs where it has cards and the ones nobody uses yet. */
-  const tabsOf = (doc) => {
-    const mine = deps.project()?.id;
-    return doc.tabs.filter((item) => (item.project === undefined || item.project.id === mine || item.id === visiting)
-      && (who === "" || cardsOf(doc, item.id).length > 0 || !doc.cards.some((card) => card.tab === item.id)));
+  /** All of them in the order of the Fridges, with loose notes back on the grid: each was left somewhere on its own page. */
+  const everyCard = (doc) => [GENERAL, ...deps.bots().map((bot) => bot.id)].flatMap((id) => doc.cards.filter((card) => M.fridge(card) === id))
+    .map((card) => (Note.free(card) ? { ...card, note: { ...card.note, free: undefined, at: undefined } } : card));
+  /** The tabs of one Fridge, without those of another project. */
+  const tabsOf = (doc, place = who) => {
+    const here = deps.project()?.id;
+    return doc.tabs.filter((item) => M.tabOwner(item) === place && (item.project === undefined || item.project.id === here || item.id === visiting));
   };
-  /** The first page is everybody's. On a bot's page it is left out when the bot has its cards elsewhere. */
-  const homeOf = (doc) => who === "" || cardsOf(doc, "").length > 0 || !doc.tabs.some((item) => cardsOf(doc, item.id).length > 0);
-  const homeName = (doc) => doc.home ?? t("dashboard.home");
+  /** A first page with nothing on it says nothing beside others with cards. General's stays, unless the other half has one. */
+  const homeOf = (doc) => (who === GENERAL && beside.length === 0) || deps.pre !== undefined || cardsOf(doc, "").length > 0 || !tabsOf(doc).some((item) => cardsOf(doc, item.id).length > 0);
+  const homeName = (doc, place = who) => M.homeName(doc, place) ?? (place === GENERAL ? t(!own && (deps.mine?.() ?? null) !== null ? "dashboard.fromBots" : "dashboard.home") : deps.bots().find((bot) => bot.id === place)?.name ?? t("dashboard.home"));
+  /** The half of General that is kept here, as tabs for the other one. */
+  const generalPages = (doc) => [
+    ...(doc.cards.some((card) => M.fridge(card) === GENERAL && card.tab === "") ? [{ id: "", name: homeName(doc, GENERAL) }] : []),
+    ...tabsOf(doc, GENERAL).map((item) => ({ id: item.id, name: item.name })),
+  ].map((item) => ({ ...item, count: doc.cards.filter((card) => M.fridge(card) === GENERAL && card.tab === item.id).length, press: () => {
+    who = GENERAL;
+    side = "bots";
+    tab = item.id;
+    chosen = true;
+    redraw();
+  } }));
 
   // ---------------------------------------------------------------- what a card shows
 
@@ -419,7 +436,11 @@ module.exports = function createView(deps, own = false) {
     if (card === undefined) {
       return;
     }
-    const who = deps.keeper(card);
+    const keeper = deps.keeper(card);
+    const flat = who === ALL;
+    const place = M.fridge(card);
+    // The other Fridge it can be in: General, or its bot's when it is there.
+    const to = deps.bots().length === 0 ? undefined : place !== GENERAL ? GENERAL : deps.botOf(card)?.id;
     const peers = laid(cardsOf(doc, card.tab));
     const at = peers.indexOf(card);
     const versions = deps.versions(id);
@@ -429,24 +450,25 @@ module.exports = function createView(deps, own = false) {
       items: [
         ...Object.entries(M.SIZES).map(([name, [w, h]]) => ({ id: "size:" + name, title: t("dashboard.size." + name), checked: card.w === w && card.h === h })),
         { kind: "separator" },
-        { id: "note", title: t("dashboard.note.style"), checked: Note.is(card) },
-        ...(!Note.is(card) ? [] : [{ id: "pin", title: t("dashboard.note.pinned"), checked: !Note.free(card) }]),
-        ...(!Note.is(card) || Note.fixed(card) ? [] : [
+        ...(flat ? [] : [{ id: "note", title: t("dashboard.note.style"), checked: Note.is(card) }]),
+        ...(!Note.is(card) || flat ? [] : [{ id: "pin", title: t("dashboard.note.pinned"), checked: !Note.free(card) }]),
+        ...(!Note.is(card) || Note.fixed(card) || flat ? [] : [
           { id: "paper", title: t("dashboard.note.paper"), children: Object.keys(Note.PAPERS).map((name) => ({ id: "paper:" + name, title: t("dashboard.note.paper." + name), checked: Note.paper(card) === name })) },
           ...(Note.free(card) ? [{ id: "turn", title: t("dashboard.note.straight"), checked: Note.turn(card) === 0 }] : []),
         ]),
         ...(card.type !== "image" ? [] : [{ id: "fit", title: t("dashboard.picture.whole"), checked: !cover(card) }]),
-        ...(Note.free(card) ? [] : [{ id: "place", title: t("dashboard.place"), children: [
+        ...(Note.free(card) || flat ? [] : [{ id: "place", title: t("dashboard.place"), children: [
           { id: "place:0", title: t("dashboard.place.first"), enabled: at > 0 },
           { id: "place:" + String(at - 1), title: t("dashboard.place.before"), enabled: at > 0 },
           { id: "place:" + String(at + 1), title: t("dashboard.place.after"), enabled: at < peers.length - 1 },
         ] }]),
         { id: "tab", title: t("dashboard.moveTo"), children: [
-          { id: "tab:", title: homeName(doc), checked: card.tab === "" },
-          ...doc.tabs.map((item) => ({ id: "tab:" + item.id, title: item.name, checked: card.tab === item.id })),
+          { id: "tab:", title: homeName(doc, place), checked: card.tab === "" },
+          ...tabsOf(doc, place).map((item) => ({ id: "tab:" + item.id, title: item.name, checked: card.tab === item.id })),
           { kind: "separator" },
           { id: "newtab", title: t("dashboard.newTab"), icon: "plus" },
         ] },
+        ...(to === undefined ? [] : [{ id: "fridge:" + to, title: to === GENERAL ? t("dashboard.moveToGeneral") : t("dashboard.moveToFridge", { name: deps.botOf(card).name }), icon: "fridge" }]),
         { id: "name", title: t("dashboard.renameTab"), icon: "edit" },
         ...(versions.length === 0 ? [] : [{ id: "past", title: t("dashboard.past.title"), children: versions.map((item, i) => ({ id: "past:" + String(i), title: deps.when(item.at), detail: item.by })) }]),
         ...((card.type === "todo" || card.type === "list") && card.data.items.some((item) => item.done) ? [{ id: "clear", title: t("dashboard.todo.clear") }] : []),
@@ -455,7 +477,7 @@ module.exports = function createView(deps, own = false) {
         ...(!deps.code.ready(card) ? [] : [{ id: "run", title: t("dashboard.code.now"), icon: "refresh" }]),
         ...(card.type !== "app" ? [] : [{ id: "reload", title: t("dashboard.app.reload"), icon: "refresh" }]),
         ...((card.allowed ?? []).length === 0 ? [] : [{ id: "cut", title: t("dashboard.app.cut"), detail: card.allowed.join(", ") }]),
-        ...(who === null ? [] : [{ id: "ask", title: t("dashboard.ask", { name: who.name }), icon: "refresh" }]),
+        ...(keeper === null ? [] : [{ id: "ask", title: t("dashboard.ask", { name: keeper.name }), icon: "refresh" }]),
         { id: "remove", title: t("dashboard.remove"), icon: "trash", danger: true },
       ],
     });
@@ -479,6 +501,8 @@ module.exports = function createView(deps, own = false) {
       commit((now) => M.byHand(now, id, "image", (data) => ({ ...data, fit: cover(card) ? "contain" : "cover" }), Date.now(), false));
     } else if (what === "tab") {
       commit((now) => M.patch(now, id, { tab: value, arranged: true }));
+    } else if (what === "fridge") {
+      commit((now) => M.patch(now, id, { in: value, tab: "", arranged: true }));
     } else if (what === "name") {
       startNaming({ title: id }, card.title);
     } else if (what === "past") {
@@ -486,7 +510,7 @@ module.exports = function createView(deps, own = false) {
     } else if (what === "clear") {
       commit((now) => M.byHand(now, id, card.type, M.clearDone, Date.now()));
     } else if (what === "newtab") {
-      startNaming({ card: id }, "");
+      startNaming({ card: id, place }, "");
     } else if (what === "reload") {
       deps.apps.reload(id);
     } else if (what === "cut") {
@@ -526,13 +550,13 @@ module.exports = function createView(deps, own = false) {
           return M.patch(doc, what.title, { title: name.slice(0, 80), named: true });
         }
         if (what.id === "") {
-          return { ...doc, home: name.slice(0, 32) };
+          return M.nameHome(doc, what.place, name.slice(0, 32));
         }
         if (what.id !== undefined) {
           return { ...doc, tabs: doc.tabs.map((item) => (item.id === what.id ? { ...item, name: name.slice(0, 32) } : item)) };
         }
-        const [next, id] = M.tab(doc, name);
-        tab = id;
+        const [next, id] = M.tab(doc, name, what.place);
+        tab = who === what.place ? id : tab;
         return what.card === undefined ? next : M.patch(next, what.card, { tab: id, arranged: true });
       });
     }
@@ -547,7 +571,7 @@ module.exports = function createView(deps, own = false) {
     const shown = tabsOf(doc);
     const at = shown.indexOf(now);
     const here = deps.project();
-    const away = doc.tabs.filter((item) => !shown.includes(item) && item.project !== undefined && item.project.id !== here?.id);
+    const away = doc.tabs.filter((item) => M.tabOwner(item) === who && !shown.includes(item) && item.project !== undefined && item.project.id !== here?.id);
     const only = now?.project ?? here;
     const cards = cardsOf(doc, id);
     const picked = await deps.menu({ anchorKey: pre + "dash-tab-menu", items: [
@@ -557,20 +581,23 @@ module.exports = function createView(deps, own = false) {
       ...(cards.every(Note.is) ? [] : [{ id: "peel", title: t("dashboard.note.all") }]),
       ...(cards.some(Note.is) ? [{ id: "back", title: t("dashboard.note.none") }] : []),
       { kind: "separator" },
-      { id: "rename", title: t("dashboard.renameTab"), icon: "edit" },
+      ...(strip(doc).length < 2 ? [] : [{ id: "rename", title: t("dashboard.renameTab"), icon: "edit" }]),
       ...(at > 0 ? [{ id: "move:-1", title: t("dashboard.tab.before") }] : []),
       ...(at >= 0 && at < shown.length - 1 ? [{ id: "move:1", title: t("dashboard.tab.after") }] : []),
       ...(now === undefined || only === null ? [] : [{ id: "project", title: t("dashboard.tab.project", { name: only.name }), checked: now.project !== undefined }]),
       ...(now === undefined || deps.sidebar !== true ? [] : [{ id: "quiet", title: t("dashboard.tab.sidebar"), checked: now.quiet !== true }]),
       ...(away.length === 0 ? [] : [{ id: "away", title: t("dashboard.tab.away"), children: away.map((item) => ({ id: "away:" + item.id, title: item.name, detail: item.project.name })) }]),
       ...(gone.length === 0 ? [] : [{ id: "gone", title: t("dashboard.gone"), children: gone.map((item, i) => ({ id: "gone:" + String(i), title: item.card.title, detail: deps.when(item.at) + " · " + item.by })) }]),
-      ...(id === "" ? [] : [{ id: "delete", title: t("dashboard.deleteTab"), icon: "trash", danger: true, detail: t("dashboard.deleteTab.detail") }]),
+      ...(together === null ? [] : [{ id: "together", title: t("dashboard.together") }]),
+      ...(id === "" || strip(doc).length < 2 ? [] : [{ id: "delete", title: t("dashboard.deleteTab"), icon: "trash", danger: true, detail: t("dashboard.deleteTab.detail") }]),
     ] });
     if (picked === "paste" || picked === "file") {
-      deps.addPicture(picked, tab);
+      deps.addPicture(picked, tab, who);
+    } else if (picked === "together") {
+      together();
     } else if (picked === "new") {
       commit((next) => {
-        const [written, card] = M.write(next, { type: "todo", title: t("dashboard.note.new"), w: 4, h: 5, tab: now?.name, data: { items: [] } }, { main: true, bots: [] }, Date.now());
+        const [written, card] = M.write(next, { type: "todo", title: t("dashboard.note.new"), w: 4, h: 5, tab: now?.name, data: { items: [] } }, { main: true, bots: [], in: who }, Date.now());
         const cols = M.columns(frame.width);
         const wide = M.span(4, cols) * ((frame.width + M.GAP) / cols) - M.GAP;
         return Note.put(written, card.id, { left: (frame.width - wide) / 2, top: 24, width: wide }, cols, frame.width);
@@ -580,7 +607,7 @@ module.exports = function createView(deps, own = false) {
     } else if (picked === "back") {
       commit((next) => Note.back(next, cards.map((card) => card.id)));
     } else if (picked === "rename") {
-      startNaming({ id }, now?.name ?? homeName(doc));
+      startNaming({ id, place: who }, now?.name ?? homeName(doc));
     } else if (picked === "delete") {
       tab = "";
       commit((doc) => M.removeTab(doc, id));
@@ -601,12 +628,32 @@ module.exports = function createView(deps, own = false) {
 
   const tool = (key, icon, label, onPress, more) => ui.iconButton({ key, icon, label, help: label, variant: "ghost-muted", size: "small", onPress, ...more });
 
+  /** The tabs of the page: this Fridge's, and the other half's when it is General. */
+  function strip(doc) {
+    const own = [...(homeOf(doc) ? [{ id: HOME, name: homeName(doc), count: cardsOf(doc, "").length }] : []), ...tabsOf(doc).map((item) => ({ id: item.id, name: item.name, count: cardsOf(doc, item.id).length }))];
+    const others = beside.map((item) => ({ ...item, id: "@:" + item.id }));
+    return deps.pre === undefined ? [...others, ...own] : [...own, ...others]; // the user's own boards always go first
+  }
+
+  /** A new tab. In General it is one of the user's own boards when there is where to keep it. */
+  function addTab() {
+    const mine = own || who !== GENERAL ? null : deps.mine?.() ?? null;
+    if (mine !== null) {
+      side = "mine";
+      mine.add();
+      redraw();
+      return;
+    }
+    who = who === ALL ? GENERAL : who;
+    startNaming({ place: who }, "");
+  }
+
   function top(doc, width) {
-    const count = (id) => String(cardsOf(doc, id).length);
+    const tabs = strip(doc);
     if (frame.full !== null && width < frame.full - 120) {
       frame.full = null;
     }
-    const strip = naming !== null && naming.title === undefined
+    const bar = naming !== null && naming.title === undefined
       ? ui.row({ key: "naming", grow: 1, w: 0, gap: 6, align: "center" }, [
         ui.box({ key: "box", w: Math.min(220, width - 130) }, [ui.field({ key: pre + "dash-name", editor: field, w: "full", placeholder: t("dashboard.tabName"), onSubmit: finishNaming })]),
         ui.button({ key: "ok", text: t("dashboard.save"), size: "small", variant: "secondary", onPress: finishNaming }),
@@ -615,23 +662,33 @@ module.exports = function createView(deps, own = false) {
           redraw();
         }),
       ])
+      : who === ALL ? ui.row({ key: "all-bots", grow: 1, w: 0, gap: 4, align: "center" }, [
+        ui.text(t("dashboard.together"), { key: "t", size: 12, weight: "medium", color: "text-base", noWrap: true, truncate: true }),
+        tool("back", "xmark-small", t("dashboard.cancel"), () => look(GENERAL)),
+      ])
       : ui.row({ key: "strip", grow: 1, w: 0, gap: 4, align: "center" }, [
-        ui.box({ key: "tabs", shrink: true, minW: 0, scrollX: true }, [ui.tabs({
+        // One alone needs no name: it is the whole Fridge.
+        ...(tabs.length < 2 ? [] : [ui.box({ key: "tabs", shrink: true, minW: 0, scrollX: true }, [ui.tabs({
           key: "t", size: "small", value: tab === "" ? HOME : tab,
-          items: [...(homeOf(doc) ? [{ id: HOME, label: homeName(doc), badge: count("") }] : []), ...tabsOf(doc).map((item) => ({ id: item.id, label: item.name, badge: count(item.id) }))],
+          items: tabs.map((item) => ({ id: item.id, label: item.name, badge: String(item.count) })),
           onChange: (event) => {
+            const other = tabs.find((item) => item.id === event.value && item.press !== undefined);
+            if (other !== undefined) {
+              other.press();
+              return;
+            }
             tab = isHome(event.value) ? "" : event.value;
             chosen = true;
             redraw();
           },
-        })]),
+        })])]),
         tool(pre + "dash-tab-menu", "outline-dots", t("dashboard.tabOptions"), () => pageMenu(tab), { menuTrigger: true }),
-        tool("add", "plus", t("dashboard.newTab"), () => startNaming({}, "")),
+        tool("add", "plus", t("dashboard.newTab"), addTab),
       ]);
-    const old = deps.askable(cardsOf(doc, tab));
+    const old = deps.askable(who === ALL ? doc.cards : cardsOf(doc, tab));
     const waiting = old.filter((card) => deps.asking(card)).length;
     return ui.row({ key: "top", w: "full", h: 32, gap: 8, align: "center" }, [
-      strip,
+      bar,
       ...(old.length === 0 ? [] : [waiting === old.length
         ? ui.box({ key: "waiting", w: 24, h: 24, center: true, help: t("dashboard.asking") }, [ui.box({ key: "turn", w: 14, h: 14, loop: "spin:1.4" }, [ui.icon("refresh", { key: "i", size: 14, color: "accent" })])])
         : tool("all", "refresh", t("dashboard.askAll", { count: old.length - waiting }), () => deps.askAll(old.map((card) => card.id)))]),
@@ -647,9 +704,10 @@ module.exports = function createView(deps, own = false) {
 
   // ---------------------------------------------------------------- whose cards
 
-  /** Opens a tab, also one of another project. */
+  /** Opens one of General's tabs, also one of another project. */
   function show(id) {
-    who = "";
+    who = GENERAL;
+    picked = true;
     tab = id;
     chosen = true;
     visiting = id;
@@ -659,39 +717,36 @@ module.exports = function createView(deps, own = false) {
   function look(id) {
     who = id;
     picked = true;
-    if (id === MINE) {
-      redraw();
-      return;
-    }
+    side = "";
     const doc = deps.doc();
-    // A bot whose cards are all in other tabs opens on the first of them.
-    if (cardsOf(doc, tab).length === 0) {
-      tab = ["", ...doc.tabs.map((item) => item.id)].find((item) => cardsOf(doc, item).length > 0) ?? "";
+    // One whose cards are all in other tabs opens on the first of them.
+    if (!tabsOf(doc).some((item) => item.id === tab) || cardsOf(doc, tab).length === 0) {
+      tab = ["", ...tabsOf(doc).map((item) => item.id)].find((item) => cardsOf(doc, item).length > 0) ?? "";
     }
     redraw();
   }
 
   const small = (bot) => deps.face(bot);
 
-  /** The user's own boards when Fridge is on, every bot, then each one. With one bot and nothing else there is nothing to choose. */
+  /** General, then each bot. Without bots there is nothing to choose. */
   function people(view, doc, width) {
     const all = deps.bots();
     const mine = deps.mine?.() ?? null;
-    if (all.length < 2 && mine === null) {
+    if (all.length === 0) {
       return null;
     }
-    const lone = all.length === 1; // the only bot is every bot
-    const everyone = t(mine === null ? "dashboard.everyone" : "dashboard.everyBot");
+    const general = t("dashboard.home");
     const count = {};
     for (const card of doc.cards) {
-      const id = deps.botOf(card)?.id;
+      const id = M.fridge(card);
       count[id] = (count[id] ?? 0) + 1;
     }
+    const shared = (count[GENERAL] ?? 0) + (mine?.count() ?? 0);
     // Those that fit, and the rest in a menu. When not all do, the ones with cards go first.
     const wide = (bot) => 16 + 24 + Math.min(NAME, bot.name.length * 7) + (count[bot.id] === undefined ? 0 : 8 + String(count[bot.id]).length * 7) + 2;
-    let room = width - 48 - (lone ? 0 : everyone.length * 7) - (mine === null ? 0 : 60 + t("dashboard.mine").length * 7);
-    let shown = lone ? [] : all;
-    if (!lone && all.reduce((sum, bot) => sum + wide(bot), 0) > room) {
+    let room = width - 60 - general.length * 7;
+    let shown = all;
+    if (all.reduce((sum, bot) => sum + wide(bot), 0) > room) {
       const order = [...all.filter((bot) => count[bot.id] !== undefined), ...all.filter((bot) => count[bot.id] === undefined)];
       const chosen = all.find((bot) => bot.id === who);
       room -= 60 + (chosen === undefined ? 0 : wide(chosen));
@@ -705,8 +760,8 @@ module.exports = function createView(deps, own = false) {
         return !full;
       });
     }
-    const out = lone ? [] : all.filter((bot) => !shown.includes(bot));
-    const version = [who, deps.look(), mine === null ? "" : mine.count(), doc.cards.length, shown.length, ...all.map((bot) => [bot.id, bot.name, bot.avatarId, bot.material, bot.color, count[bot.id] ?? 0].join(","))].join("|");
+    const out = all.filter((bot) => !shown.includes(bot));
+    const version = [who, deps.look(), shared, shown.length, ...all.map((bot) => [bot.id, bot.name, bot.avatarId, bot.material, bot.color, count[bot.id] ?? 0].join(","))].join("|");
     const chip = (id, name, face, n) => ui.row({
       key: "p:" + id, h: 28, px: 8, gap: 6, radius: 8, align: "center", shrink: false, role: "tab", selected: who === id, focusable: true, label: name,
       fill: who === id ? "surface-2" : undefined, border: who === id ? "border-base" : undefined, hover: "surface-hover", onPress: () => look(id),
@@ -716,8 +771,7 @@ module.exports = function createView(deps, own = false) {
       ...(n === 0 ? [] : [ui.text(String(n), { key: "c", size: 11, color: "text-weak" })]),
     ]);
     return deps.memo(view, "dash:people", version, () => ui.row({ key: "people", w: "full", gap: 2, align: "center", clip: true, role: "group", label: t("dashboard.whose") }, [
-      ...(mine === null ? [] : [chip(MINE, t("dashboard.mine"), ui.icon("fridge", { key: "i", size: 14, color: who === MINE ? "text-strong" : "text-weak" }), mine.count())]),
-      lone ? chip("", all[0].name, small(all[0]), doc.cards.length) : chip("", everyone, null, doc.cards.length),
+      chip(GENERAL, general, ui.icon("fridge", { key: "i", size: 14, color: who === GENERAL ? "text-strong" : "text-weak" }), shared),
       ...shown.map((bot) => chip(bot.id, bot.name, small(bot), count[bot.id] ?? 0)),
       ...(out.length === 0 ? [] : [ui.button({ key: "dash-people", text: "+" + String(out.length), help: t("dashboard.moreBots"), size: "small", variant: "ghost", menuTrigger: true, onPress: async () => {
         const entry = (bot) => ({ id: bot.id, title: bot.name, detail: count[bot.id] === undefined ? undefined : String(count[bot.id]) });
@@ -753,7 +807,7 @@ module.exports = function createView(deps, own = false) {
   function cardNode(view, card, width, height, sheet = null) {
     const id = card.id;
     const asking = deps.asking(card);
-    const who = deps.keeper(card);
+    const keeper = deps.keeper(card);
     const w = Math.floor(width - PAD * 2);
     const live = card.type === "countdown" ? Math.floor(Date.now() / 60000) : card.type === "calendar" ? Math.floor(Date.now() / 3600000) : card.type === "todo" || card.type === "list" ? [card.data.items.map((item) => (item.done ? 1 : 0)).join(""), card.touched ?? 0, writing?.id === id ? String(writing.index) + "+" + String(line.Version()) : ""].join(":")
       : card.type === "text" ? [card.touched ?? 0, writing?.id === id ? "+" + String(long.Version()) : ""].join(":")
@@ -770,22 +824,23 @@ module.exports = function createView(deps, own = false) {
     const stale = M.stale(card, Date.now());
     const age = stale ? agoOf(Date.now() - card.updated) : "";
     const renaming = naming?.title === id;
-    const version = [live, renaming ? "name" + String(field.Version()) : "", wants ? 1 : 0, wrong === null ? "" : wrong.text, card.approved === true ? card.update.every ?? 0 : "", card.updated, card.title, card.type, w, h, asking ? 1 : failed ? 2 : 0, age, card.how ?? "", deps.nameOf(card), who?.name ?? "", deps.look(), sheet ?? "", Note.free(card) ? 1 : 0, card.type === "image" ? deps.pictures.version(card.data.file) + String(card.data.fit) : "", card.type === "betterui" ? deps.betterui.version(card) : card.type === "app" ? deps.apps.version(card) : ""].join("|");
+    const flat = who === ALL; // only to look at: each card is arranged in its own Fridge
+    const version = [flat ? 1 : 0, live, renaming ? "name" + String(field.Version()) : "", wants ? 1 : 0, wrong === null ? "" : wrong.text, card.approved === true ? card.update.every ?? 0 : "", card.updated, card.title, card.type, w, h, asking ? 1 : failed ? 2 : 0, age, card.how ?? "", deps.nameOf(card), keeper?.name ?? "", deps.look(), sheet ?? "", Note.free(card) ? 1 : 0, card.type === "image" ? deps.pictures.version(card.data.file) + String(card.data.fit) : "", card.type === "betterui" ? deps.betterui.version(card) : card.type === "app" ? deps.apps.version(card) : ""].join("|");
     return deps.memo(view, pre + "dash:" + id, version, () => Paper.ink(sheet !== null && sheet !== "theme", () => {
       const about = card.title + "\n" + t("dashboard.updated", { when: deps.when(card.updated), name: deps.nameOf(card) }) + (card.how ? "\n" + t("dashboard.source", { how: card.how }) : "") + (deps.code.ready(card) && card.update.every !== undefined ? "\n" + t("dashboard.code.every", { every: deps.every(card.update.every) }) : "");
       const move = (event) => drag(id, "move", event);
       const paper = sheet === "theme" ? null : sheet;
-      const stuck = sheet !== null && !Note.free(card); // pinned: nothing drags it
+      const stuck = flat || (sheet !== null && !Note.free(card)); // pinned: nothing drags it
       const skin = paper === null ? { radius: 12, fill: deps.isDark() ? "surface-1" : "bg-base", border: sheet === null ? "border-weak" : "border-base", clip: 12 } : { radius: 4, fill: Note.PAPERS[paper], clip: 4, onDrag: stuck ? undefined : move };
       const photo = paper !== null && card.type === "image";
       const hidden = [
         tool(pre + "dash-menu:" + id, "outline-dots", t("dashboard.options"), () => menu(id), { menuTrigger: true }),
         asking || failed ? null : deps.code.ready(card) ? tool("ask", "refresh", t("dashboard.code.now"), () => deps.code.run(id))
-          : who === null ? null : tool("ask", "refresh", t("dashboard.ask", { name: who.name }), () => deps.ask(id)),
+          : keeper === null ? null : tool("ask", "refresh", t("dashboard.ask", { name: keeper.name }), () => deps.ask(id)),
       ].filter((node) => node !== null);
       const state = asking
         ? ui.box({ key: "asking", w: 20, h: 20, center: true, help: t("dashboard.asking") }, [ui.box({ key: "turn", w: 14, h: 14, loop: "spin:1.4" }, [ui.icon("refresh", { key: "i", size: 14, color: "accent" })])])
-        : failed ? ui.box({ key: "failed", w: 20, h: 20, center: true, radius: 5, hover: "surface-hover", role: "button", focusable: true, label: t("dashboard.missed", { name: who?.name ?? "" }), help: t("dashboard.missed", { name: who?.name ?? "" }), onPress: () => deps.ask(id) }, [ui.icon("refresh", { key: "i", size: 14, color: "status-warning" })]) : null;
+        : failed ? ui.box({ key: "failed", w: 20, h: 20, center: true, radius: 5, hover: "surface-hover", role: "button", focusable: true, label: t("dashboard.missed", { name: keeper?.name ?? "" }), help: t("dashboard.missed", { name: keeper?.name ?? "" }), onPress: () => deps.ask(id) }, [ui.icon("refresh", { key: "i", size: 14, color: "status-warning" })]) : null;
       // Those that only show under the pointer lie over the end of the title instead of keeping room from it.
       const order = (nodes) => (photo ? [nodes[2], nodes[0]] : nodes); // the caption of a photo goes under it
       return ui.box({ key: "in", w: "full", h: "full", hoverGroup: true, ...skin }, [
@@ -808,7 +863,7 @@ module.exports = function createView(deps, own = false) {
             stale ? ui.text(age, { key: "age", size: 11, color: "status-warning", noWrap: true, shrink: false, help: t("dashboard.stale", { when: deps.when(card.updated) }) }) : null,
             notice !== null && !strip ? ui.box({ key: "notice", w: 20, h: 20, center: true, shrink: false, radius: 5, hover: "surface-hover", role: "button", focusable: true, label: notice.label, help: notice.text + "\n" + notice.label, onPress: notice.press }, [ui.icon(notice.icon, { key: "i", size: 14, color: notice.color })]) : null,
             state,
-            sheet === null ? null : ui.box({ key: "pin", w: 24, h: 24, center: true, shrink: false, radius: 6, hover: "surface-hover", cursor: "pointer", role: "button", focusable: true, label: t(stuck ? "dashboard.note.unpin" : "dashboard.note.pin"), help: t(stuck ? "dashboard.note.unpin" : "dashboard.note.pin"), onPress: () => commit((now) => (stuck ? loosen(now, id) : pin(now, id))) }, [
+            sheet === null || flat ? null : ui.box({ key: "pin", w: 24, h: 24, center: true, shrink: false, radius: 6, hover: "surface-hover", cursor: "pointer", role: "button", focusable: true, label: t(stuck ? "dashboard.note.unpin" : "dashboard.note.pin"), help: t(stuck ? "dashboard.note.unpin" : "dashboard.note.pin"), onPress: () => commit((now) => (stuck ? loosen(now, id) : pin(now, id))) }, [
               ui.icon(stuck ? "pin-filled" : "pin", { key: "i", size: 18, color: stuck ? "accent" : "text-base" }),
             ]),
           ].filter((node) => node !== null)),
@@ -819,7 +874,7 @@ module.exports = function createView(deps, own = false) {
           ]) : null,
           ui.box({ key: "content", w, h: photo ? h - 4 : h, clip: true }, [BODY[card.type]?.(card, w, photo ? h - 4 : h) ?? ui.text(t("dashboard.unknown"), { key: "u", size: 12, color: "text-weak", wrap: true })]),
         ].filter((node) => photo || node !== null))),
-        ui.box({ key: "corner", pin: { right: 0, bottom: 0 }, w: 20, h: 20, cursor: "nwse-resize", revealOnHover: true, help: t("dashboard.resize"), onDrag: (event) => drag(id, "size", event) }, [
+        flat ? null : ui.box({ key: "corner", pin: { right: 0, bottom: 0 }, w: 20, h: 20, cursor: "nwse-resize", revealOnHover: true, help: t("dashboard.resize"), onDrag: (event) => drag(id, "size", event) }, [
           ui.canvas({ key: "c", w: 20, h: 20, viewBox: [20, 20], shapes: [{ kind: "polyline", points: [[14, 8], [14, 14], [8, 14]], color: "text-weaker", width: 1.5, cap: "round", join: "round" }] }),
         ]),
         sheet === null || stuck || Note.fixed(card) ? null : ui.box({ key: "turner", pin: { left: 0, bottom: 0 }, w: 36, h: 36, cursor: "grab", revealOnHover: true, help: t("dashboard.note.turn"), onPress: twice("turn:" + id, null, () => commit((now) => Note.change(now, id, { turn: 0 }))), onDrag: (event) => drag(id, "turn", event) }, [ui.box({ key: "mark", pin: { left: 3, bottom: 3 }, w: 22, h: 22 }, [ui.canvas({ key: "c", w: 22, h: 22, viewBox: [22, 22], shapes: TURN })])]),
@@ -829,12 +884,13 @@ module.exports = function createView(deps, own = false) {
 
   function empty() {
     const mine = deps.bots().find((item) => item.id === who);
+    const shared = mine === undefined && deps.bots().length > 0; // General, which a bot fills only when asked
     const bot = mine ?? deps.mainBot() ?? deps.here?.() ?? null;
     return ui.col({ key: "empty", w: "full", py: 60, gap: 10, center: true }, [
       ui.icon(deps.icon ?? "dashboard", { key: "i", size: 28, color: "text-weaker" }),
-      ui.text(tab === "" && mine !== undefined ? t("dashboard.emptyBot", { name: mine.name }) : t(tab === "" ? "dashboard.empty" : "dashboard.emptyTab"), { key: "t", size: 14, weight: "medium", color: "text-strong" }),
-      ui.text(t("dashboard.empty.detail"), { key: "d", size: 12, color: "text-weak", wrap: true, maxW: 380, textAlign: "center" }),
-      ...(bot === null || tab !== "" ? [] : [ui.button({ key: "start", text: t("dashboard.start", { name: bot.name }), variant: "secondary", onPress: () => deps.start(bot) })]),
+      ui.text(tab !== "" ? t("dashboard.emptyTab") : mine !== undefined ? t("dashboard.emptyBot", { name: mine.name }) : t(shared ? "dashboard.emptyGeneral" : "dashboard.empty"), { key: "t", size: 14, weight: "medium", color: "text-strong" }),
+      ui.text(mine !== undefined ? t("dashboard.emptyBot.detail", { name: mine.name }) : t(shared ? "dashboard.emptyGeneral.detail" : "dashboard.empty.detail"), { key: "d", size: 12, color: "text-weak", wrap: true, maxW: 380, textAlign: "center" }),
+      ...(bot === null || tab !== "" || shared ? [] : [ui.button({ key: "start", text: t("dashboard.start", { name: bot.name }), variant: "secondary", onPress: () => deps.start(bot) })]),
     ]);
   }
 
@@ -845,19 +901,39 @@ module.exports = function createView(deps, own = false) {
       const mine = own ? null : deps.mine?.() ?? null;
       if (own) {
         who = props.bot;
-      } else if (mine !== null && !picked && doc.cards.length === 0 && mine.count() > 0) {
-        who = MINE;
+      } else if (who !== ALL && !all.some((bot) => bot.id === who)) {
+        who = GENERAL;
       }
-      if (who === MINE && mine !== null) {
-        return mine.draw(view, { ...props, bar: people(view, doc, Math.max(200, (props.width ?? 700) - PAGE * 2)) });
+      if (!own && !picked && all.length > 0) {
+        // Until the user chooses, it opens where there are cards: General, then the bots'. With none, where one can be asked for.
+        const busy = (mine?.count() ?? 0) > 0 ? GENERAL : [GENERAL, ...all.map((bot) => bot.id)].find((id) => doc.cards.some((card) => M.fridge(card) === id));
+        who = busy ?? (mine === null ? deps.mainBot().id : GENERAL);
+        picked = busy !== undefined;
       }
-      if (!own && who !== "" && (all.length < 2 || !all.some((bot) => bot.id === who))) {
-        who = "";
+      if (props.beside !== undefined) {
+        ({ beside, together } = props);
+      } else {
+        together = own || all.length < 2 ? null : () => look(ALL);
+        beside = [];
+      }
+      if (who === GENERAL && mine !== null) {
+        const pages = generalPages(doc);
+        if (side === "" || pages.length === 0) {
+          side = mine.count() === 0 && pages.some((item) => item.count > 0) ? "bots" : "mine";
+        }
+        if (side === "mine") {
+          return mine.draw(view, { ...props, beside: pages, together, bar: people(view, doc, Math.max(200, (props.width ?? 700) - PAGE * 2)) });
+        }
+        beside = mine.pages().map((item) => ({ ...item, press: () => {
+          side = "mine";
+          mine.show(item.id);
+          redraw();
+        } }));
       }
       if (tab !== "" && !tabsOf(doc).some((item) => item.id === tab)) {
         tab = "";
       }
-      if (tab === "" && !homeOf(doc)) {
+      if (tab === "" && who !== ALL && !homeOf(doc)) {
         tab = tabsOf(doc).find((item) => cardsOf(doc, item.id).length > 0)?.id ?? "";
       }
       // An empty first page would hide the cards of the others until the user looks for them.
@@ -872,7 +948,7 @@ module.exports = function createView(deps, own = false) {
       frame.width = width;
       const cols = M.columns(width);
       const cell = (width - (cols - 1) * M.GAP) / cols;
-      const cards = cardsOf(doc, tab);
+      const cards = who === ALL ? everyCard(doc) : cardsOf(doc, tab);
       tick(cards);
       const moving = held !== null && held.moved ? held : null;
       let shown = laid(cards);
@@ -950,11 +1026,16 @@ module.exports = function createView(deps, own = false) {
         ]),
       ]);
     },
-    /** Whose cards to show: a bot's id, or "" for everybody's. */
+    /** Whose Fridge to show: a bot's id, or GENERAL. */
     look, show,
+    /** In General, the boards of the Fridge plugin. */
+    ownBoards() {
+      side = "mine";
+      redraw();
+    },
     /** Asks for the name of a new tab. */
-    add: () => startNaming({}, ""),
+    add: addTab,
     fieldVersion: () => (field === null ? 0 : field.Version()) + (line === null ? 0 : line.Version()) + (long === null ? 0 : long.Version()),
   };
 };
-module.exports.MINE = MINE;
+module.exports.GENERAL = GENERAL;

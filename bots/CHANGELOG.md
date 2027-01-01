@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.24.0 - 2027-01-01
+
+- **Each bot has a Fridge of its own.** Its tabs are only its own: renaming or deleting one no longer changes another bot's page. A bot's first card always goes to its Fridge.
+- **General** is the Fridge of no bot. Move a card there from its menu, or ask for it in the chat; its bot still keeps it up to date. With the Fridge plugin, your own boards are General's tabs.
+- **Your cards are shared out by themselves:** each goes to the Fridge of the bot that made it, as it was. A tab that several bots used becomes one for each.
+- The Fridge of a bot you delete goes to General, in a tab with its name.
+- The sidebar lists General and the bots with cards. Every bot's cards on one page are now in the menu of the tabs, only to look at.
+- One tab alone is not drawn: it is the whole Fridge.
+
 ## 0.23.0 - 2026-12-31
 
 - **Fixed:** a call opened by the bot in the session panel could land in your own browser; the bot is now told to use OpenCode's pane.

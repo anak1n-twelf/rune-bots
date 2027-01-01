@@ -128,6 +128,8 @@ subagent that keeps the work out of it, and **Run now** tests it on the spot.
 Ask a bot to keep something in view (*"put this month's sales on my fridge"*) and it adds a card: a number with its trend,
 a chart, a table, a to-do, a calendar, a picture or a small page of its own. Open it from under the bots in the sidebar.
 
+- **One for each bot,** with its own tabs, and **General**, where you bring the cards you want together. Its bot still keeps
+  each card up to date.
 - **Notes:** any card can look like a paper note, pinned to the grid or loose and turned as you like.
 - **Yours to edit:** add, change, cross off and delete lines right on the card.
 - **Cards that update themselves** run code you review and allow once, with only the files, sites and commands it lists.

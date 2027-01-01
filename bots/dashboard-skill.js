@@ -34,8 +34,9 @@ const WORDS = {
   read: "bots_dashboard_read", write: "bots_dashboard_write", skill: "bots-dashboard",
   learn: "For a new dashboard load the bots-dashboard skill first.", all: "The bots-dashboard skill has them all.", where: "the bots-dashboard skill",
   reads: "Read your page in the user's Fridge (their dashboard): its tabs", writes: "Put cards on your page in the user's Fridge (their dashboard)", named: "Tab name, made if new. Empty: the first page.",
+  general: "true: in General, the Fridge of no bot; only when asked. false: back in yours.",
   title: "Dashboard", dashboard: "dashboard", tab: "tab",
-  whose: "\n- The user can look at everybody's cards or only one bot's. Yours are the ones you make: for \"your dashboard\" just add your cards, and for another bot's page let that bot make them.",
+  whose: "\n- Each bot has a Fridge of its own, with its own tabs, and there is one called General. Your cards go to yours: that is what \"my fridge\" means in your chat. Only when the user says General, send \`general: true\`; you still keep that card up to date. For another bot's Fridge let that bot make the cards.",
   routine: "offer the user a routine: only they can create it, so give them the name, the time and the instruction to paste (\"Update my dashboard cards: read each one and follow its how\"). It works while your chat has a tab in OpenCode.",
 };
 

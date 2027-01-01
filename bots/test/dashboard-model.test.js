@@ -70,7 +70,7 @@ test("lists that crossed the host as numbered objects are read as lists", () => 
 test("a tab is made once whatever its case, and removing it keeps its cards", () => {
   let [doc] = put(D.empty(), number("A", { tab: "Ventas" }));
   [doc] = put(doc, number("B", { tab: "ventas" }));
-  assert.deepEqual(doc.tabs, [{ id: "ventas", name: "Ventas" }]);
+  assert.deepEqual(doc.tabs, [{ id: "ventas", name: "Ventas", bot: "nyx" }]);
   const gone = D.removeTab(doc, "ventas");
   assert.deepEqual([gone.tabs.length, gone.cards.map((card) => card.tab)], [0, ["", ""]]);
 });
@@ -81,6 +81,54 @@ test("a document survives being saved; broken text is an empty dashboard", () =>
   for (const text of ["", "{", "[]", undefined, '{"cards":{}}']) {
     assert.deepEqual(D.read(text), D.empty());
   }
+});
+
+const old = (id, tab, bot, name = bot) => ({ id, type: "number", title: id, data: { value: 1 }, tab, w: 3, h: 3, owner: bot === undefined ? { session: "s", name: "Work" } : { bot, name }, updated: 1, created: 1 });
+const where = (doc) => Object.fromEntries(doc.cards.map((card) => [card.id, card.in + "/" + card.tab]));
+
+test("a document of before is shared out: each bot's cards to its own Fridge, with its own tabs", () => {
+  const before = { v: 1, home: "X Growth", tabs: [{ id: "models", name: "Models" }, { id: "hemo", name: "Hemo" }, { id: "sales", name: "Sales" }, { id: "empty", name: "Empty" }], cards: [
+    old("x1", "", "x"), old("x2", "", "x"), old("d1", "models", "d"), old("h1", "hemo", "h", "Hemo"), old("s1", "sales", "x"), old("s2", "sales", "d"), old("s3", "sales"), old("g1", "models", "gone", "Gone"),
+  ] };
+  const doc = D.read(JSON.stringify(before), ["x", "d", "h"]);
+  assert.equal(doc.cards.length, before.cards.length, "none is lost");
+  assert.deepEqual([doc.v, doc.home, doc.homes], [2, undefined, { x: "X Growth" }], "the name goes with whoever had that page alone");
+  const at = where(doc);
+  assert.deepEqual([at.x1, at.d1, at.h1], ["x/", "d/models", "h/"], "a tab called as its bot is its first page");
+  assert.equal(new Set([at.s1, at.s2, at.s3]).size, 3, "a tab of several becomes one for each");
+  assert.deepEqual(doc.tabs.filter((tab) => tab.name === "Sales").map(D.tabOwner).sort(), ["", "d", "x"]);
+  assert.match(at.g1, /^\/./, "a bot that was gone already: General");
+  const again = JSON.stringify(doc);
+  assert.deepEqual(D.read(again, ["x", "d", "h"]), JSON.parse(again), "and only once");
+  assert.deepEqual(where(D.read(JSON.stringify(before))), Object.fromEntries(before.cards.map((card) => [card.id, "undefined/" + card.tab])), "no bots read yet: nothing moves");
+});
+
+test("the Fridge of a deleted bot goes to General, in a tab with its name", () => {
+  const before = D.read(JSON.stringify({ v: 1, tabs: [{ id: "t", name: "T" }], cards: [old("a", "", "x", "Xavi"), old("b", "t", "x", "Xavi"), old("c", "", "d")] }), ["x", "d"]);
+  const doc = D.read(JSON.stringify(before), ["d"]);
+  assert.deepEqual(where(doc), { a: "/xavi", b: "/t", c: "d/" });
+  assert.deepEqual(doc.tabs.map((tab) => [tab.name, D.tabOwner(tab)]), [["T", ""], ["Xavi", ""]]);
+});
+
+test("two Fridges can have a tab with one name, and deleting one leaves its cards in its own", () => {
+  let [doc] = put({ ...D.empty(), v: 2 }, number("A", { tab: "Sales" }));
+  [doc] = put(doc, number("B", { tab: "sales" }), { bot: "ada", name: "Ada", bots: ["nyx", "ada"] });
+  assert.deepEqual(doc.tabs.map((tab) => tab.bot), ["nyx", "ada"]);
+  const gone = D.read(JSON.stringify(D.removeTab(doc, doc.tabs[1].id)), ["nyx", "ada"]);
+  assert.deepEqual(where(gone), { a: "nyx/sales", b: "ada/" });
+});
+
+test("General is only when asked, and its card comes back", () => {
+  let [doc] = put({ ...D.empty(), v: 2 }, number("A", { general: true, tab: "Week" }));
+  assert.deepEqual([doc.cards[0].in, doc.tabs[0].bot], ["", undefined]);
+  [doc] = put(doc, { id: "a", data: { value: 2 } });
+  assert.equal(doc.cards[0].in, "", "an update does not move it");
+  [doc] = put(doc, { id: "a", general: false });
+  assert.deepEqual([doc.cards[0].in, doc.cards[0].tab], ["nyx", ""]);
+  doc = D.patch(doc, "a", { arranged: true });
+  const [kept, , notes] = put(doc, { id: "a", general: true });
+  assert.equal(kept.cards[0].in, "nyx");
+  assert.match(notes.join(), /arranged/);
 });
 
 test("cards fill the first free place", () => {

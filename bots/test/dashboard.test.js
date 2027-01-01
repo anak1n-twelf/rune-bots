@@ -89,8 +89,8 @@ test("with bots it is offered, counted in the sidebar, and drawn", async () => {
   assert.ok(Number.isInteger(h.spec("panel", "dashboard").order), "the app does not load a plugin with a fraction here");
   assert.ok(find(page(h), (n) => n.props.key === "empty")[0]);
   await write(h, { cards: [number("A"), number("B")] });
-  const row = find(h.render("slot", "bots", {}), (n) => n.props.key === "dashboard")[0];
-  assert.ok(find(row, (n) => n.text === "2")[0]);
+  const line = find(h.render("slot", "bots", {}), (n) => n.props.key === "b:nyx")[0];
+  assert.ok(find(line, (n) => n.text === "2")[0], "on its bot's line");
   assert.ok(box(page(h), "a") && box(page(h), "b"));
   h.dispose();
 });
@@ -256,32 +256,62 @@ test("a button writes to the card's bot, marked so that it teaches no memory", a
   h.dispose();
 });
 
-test("everybody's cards, or one bot's: its tabs, its order and its empty page", async () => {
+test("General and one Fridge for each bot: its tabs, its order, and all of them together", async () => {
   const h = await open();
   await write(h, { cards: [number("N1"), number("N2"), number("N3", { tab: "Work" })] });
-  await write(h, { cards: [number("A1"), number("A2")] }, "ses_ada");
+  await write(h, { cards: [number("A1"), number("A2"), number("A3", { tab: "Work" })] }, "ses_ada");
   await write(h, { cards: [number("Loose")] }, "ses_other");
   const chip = (id) => find(page(h), (n) => n.props.key === "p:" + id)[0];
   const ids = () => find(page(h), (n) => String(n.props.key).startsWith("card:")).map((n) => n.props.key.slice(5));
-  const tabs = () => find(page(h), (n) => n.type === "tabs")[0].props.items.map((item) => item.label + ":" + item.badge);
-  assert.deepEqual(ids(), ["n1", "n2", "a1", "a2", "loose"]);
+  const tabs = () => find(page(h), (n) => n.type === "tabs")[0]?.props.items.map((item) => item.label + ":" + item.badge);
+  assert.deepEqual(ids(), ["loose"], "General has what is no bot's");
+  assert.equal(tabs(), undefined, "one page alone needs no tabs");
   chip("ada").props.onPress({});
   assert.deepEqual(ids(), ["a1", "a2"]);
-  assert.equal(tabs().length, 1, "a tab with only other bots' cards is not on its page");
-  // Dragged to the end of its page, a card stays among its bot's cards on everybody's.
+  assert.deepEqual(tabs(), ["ADA:2", "Work:1"]);
   const at = () => find(box(page(h), "a1"), (n) => n.props.key === "title")[0].props.onDrag;
   at()({ phase: "down" });
   at()({ phase: "move", dx: 200, dy: 0 });
   page(h);
   at()({ phase: "up", dx: 330, dy: 0 });
-  assert.deepEqual(saved(h).cards.map((card) => card.id), ["n1", "n2", "n3", "a2", "a1", "loose"]);
-  chip("nyx").props.onPress({});
-  assert.deepEqual(ids(), ["n1", "n2"]);
-  assert.equal(tabs().length, 2);
-  chip("").props.onPress({});
-  assert.equal(ids().length, 5);
+  assert.deepEqual(ids().sort(), ["a1", "a2"]);
+  assert.ok(saved(h).cards.findIndex((card) => card.id === "a2") < saved(h).cards.findIndex((card) => card.id === "a1"));
+  const before = h.store("dashboard");
+  withMenu(h, () => "together");
+  find(page(h), (n) => n.props.key === "dash-tab-menu")[0].props.onPress({});
+  await settle();
+  assert.deepEqual(ids(), ["loose", "n1", "n2", "n3", "a2", "a1", "a3"]);
+  assert.equal(find(box(page(h), "a1"), (n) => typeof n.props.onDrag === "function").length, 0, "there it is only looked at");
+  assert.equal(h.store("dashboard"), before);
+  find(page(h), (n) => n.props.key === "back")[0].props.onPress({});
+  assert.deepEqual(ids(), ["loose"]);
   h.setStore("bots", { nyx: bots().nyx });
-  assert.equal(chip("nyx"), undefined, "with one bot there is nothing to choose");
+  assert.deepEqual(ids(), ["loose"]);
+  assert.deepEqual(tabs(), ["dashboard.home:1", "Work:1", "ADA:2"], "the Fridge of a deleted bot is General's now");
+  h.dispose();
+});
+
+test("a card goes to General from its menu and back, and its bot still keeps it up to date", async () => {
+  const h = await open();
+  await write(h, { cards: [number("A"), number("B")] }, "ses_ada");
+  let pick = "fridge:";
+  withMenu(h, () => pick);
+  const menuOf = async (id) => {
+    find(box(page(h), id), (n) => n.props.key === "dash-menu:" + id)[0].props.onPress({});
+    await settle();
+  };
+  await menuOf("a");
+  assert.equal(saved(h).cards.find((item) => item.id === "a").in, "");
+  assert.equal(box(page(h), "a"), undefined);
+  await write(h, { cards: [{ id: "a", data: { value: 9 } }] }, "ses_ada");
+  const a = saved(h).cards.find((item) => item.id === "a");
+  assert.deepEqual([a.in, a.data.value, a.owner.bot], ["", 9, "ada"]);
+  assert.equal((await read(h, {}, "ses_ada")).cards.find((item) => item.id === "a").fridge, "General");
+  find(page(h), (n) => n.props.key === "p:")[0].props.onPress({});
+  assert.ok(box(page(h), "a"));
+  pick = "fridge:ada";
+  await menuOf("a");
+  assert.equal(saved(h).cards.find((item) => item.id === "a").in, "ada");
   h.dispose();
 });
 
@@ -301,7 +331,8 @@ test("the strip over a bot's chat opens that bot's panel, and its button that bo
   const h = await open({ prefs: { mainBot: "nyx", selected: "ada" } });
   await write(h, { cards: [number("N")] });
   await write(h, { cards: [number("A")] }, "ses_ada");
-  assert.ok(box(page(h), "a") && box(page(h), "n"));
+  find(page(h), (n) => n.props.key === "p:ada")[0].props.onPress({});
+  assert.ok(box(page(h), "a"));
   const strip = h.render("slot", "composerBot", { sessionId: "ses_nyx" });
   find(strip, (n) => typeof n.props.onPress === "function" && /panel/i.test(JSON.stringify([n.props.key, n.props.text, n.props.label])))[0].props.onPress({});
   const panel = h.render("panel", "bots", { sessionId: "ses_nyx", width: 700, height: 800, active: true });
@@ -310,7 +341,7 @@ test("the strip over a bot's chat opens that bot's panel, and its button that bo
   assert.ok(box(inPanel(), "n"), "its own cards inside its panel");
   assert.equal(box(inPanel(), "a"), undefined);
   assert.equal(find(inPanel(), (n) => n.props.key === "p:")[0], undefined, "no choice of bots there");
-  assert.ok(box(page(h), "a") && box(page(h), "n"), "the big page goes on showing everybody's");
+  assert.ok(box(page(h), "a"), "the big page stays where it was");
   find(inPanel(), (n) => n.props.key === "full")[0].props.onPress({});
   assert.ok(box(page(h), "n"));
   assert.equal(box(page(h), "a"), undefined);
@@ -331,8 +362,13 @@ test("forty bots with three hundred cards: the bots that fit, the rest in a menu
   const drawn = () => find(page(h), (n) => String(n.props.key).startsWith("card:")).map((n) => n.props.key);
   const top = drawn();
   assert.ok(top.length < 80, String(top.length));
-  find(page(h), (n) => n.props.key === "page::")[0].props.onScroll({ y: 6000, maxY: 20000 });
-  assert.ok(drawn().some((key) => !top.includes(key)), "further down, other cards");
+  withMenu(h, () => "together");
+  find(page(h), (n) => n.props.key === "dash-tab-menu")[0].props.onPress({});
+  await settle();
+  const first = drawn();
+  assert.ok(first.length < 80, String(first.length));
+  find(page(h), (n) => n.props.key === "page:@all:")[0].props.onScroll({ y: 6000, maxY: 20000 });
+  assert.ok(drawn().some((key) => !first.includes(key)), "further down, other cards");
   const { pack } = require("../dashboard-model");
   const { at } = pack(saved(h).cards, 12);
   const taken = new Set();
@@ -445,6 +481,9 @@ test("a whole page is asked for with one message per bot", async () => {
   const h = await open();
   await write(h, { cards: [number("A", { how: "one" }), number("B", { how: "two" }), number("No source")] });
   await write(h, { cards: [number("C", { how: "three" })] }, "ses_ada");
+  withMenu(h, () => "together");
+  find(page(h), (n) => n.props.key === "dash-tab-menu")[0].props.onPress({});
+  await settle();
   const sent = sending(h);
   find(page(h), (n) => n.props.key === "all")[0].props.onPress({});
   await h.run(3);
@@ -645,36 +684,43 @@ const chips = (h) => find(page(h), (n) => String(n.props.key).startsWith("p:")).
 const press = (h, key) => find(page(h), (n) => n.props.key === key)[0].props.onPress();
 const row = (h) => find(h.render("slot", "bots", {}), (n) => n.props.key === "dashboard")[0];
 
-test("with Fridge there is one page: the user's own boards beside each bot's", async () => {
+test("with Fridge there is one General: the user's own boards, and what the bots put there", async () => {
   const f = lender([card("flight", { tab: "trip" }), card("hotel", { tab: "trip" })]);
   const h = await open({ services: f.services });
-  await write(h, { cards: [number("A")] });
+  await write(h, { cards: [number("A"), number("Shared", { general: true })] });
+  const tabs = () => find(page(h), (n) => n.type === "tabs")[0];
+  const names = () => tabs().props.items.map((item) => item.label + ":" + item.badge);
   find(h.render("slot", "bots", {}), (n) => n.props.key === "dash-fold")[0].props.onPress();
-  assert.equal(find(row(h), (n) => n.props.key === "n")[0].text, "3", "folded, the row counts them all");
-  assert.deepEqual(chips(h).slice(0, 2), ["dashboard.mine", "dashboard.everyBot"]);
-  assert.ok(box(page(h), "a"));
-  press(h, "p:@mine");
+  assert.equal(find(row(h), (n) => n.props.key === "n")[0].text, "4", "folded, the row counts them all");
+  assert.deepEqual(chips(h), ["dashboard.home", "NYX", "ADA"]);
   assert.ok(box(page(h), "flight") && box(page(h), "hotel"), "it opens on the board with cards");
-  assert.equal(box(page(h), "a"), undefined);
-  assert.deepEqual(chips(h).slice(0, 2), ["dashboard.mine", "dashboard.everyBot"], "the way back is still there");
-  press(h, "p:ada");
+  const all = ["F:dashboard.home:0", "Trip:2", "dashboard.fromBots:1"];
+  assert.deepEqual(names(), all);
+  tabs().props.onChange({ value: tabs().props.items[2].id });
+  assert.ok(box(page(h), "shared"));
+  assert.equal(box(page(h), "flight"), undefined);
+  assert.deepEqual(names(), all, "the same row of tabs on both sides");
+  tabs().props.onChange({ value: tabs().props.items[1].id });
+  assert.ok(box(page(h), "flight"));
+  press(h, "p:nyx");
+  assert.ok(box(page(h), "a"));
   assert.equal(box(page(h), "flight"), undefined);
   press(h, "p:");
-  assert.ok(box(page(h), "a"));
+  assert.ok(box(page(h), "flight"));
   h.dispose();
 });
 
-test("the sidebar lists the user's boards and the bots with cards, and the user can fold it", async () => {
+test("the sidebar lists General and the bots with cards, and the user can fold it", async () => {
   const f = lender([card("flight", { tab: "trip" })]);
   const h = await open({ services: f.services });
   await write(h, { cards: [number("A")] }, "ses_ada");
   const side = () => h.render("slot", "bots", {});
   const list = () => find(side(), (n) => String(n.props.key).startsWith("b:")).map((n) => n.props.key);
-  assert.deepEqual(list(), ["b:mine:trip", "b:ada"], "neither an empty first page nor a bot without cards");
+  assert.deepEqual(list(), ["b:general", "b:ada"], "General always, and no bot without cards");
   find(side(), (n) => n.props.key === "b:ada")[0].props.onPress();
   await settle();
   assert.ok(box(page(h), "a"));
-  find(side(), (n) => n.props.key === "b:mine:trip")[0].props.onPress();
+  find(side(), (n) => n.props.key === "b:general")[0].props.onPress();
   await settle();
   assert.ok(box(page(h), "flight"));
   find(side(), (n) => n.props.key === "dash-fold")[0].props.onPress();
@@ -766,7 +812,7 @@ test("Fridge going away takes only the user's boards, and a contract given again
   const f = lender([card("flight")]);
   const h = await open({ services: f.services });
   await write(h, { cards: [number("A")] });
-  press(h, "p:@mine");
+  press(h, "p:");
   f.set("missing");
   assert.ok(box(page(h), "flight"), "a moment is not gone");
   f.set("active");
@@ -774,9 +820,10 @@ test("Fridge going away takes only the user's boards, and a contract given again
   assert.ok(box(page(h), "flight"));
   f.set("missing");
   await h.run(3);
+  assert.equal(box(page(h), "flight"), undefined);
+  press(h, "p:nyx");
   assert.ok(box(page(h), "a"));
-  assert.ok(!chips(h).includes("dashboard.mine"));
-  assert.equal(find(row(h), (n) => n.props.key === "n")[0].text, "1");
+  assert.ok(row(h));
   h.dispose();
 });
 
@@ -798,12 +845,12 @@ test("beside Fridge, chats without a bot are sent to the user's boards, and Frid
   h.dispose();
 });
 
-test("with one bot: the user's boards and that bot, without a choice that says the same", async () => {
+test("with one bot: General and that bot", async () => {
   const f = lender([card("flight")]);
   const h = await open({ services: f.services, bots: { nyx: bot("nyx") } });
   assert.equal(chips(h).length, 2);
-  press(h, "p:");
   await write(h, { cards: [number("A")] });
+  press(h, "p:nyx");
   assert.ok(box(page(h), "a"));
   h.dispose();
 });
@@ -813,7 +860,9 @@ test("a card on another tab is not hidden behind an empty first page", async () 
   assert.equal(find(page(h), (n) => n.props.key === "empty").length, 1);
   await write(h, { cards: [number("A", { tab: "Work" })] });
   assert.ok(box(page(h), "a"));
-  find(page(h), (n) => n.props.key === "t")[0].props.onChange({ value: "home" });
+  await write(h, { cards: [number("B")] });
+  find(page(h), (n) => n.type === "tabs")[0].props.onChange({ value: "~" });
+  assert.ok(box(page(h), "b"));
   assert.equal(box(page(h), "a"), undefined, "the user's choice stays");
   h.dispose();
 });

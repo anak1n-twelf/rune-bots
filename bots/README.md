@@ -169,8 +169,12 @@ when it is on. What you tick in a `todo` stays, and the bot can read it. The plu
   **Review** to read it and see the files, sites and commands it asks for, then allow it once. It runs in Node.js (25 or newer)
   with everything else shut, while OpenCode is open, and uses no model. Any change needs your yes again.
 - **History**, in a card's menu, shows the values it has had.
-- **All** shows every bot's cards; press a bot to see only its own. That page is also the **Fridge** tab of its panel.
-- **With the Fridge plugin**, which lets any chat fill boards, your own appear here too, under **Mine**.
+- **Each bot has a Fridge of its own**, with its own tabs: what you rename or delete in one changes no other. It is also the
+  **Fridge** tab of its panel.
+- **General** is the Fridge of no bot. Bring a card there from its menu (**Move to General**), or tell a bot *"put it in General"*;
+  its bot still keeps it up to date. The Fridge of a bot you delete goes there too, in a tab with its name.
+- **All bots together**, in the menu of the tabs, shows every bot's cards on one page, only to look at.
+- **With the Fridge plugin**, which lets any chat fill boards, your own boards are the tabs of General, beside **From your bots**.
 - Drag a title to move a card and its corner to resize it. Cards go into tabs. Bots keep your arrangement.
 - The refresh button asks the card's own bot for new data, which is a normal turn and uses your model.
 - A bot changes only its own cards; the main bot can change any.

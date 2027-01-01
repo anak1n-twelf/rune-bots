@@ -1,8 +1,10 @@
 // The dashboard's data, with no host in it: what a card may hold, who may change it, and where it goes on the grid.
 // dashboard.js keeps it in the store and gives the bots their tools; dashboard-view.js draws it.
 //
-// The document is { v, home?, tabs: [{ id, name, project?, quiet? }], cards: [card] }: `home` is the name the user gave the
-// first page, `project` the only one a tab is shown in, and `quiet` keeps it off the sidebar. The order of `cards` is the order on the grid. It is saved
+// The document is { v, home?, homes?, tabs: [{ id, name, bot?, project?, quiet? }], cards: [card] }. It holds several Fridges:
+// General and one for each bot. `bot` says whose a tab is, and a card's `in` whose Fridge it is in ("" or none: General),
+// which is not who keeps it up to date (`owner`). `home` is the name the user gave General's first page, `homes` the ones
+// of the bots', `project` the only one a tab is shown in, and `quiet` keeps it off the sidebar. The order of `cards` is the order on the grid. It is saved
 // as one JSON text: the store hands lists back as index-keyed objects, and a card's data is lists inside lists.
 
 const D = {};
@@ -91,7 +93,7 @@ D.empty = () => ({ v: 1, tabs: [], cards: [] });
 const whole = (card) => isObject(card) && typeof card.id === "string" && isObject(card.data) && card.w > 0 && card.h > 0;
 
 /** The saved text as a document. Text that cannot be read is an empty dashboard, never an error on screen. */
-D.read = (text) => {
+D.read = (text, bots = []) => {
   let doc = null;
   try {
     doc = typeof text === "string" && text !== "" ? JSON.parse(text) : null;
@@ -99,18 +101,87 @@ D.read = (text) => {
     // Not a document.
   }
   if (!isObject(doc) || !Array.isArray(doc.cards)) {
-    return D.empty();
+    return bots.length === 0 ? D.empty() : { ...D.empty(), v: 2 };
   }
   const tabs = Array.isArray(doc.tabs) ? doc.tabs.filter((tab) => isObject(tab) && typeof tab.id === "string" && typeof tab.name === "string") : [];
-  const known = new Set(tabs.map((tab) => tab.id));
-  return {
-    v: 1,
+  const known = new Map(tabs.map((tab) => [tab.id, tab.bot]));
+  const made = {
+    v: doc.v === 2 ? 2 : 1,
     ...(typeof doc.home === "string" && doc.home !== "" ? { home: doc.home } : {}),
+    ...(isObject(doc.homes) ? { homes: doc.homes } : {}),
     tabs,
-    cards: doc.cards.filter(whole)
-      .map((card) => (card.tab === "" || known.has(card.tab) ? card : { ...card, tab: "" })),
+    cards: doc.cards.filter(whole).map((card) => {
+      const tab = known.has(card.tab) ? card.tab : "";
+      const place = tab === "" ? card.in : known.get(tab) ?? (doc.v === 2 ? "" : undefined); // a tab says whose it is
+      return tab === card.tab && place === card.in ? card : given({ ...card, tab, in: place });
+    }),
   };
+  // Without bots there is one Fridge, and nothing to share out. None read yet is not the same as none left.
+  return bots.length === 0 ? made : adopt(made.v === 2 ? made : split(made, bots), bots);
 };
+
+/** Whose Fridge a card is in: a bot's id, or "" for General. */
+const fridge = (card) => card.in ?? "";
+D.fridge = fridge;
+/** The same for a tab. */
+D.tabOwner = (tab) => tab.bot ?? "";
+
+/** What the user called the first page of a Fridge, or undefined. */
+D.homeName = (doc, place = "") => (place === "" ? doc.home : Object.hasOwn(doc.homes ?? {}, place) ? doc.homes[place] : undefined);
+D.nameHome = (doc, place, name) => (place === "" ? { ...doc, home: name } : { ...doc, homes: { ...doc.homes, [place]: name } });
+
+/**
+ * A document of before each bot had its own Fridge: the tabs were everybody's, and a bot's page only hid the cards of others.
+ * Each card goes to the Fridge of its bot. A tab two bots used becomes one for each.
+ */
+function split(doc, bots) {
+  const placeOf = (card) => (bots.includes(card.owner?.bot) ? card.owner.bot : "");
+  const taken = new Set(doc.tabs.map((tab) => tab.id));
+  const first = doc.cards.filter((card) => card.tab === "").map(placeOf);
+  const tabs = [];
+  const goes = new Map(); // old tab + Fridge -> new tab
+  for (const tab of doc.tabs) {
+    const inside = doc.cards.filter((card) => card.tab === tab.id);
+    const places = [...new Set(inside.map(placeOf))];
+    for (const [i, place] of (places.length === 0 ? [""] : places).entries()) {
+      // A page called as its bot is that bot's first one.
+      const called = inside.find((card) => placeOf(card) === place)?.owner?.name;
+      if (place !== "" && !first.includes(place) && called?.toLowerCase() === tab.name.toLowerCase()) {
+        goes.set(tab.id + "\n" + place, "");
+        continue;
+      }
+      const id = i === 0 ? tab.id : freeId(tab.id, taken);
+      taken.add(id);
+      goes.set(tab.id + "\n" + place, id);
+      tabs.push(given({ ...tab, id, bot: place === "" ? undefined : place }));
+    }
+  }
+  // The name of the first page was for whoever had it alone.
+  const { home, ...rest } = doc;
+  const alone = first.length > 0 && first[0] !== "" && first.every((place) => place === first[0]) ? first[0] : "";
+  return {
+    ...rest, v: 2, tabs, ...(home === undefined ? {} : alone === "" ? { home } : { homes: { [alone]: home } }),
+    cards: doc.cards.map((card) => ({ ...card, in: placeOf(card), tab: card.tab === "" ? "" : goes.get(card.tab + "\n" + placeOf(card)) })),
+  };
+}
+
+/** The Fridges of bots that are gone go to General: their tabs as they are, and their first page as a tab with the bot's name. */
+function adopt(doc, bots) {
+  const gone = new Set([...doc.tabs.map(D.tabOwner), ...doc.cards.map(fridge)].filter((place) => place !== "" && !bots.includes(place)));
+  let next = doc;
+  for (const place of gone) {
+    next = { ...next, tabs: next.tabs.map((tab) => (tab.bot === place ? given({ ...tab, bot: undefined }) : tab)) };
+    const loose = next.cards.filter((card) => fridge(card) === place && card.tab === "");
+    let id = "";
+    if (loose.length > 0) {
+      const name = D.homeName(doc, place) ?? loose.find((card) => card.owner?.bot === place)?.owner.name ?? place;
+      id = freeId(slug(name), new Set(next.tabs.map((tab) => tab.id)));
+      next = { ...next, tabs: [...next.tabs, { id, name: String(name).slice(0, 32) }] };
+    }
+    next = { ...next, cards: next.cards.map((card) => (fridge(card) === place ? { ...card, in: "", tab: card.tab === "" ? id : card.tab } : card)) };
+  }
+  return next;
+}
 
 /** Saved text that is there but cannot be read, or not all of it: it is put aside before anything is written over it. */
 D.broken = (text) => {
@@ -494,7 +565,7 @@ const DATA = {
 // Keys and tokens by their known shapes. A dashboard is the first thing on screen in a shared one.
 const SECRET = /\b(sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[A-Z0-9]{16}|AIza[A-Za-z0-9_-]{35})/;
 
-const FIELDS = ["id", "type", "title", "tab", "w", "h", "position", "how", "fresh", "data", "edit", "update", "note"];
+const FIELDS = ["id", "type", "title", "general", "tab", "w", "h", "position", "how", "fresh", "data", "edit", "update", "note"];
 D.PAPERS = ["yellow", "pink", "blue", "green", "orange", "white", "theme"];
 
 /** The look of a paper note, as a bot asks for it. Where the user left it stays. */
@@ -758,23 +829,25 @@ function freeId(base, taken) {
   return id;
 }
 
-/** The tab called `name` (any case) and the document with it, made if it was not there. "" is the first page. */
-D.tab = (doc, name) => {
+/** The tab called `name` (any case) in a Fridge and the document with it, made if it was not there. "" is the first page. */
+D.tab = (doc, name, place = "") => {
   const wanted = String(name ?? "").trim().slice(0, 32);
-  if (wanted === "" || wanted.toLowerCase() === doc.home?.toLowerCase()) {
+  if (wanted === "" || wanted.toLowerCase() === D.homeName(doc, place)?.toLowerCase()) {
     return [doc, ""];
   }
-  const found = doc.tabs.find((tab) => tab.id === wanted || tab.name.toLowerCase() === wanted.toLowerCase());
+  const own = doc.tabs.filter((tab) => D.tabOwner(tab) === place);
+  const found = own.find((tab) => tab.id === wanted) ?? own.find((tab) => tab.name.toLowerCase() === wanted.toLowerCase());
   if (found !== undefined) {
     return [doc, found.id];
   }
   const id = freeId(slug(wanted), new Set(doc.tabs.map((tab) => tab.id)));
-  return [{ ...doc, tabs: [...doc.tabs, { id, name: wanted }] }, id];
+  return [{ ...doc, tabs: [...doc.tabs, given({ id, name: wanted, bot: place === "" ? undefined : place })] }, id];
 };
 
 /**
  * Who may change a card: the main bot, any card; a bot or a session, its own, and those whose bot is gone.
- * `caller` is { bot } or { session }, plus `main` and `bots` (the ids that exist).
+ * `caller` is { bot } or { session }, plus `main` and `bots` (the ids that exist). `in` is the Fridge its new cards go to when
+ * that is not its own.
  */
 D.may = (card, caller) => {
   const owner = card.owner ?? {};
@@ -838,21 +911,31 @@ D.write = (doc, sent, caller, now) => {
     notes.push("the user turned this card's code off before: keep it only if they asked for it again");
   }
   let next = doc;
+  let place = old === undefined ? caller.in ?? caller.bot : old.in;
   let { tab, w, h } = old ?? { tab: "", w: DEFAULT_SIZE[type][0], h: DEFAULT_SIZE[type][1] };
-  const placed = args.tab !== undefined || args.w !== undefined || args.h !== undefined || args.position !== undefined;
+  // Back to its own: the Fridge of the bot that keeps it, whoever asks.
+  const wanted = args.general === undefined ? place : args.general === true ? "" : args.general === false ? old?.owner?.bot ?? caller.bot ?? place : bad("general", "must be true or false.");
+  const moves = old !== undefined && (wanted ?? "") !== (place ?? "");
+  const placed = moves || args.tab !== undefined || args.w !== undefined || args.h !== undefined || args.position !== undefined;
   if (old?.arranged === true && placed) {
     // The user put it there. A bot that updates its numbers every hour must not undo that every hour.
     notes.push("place and size kept: the user arranged this card");
   } else {
+    if (moves) {
+      tab = "";
+    }
+    place = wanted;
     if (args.tab !== undefined) {
-      [next, tab] = D.tab(next, text(args.tab, "tab", 32, true));
+      const name = text(args.tab, "tab", 32, true);
+      // A bot that names its page after itself means the first one.
+      [next, tab] = D.tab(next, place !== undefined && place !== "" && place === caller.bot && name?.toLowerCase() === caller.name?.toLowerCase() ? "" : name, place);
     }
     w = args.w === undefined ? w : clamp(Math.round(number(args.w, "w")), D.MIN.w, D.COLS);
     h = args.h === undefined ? h : clamp(Math.round(number(args.h, "h")), D.MIN.h, D.MAX_H);
   }
   const card = given({
     id: old?.id ?? freeId(slug(args.id ?? title), new Set(doc.cards.map((item) => item.id))),
-    type, title, tab, w, h, how, fresh, data, update,
+    type, title, in: place, tab, w, h, how, fresh, data, update,
     // The user's yes, for this code and these permissions only, on this kind of card.
     approved: update !== undefined && old?.type === type && old?.approved === true && old.update !== undefined && D.signature(update) === D.signature(old.update) ? true : undefined,
     refused: old?.refused,
@@ -874,14 +957,14 @@ D.write = (doc, sent, caller, now) => {
 
 D.Bad = Bad;
 
-/** `cards` with one of them at `index` among those of its tab. */
+/** `cards` with one of them at `index` among those of its page. */
 D.place = (cards, id, index, seen = () => true) => {
   const moved = cards.find((card) => card.id === id);
   if (moved === undefined) {
     return cards;
   }
   const rest = cards.filter((card) => card.id !== id);
-  const peers = rest.filter((card) => card.tab === moved.tab && seen(card));
+  const peers = rest.filter((card) => card.tab === moved.tab && fridge(card) === fridge(moved) && seen(card));
   const before = peers[clamp(index, 0, peers.length)];
   // Last among the cards in view is right after the last of them, not after the ones that are not shown.
   const at = before !== undefined ? rest.indexOf(before) : peers.length > 0 ? rest.indexOf(peers[peers.length - 1]) + 1 : rest.length;
@@ -975,7 +1058,10 @@ D.restore = (doc, version) => {
   if (now !== undefined) {
     return D.patch(doc, card.id, { type: card.type, title: card.title, data: card.data, how: card.how, updated: card.updated, touched: Date.now(), ...(card.type === now.type ? {} : { approved: undefined }) });
   }
-  return { ...doc, cards: [...doc.cards, card.tab === "" || doc.tabs.some((tab) => tab.id === card.tab) ? card : { ...card, tab: "" }] };
+  // One removed before each bot had its own Fridge says only who kept it.
+  const tab = doc.tabs.find((item) => item.id === card.tab);
+  const place = tab === undefined ? card.in ?? (doc.v === 2 ? card.owner?.bot : undefined) : tab.bot ?? (doc.v === 2 ? "" : undefined);
+  return { ...doc, cards: [...doc.cards, given({ ...card, in: place, tab: tab?.id ?? "" })] };
 };
 
 D.remove = (doc, id) => ({ ...doc, cards: doc.cards.filter((card) => card.id !== id) });
@@ -986,8 +1072,8 @@ D.projectOf = (session) => {
   return folder === "" ? null : { id: session.projectId && session.projectId !== "global" ? session.projectId : folder, name: folder.split(/[\\/]/).pop() };
 };
 
-/** The pages to offer while `project` ({ id, name } or null) is the one of the open chat: the first, and the tabs of any or of this one. */
-D.boards = (doc, project) => [{ id: "", name: doc.home }, ...doc.tabs.filter((tab) => tab.project === undefined || tab.project.id === project?.id)];
+/** General's pages to offer while `project` ({ id, name } or null) is the one of the open chat: the first, and the tabs of any or of this one. */
+D.boards = (doc, project) => [{ id: "", name: doc.home }, ...doc.tabs.filter((tab) => D.tabOwner(tab) === "" && (tab.project === undefined || tab.project.id === project?.id))];
 
 /** A tab one place before (-1) or after (1) among those in `shown`: the ones out of sight do not count. */
 D.moveTab = (doc, id, step, shown = doc.tabs) => {
@@ -1003,7 +1089,7 @@ D.moveTab = (doc, id, step, shown = doc.tabs) => {
 
 D.patchTab = (doc, id, change) => ({ ...doc, tabs: doc.tabs.map((tab) => (tab.id === id ? given({ ...tab, ...change }) : tab)) });
 
-/** Removes a tab. Its cards go to the first page: only the user removes cards, one by one. */
+/** Removes a tab. Its cards go to the first page of the same Fridge: only the user removes cards, one by one. */
 D.removeTab = (doc, id) => ({
   ...doc,
   tabs: doc.tabs.filter((tab) => tab.id !== id),

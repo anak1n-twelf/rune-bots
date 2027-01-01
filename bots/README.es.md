@@ -332,8 +332,10 @@ BetterUI cuando está activo. Lo que marcas en un `todo` se guarda y el bot pued
   **Revisar** para leerlo y ver qué archivos, webs y comandos pide, y permítelo una vez. Se ejecuta en Node.js (25 o más nuevo)
   con todo lo demás cerrado, mientras OpenCode está abierto, y no gasta modelo. Cualquier cambio necesita otra vez tu permiso.
 - **Historial**, en el menú de la tarjeta, enseña los valores que ha tenido.
-- **Todos** enseña las tarjetas de todos los bots; pulsa un bot para ver solo las suyas. Esa página es también la pestaña **Fridge** de su panel.
-- **Con el plugin Fridge**, que deja que cualquier chat llene tableros, los tuyos salen aquí también, en **Míos**.
+- **Cada bot tiene su propia Fridge**, con sus pestañas: lo que renombras o borras en una no cambia las demás. Es también la pestaña **Fridge** de su panel.
+- **General** es la Fridge que no es de ningún bot. Lleva una tarjeta allí desde su menú (**Mover a General**) o dile a un bot *«ponlo en la General»*; su bot la sigue actualizando. Si borras un bot, su Fridge pasa ahí, en una pestaña con su nombre.
+- **Todos los bots juntos**, en el menú de las pestañas, enseña las tarjetas de todos en una página, solo para mirar.
+- **Con el plugin Fridge**, que deja que cualquier chat llene tableros, los tuyos son las pestañas de General, junto a **De tus bots**.
 - Arrastra el título para mover una tarjeta y su esquina para cambiar el tamaño. Las tarjetas se ordenan en pestañas y
   los bots respetan cómo las dejaste.
 - El botón de actualizar pide datos nuevos al bot de esa tarjeta: es un turno normal y gasta de tu modelo.

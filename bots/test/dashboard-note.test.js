@@ -91,30 +91,36 @@ test("a page of code that draws notes is answered with how to make real ones", a
   h.dispose();
 });
 
-test("a bot's page leaves out the first one when it has nothing there, and its cards keep off another's", async () => {
+test("the name a user gives one bot's page changes no other's, and a bot's first card goes to its own", async () => {
   const h = await openWindow({ bots: { nyx: bot("nyx"), x: bot("x") }, sessions: { ses_nyx: { id: "ses_nyx", agent: "nyx", messagesVersion: 1 }, ses_x: { id: "ses_x", agent: "x", messagesVersion: 1 } }, prefs: { mainBot: "nyx" } });
   const number = (title, more, sessionId = "ses_nyx") => h.spec("tool", "bots_dashboard_write").call({ cards: [{ type: "number", title, data: { value: 2 }, ...more }] }, { sessionId });
   await number("Followers", {}, "ses_x");
-  await number("Shared");
-  assert.equal(saved(h).cards[1].tab, "", "an unnamed first page is everybody's");
-  await h.spec("tool", "bots_dashboard_write").call({ remove: ["shared"] }, { sessionId: "ses_nyx" });
+  await number("Trends", { tab: "Week" }, "ses_x");
   const service = h.ctx.GetService;
-  h.ctx.GetService = (name) => (name === "Menu" ? { OpenAsync: async () => "rename" } : service(name));
+  let menu = null;
+  h.ctx.GetService = (name) => (name === "Menu" ? { OpenAsync: async (spec) => ((menu = spec), "rename") } : service(name));
+  const names = () => find(page(h), (n) => n.props.key === "t" && Array.isArray(n.props.items))[0]?.props.items.map((item) => item.label);
+  const go = (id) => find(page(h), (n) => n.props.key === "p:" + id)[0].props.onPress();
+  const rename = async (to) => {
+    find(page(h), (n) => n.props.key === "dash-tab-menu")[0].props.onPress({});
+    await settle();
+    const name = find(page(h), (n) => n.props.key === "dash-name")[0];
+    name.props.editor.SetText(to);
+    name.props.onSubmit({});
+  };
+  go("x");
+  await rename("X Growth");
+  assert.deepEqual(saved(h).homes, { x: "X Growth" });
+  go("nyx");
+  assert.equal(names(), undefined, "nothing of X in an empty Fridge");
   find(page(h), (n) => n.props.key === "dash-tab-menu")[0].props.onPress({});
   await settle();
-  const name = find(page(h), (n) => n.props.key === "dash-name")[0];
-  name.props.editor.SetText("X Growth");
-  name.props.onSubmit({});
-  assert.equal(saved(h).home, "X Growth");
-  assert.match(await number("Models"), /on the page/);
-  assert.notEqual(saved(h).cards.find((card) => card.id === "models").tab, "");
-  await number("Prices");
-  assert.equal(new Set(saved(h).cards.filter((card) => card.owner.bot === "nyx").map((card) => card.tab)).size, 1);
-  const own = h.render("panel", "dashboard", { sessionId: "ses_nyx", width: 900, height: 800, active: true });
-  const names = (tree) => find(tree, (n) => n.props.key === "t" && Array.isArray(n.props.items))[0].props.items.map((item) => item.label);
-  assert.ok(names(own).includes("X Growth"), "everybody's page has them all");
-  find(own, (n) => n.props.role === "tab" || n.props.role === "radio" || n.props.role === "button").find((n) => /nyx/i.test(String(n.props.label ?? n.props.key)))?.props.onPress?.({});
-  assert.ok(!names(page(h)).includes("X Growth"), "a bot's, only where it has something");
+  assert.ok(!menu.items.some((item) => item.id === "rename"), "one page alone has no name to change");
+  find(page(h), (n) => n.props.key === "no")[0]?.props.onPress({});
+  await number("Models");
+  assert.deepEqual([saved(h).cards.at(-1).in, saved(h).cards.at(-1).tab], ["nyx", ""]);
+  go("x");
+  assert.deepEqual(names(), ["X Growth", "Week"]);
   h.dispose();
 });
 

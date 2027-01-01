@@ -83,7 +83,7 @@ module.exports = function createDashboard(host) {
   const missed = new Map(); // card id -> when its bot finished without updating it
   const pressed = new Map(); // card id + button -> when
   const reads = new Map(); // who + card id -> when that bot last read it
-  let cache = { version: undefined, doc: M.empty() };
+  let cache = { version: undefined, ids: "", doc: M.empty() };
   let themes = 0;
 
   /** The user can turn it off in Settings; without bots there is nobody to fill it. The cards stay saved either way. */
@@ -105,8 +105,10 @@ module.exports = function createDashboard(host) {
 
   function doc() {
     const version = saved.Version();
-    if (cache.version !== version) {
-      cache = { version, doc: M.read(saved.Get()), broken: M.broken(saved.Get()) };
+    // The Fridge of a bot that is gone goes to General, so who there is counts too.
+    const ids = Object.keys(getBots());
+    if (cache.version !== version || cache.ids !== ids.join()) {
+      cache = { version, ids: ids.join(), doc: M.read(saved.Get(), ids), broken: M.broken(saved.Get()) };
     }
     return cache.doc;
   }
@@ -146,7 +148,7 @@ module.exports = function createDashboard(host) {
     }
     saved.Set(JSON.stringify(next)); // `Changed` redraws
     // What was just written is not read back: with free cards the text is long.
-    cache = { version: saved.Version(), doc: next, broken: false };
+    cache = { version: saved.Version(), ids: Object.keys(getBots()).join(), doc: next, broken: false };
   }
 
   const past = () => M.past(before.Get());
@@ -542,7 +544,7 @@ module.exports = function createDashboard(host) {
   const pictures = Pictures.create({ ctx, log: host.deps.log, changed, disposed: host.disposed, lent: host.lent?.picture });
 
   /** A picture from the clipboard ("paste") or from a file the user picks, on a card of its own. */
-  async function addPicture(how, tab) {
+  async function addPicture(how, tab, place = "") {
     if (host.lent !== undefined) {
       host.lent.addPicture(how, tab);
       return;
@@ -559,8 +561,8 @@ module.exports = function createDashboard(host) {
       const file = await pictures.take(path);
       const title = path === "" ? t("dashboard.picture") : path.split(/[\\/]/).pop().replace(/\.[^.]+$/, "").slice(0, 80);
       const now = doc();
-      const [next, card] = M.write(now, { type: "image", title, data: { file } }, { main: true, bots: [] }, Date.now());
-      save(M.patch(next, card.id, { tab: now.tabs.some((item) => item.id === tab) ? tab : "" }));
+      const [next, card] = M.write(now, { type: "image", title, data: { file } }, { main: true, bots: [], in: place }, Date.now());
+      save(M.patch(next, card.id, { tab: now.tabs.some((item) => item.id === tab && M.tabOwner(item) === place) ? tab : "" }));
     } catch (error) {
       const said = String(error?.message ?? error);
       host.fail(said === "NOTHING" ? t("dashboard.picture.none") : t("dashboard.picture.failed", { error: said }));
@@ -671,19 +673,6 @@ module.exports = function createDashboard(host) {
    * Who is calling. A subagent a bot started works for that bot, so its parents are followed; a routine runs in a session
    * of its own with the bot's agent. The session on screen (`targetSessionId`) proves nothing and is not used.
    */
-  /**
-   * Where a bot's new card goes when it does not say: null, the first page, unless the user gave that one a name and it
-   * holds only cards of others. Then, the page of the bot's latest card, or one called as the bot.
-   */
-  function ownPage(now, me) {
-    const first = now.cards.filter((card) => card.tab === "");
-    if (me.bot === undefined || now.home === undefined || first.length === 0 || first.some((card) => card.owner?.bot === me.bot)) {
-      return null;
-    }
-    const last = now.cards.filter((card) => card.owner?.bot === me.bot).sort((a, b) => b.updated - a.updated)[0];
-    return now.tabs.find((item) => item.id === last?.tab)?.name ?? me.name;
-  }
-
   async function caller(context) {
     if (host.mode() === "off") {
       throw new Error(W.off);
@@ -763,12 +752,12 @@ module.exports = function createDashboard(host) {
   const TOOLS = [
     {
       name: W.read,
-      description: W.reads + " and cards (id, type, title, size, when updated; yours: true on those you may change, no tab when on the first page). With id, one card with its data. With formats, how those card types' data looks. Read it before your first write, so you update a card instead of making a second one. " + W.learn,
+      description: W.reads + " and cards (id, type, title, size, when updated; yours: true on those you may change, no tab when on the first page" + (W.general === undefined ? "" : ", fridge if not yours") + "). With id, one card with its data. With formats, how those card types' data looks. Read it before your first write, so you update a card instead of making a second one. " + W.learn,
       inputSchema: { type: "object", properties: {
         ...(host.skill === undefined ? { guide: { type: "boolean", description: "How to build it well: which card fits what, data formats, free cards, layouts and recipes." } } : {}),
-        id: { type: "string", description: "One card, with all its data." },
+        id: { type: "string", description: "One card, with its data." },
         mine: { type: "boolean", description: "Only the cards you may change." },
-        tab: { type: "string", description: "Only the cards of this tab." },
+        tab: { type: "string", description: "Only this tab's cards." },
         formats: { type: "array", items: { type: "string" }, description: 'Card types to explain, such as ["chart", "table"]; ["all"] for every one.' },
       }, additionalProperties: false },
       async call(args, context) {
@@ -792,21 +781,25 @@ module.exports = function createDashboard(host) {
             history: historyAll()[card.id], format: M.FORMATS[card.type], fresh: card.fresh === undefined ? undefined : String(card.fresh) + "m", stale: M.stale(card, Date.now()) || undefined, errors: card.type === "app" ? apps.errors(card.id) : undefined });
         }
         const types = [].concat(sentJson(args?.formats) ?? []).flatMap((name) => (name === "all" ? M.TYPES : [String(name)])).filter((name) => M.FORMATS[name] !== undefined && (name !== "betterui" || me.betterui));
-        const nameOf = (id) => now.tabs.find((tab) => tab.id === id)?.name ?? now.home ?? "";
+        const mine = me.bot ?? "";
+        const nameOf = (card) => now.tabs.find((tab) => tab.id === card.tab)?.name ?? M.homeName(now, M.fridge(card)) ?? "";
+        const tabsIn = (place) => [M.homeName(now, place) ?? "", ...now.tabs.filter((tab) => M.tabOwner(tab) === place).map((tab) => tab.name)];
+        const fridgeOf = (card) => (M.fridge(card) === mine ? undefined : M.fridge(card) === "" ? "General" : getBots()[M.fridge(card)]?.name);
         const wanted = typeof args?.tab === "string" ? args.tab.trim().toLowerCase() : null;
         // An empty list would read as "no cards": say that the tab, or the type, does not exist.
-        if (wanted !== null && wanted !== "" && wanted !== now.home?.toLowerCase() && !now.tabs.some((tab) => tab.name.toLowerCase() === wanted || tab.id === wanted)) {
-          throw new Error('No tab "' + args.tab.trim() + '". Tabs: ' + (now.tabs.map((tab) => tab.name).join(", ") || "none") + '. "" is the first page; leave tab out for every card.');
+        if (wanted !== null && wanted !== "" && !now.cards.some((card) => nameOf(card).toLowerCase() === wanted) && !now.tabs.some((tab) => tab.name.toLowerCase() === wanted || tab.id === wanted)) {
+          throw new Error('No tab "' + args.tab.trim() + '". Tabs: ' + (tabsIn(mine).filter((name) => name !== "").join(", ") || "none") + '. "" is the first page; leave tab out for every card.');
         }
         if (types.length === 0 && [].concat(sentJson(args?.formats) ?? []).length > 0) {
           throw new Error("No such card type: " + [].concat(sentJson(args.formats)).join(", ") + ". Types: " + M.TYPES.filter((name) => name !== "betterui" || me.betterui).join(", ") + ".");
         }
         return JSON.stringify({
           read: typeof other === "string" && me.bot === undefined ? other : undefined,
-          tabs: [now.home ?? "", ...now.tabs.map((tab) => tab.name)],
+          tabs: tabsIn(mine),
+          generalTabs: mine === "" ? undefined : tabsIn(""),
           projects: now.tabs.some((tab) => tab.project !== undefined) ? Object.fromEntries(now.tabs.filter((tab) => tab.project !== undefined).map((tab) => [tab.name, tab.project.name])) : undefined,
-          cards: now.cards.filter((card) => (args?.mine !== true || M.may(card, me)) && (wanted === null || nameOf(card.tab).toLowerCase() === wanted || card.tab === wanted)).map((card) => ({
-            id: card.id, type: card.type, title: card.title, tab: nameOf(card.tab) || undefined, w: card.w, h: card.h,
+          cards: now.cards.filter((card) => (args?.mine !== true || M.may(card, me)) && (wanted === null || nameOf(card).toLowerCase() === wanted || card.tab === wanted)).map((card) => ({
+            id: card.id, type: card.type, title: card.title, fridge: fridgeOf(card), tab: nameOf(card) || undefined, w: card.w, h: card.h,
             owner: ownerName(card), yours: M.may(card, me) || undefined, updated: new Date(card.updated).toISOString().slice(0, 16) + "Z", stale: M.stale(card, Date.now()) || undefined, note: Note.is(card) || undefined,
             update: card.update === undefined ? undefined : code.say(card),
           })),
@@ -824,22 +817,23 @@ module.exports = function createDashboard(host) {
         properties: {
           cards: { type: "array", items: { type: "object", properties: {
             id: { type: "string" }, type: { type: "string" }, title: { type: "string" }, data: { type: "object", description: 'By type; see ' + W.read + '({formats: ["<type>"]}).' },
-            edit: { type: "object", description: "Instead of data, to change part of an existing card: what is not named stays.", properties: {
+            edit: { type: "object", description: "Instead of data, to change part of a card: what is not named stays.", properties: {
               add: { type: "array", items: {}, description: "New items, rows, events, points or numbers." },
               set: { type: "array", items: { type: "object" }, description: "Items found by their label, text or title, with the fields to change." },
               remove: { type: "array", items: { type: "string" }, description: "Items by their label, text or title." },
-              top: { type: "boolean", description: "Add at the start." }, keep: { type: "integer", description: "Keep only this many, dropping the oldest." },
+              top: { type: "boolean", description: "Add at the start." }, keep: { type: "integer", description: "Keep only this many, the newest." },
             } },
-            update: { type: "object", description: "Code that brings the card up to date by itself, without a model, once the user allows it. See " + W.where + ". null takes it away.", properties: {
+            update: { type: "object", description: "Code that updates the card by itself, once the user allows it. See " + W.where + ". null takes it away.", properties: {
               code: { type: "string" }, every: { type: "string", description: '"5m", "1h", "1d". Without it, only when the user presses update.' },
-              reads: { type: "array", items: { type: "string" }, description: "Whole paths of the files or folders it reads." }, hosts: { type: "array", items: { type: "string" } },
+              reads: { type: "array", items: { type: "string" }, description: "Whole paths it reads." }, hosts: { type: "array", items: { type: "string" } },
               keys: { type: "object", description: 'Names of the keys the user will type, and their host: {"GITHUB_TOKEN": "api.github.com"}. Never the key.' },
-              runs: { type: "array", items: { type: "array", items: { type: "string" } }, description: "Each command whole, as a list." },
+              runs: { type: "array", items: { type: "array", items: { type: "string" } }, description: "Each command, as a list." },
             } },
             how: { type: "string", description: "Where the data comes from: command, file or address, and filter." },
             fresh: { type: "string", description: 'How old the data may get before it misleads: "30m", "6h", "1d". Older, the card says so.' }, tab: { type: "string", description: W.named },
+            ...(W.general === undefined ? {} : { general: { type: "boolean", description: W.general } }),
             w: { type: "integer" }, h: { type: "integer" }, position: { type: "integer", description: "1 is first in its tab." },
-            note: { description: "The look of a paper note, on a card of any type: true, or {paper: " + M.PAPERS.join("|") + ", loose: true (floats over the page, a little turned, and the user moves it anywhere; otherwise pinned on the grid), turn: degrees}. false takes it away. Only when the user asks for notes, sticky notes or a real fridge." },
+            note: { description: "The look of a paper note, on a card of any type: true, or {paper: " + M.PAPERS.join("|") + ", loose: true (floats, and the user moves it anywhere; otherwise pinned on the grid), turn: degrees}. false takes it away. Only when the user asks for notes, sticky notes or a real fridge." },
           } } },
           remove: { type: "array", items: { type: "string" }, description: "Card ids." },
         },
@@ -908,11 +902,7 @@ module.exports = function createDashboard(host) {
             if (lost.has(raw)) {
               throw new M.Bad(lost.get(raw));
             }
-            const own = was !== undefined || !sent || sent.tab !== undefined ? null : ownPage(next, me);
-            const [after, card, notes] = M.write(next, own === null ? sent : { ...sent, tab: own }, me, Date.now());
-            if (own !== null) {
-              notes.push('on the page "' + own + '"');
-            }
+            const [after, card, notes] = M.write(next, sent, me, Date.now());
             const broken = card.type === "betterui" ? provider()?.check(card.data.program) : undefined;
             if (typeof broken === "string" && broken !== "") {
               throw new M.Bad("data.program: " + broken);
@@ -969,16 +959,20 @@ module.exports = function createDashboard(host) {
   return {
     PANEL, TOOLS, open, on, dialogs: dialogs.specs,
     inSidebar: () => on() && host.mode() !== "panel",
-    /** The tabs as the sidebar lists them, the first page too: { id, name, count }. */
+    /** General's tabs as the sidebar lists them, the first page too: { id, name, count }. */
     boards() {
       const now = doc();
-      const count = (tab) => now.cards.filter((card) => card.tab === tab.id).length;
+      const count = (tab) => now.cards.filter((card) => card.tab === tab.id && M.fridge(card) === "").length;
       const all = M.boards(now, host.project?.() ?? null).filter((tab) => tab.quiet !== true);
       // The first page is always there; empty beside others, it says nothing.
       return all.filter((tab) => tab.id !== "" || all.length === 1 || count(tab) > 0).map((tab) => ({ id: tab.id, name: tab.name ?? t("dashboard.home"), count: count(tab) }));
     },
-    /** The bots with cards, as the sidebar lists them. */
-    keepers: () => pageDeps.bots().map((bot) => ({ bot, count: doc().cards.filter((card) => botOf(card)?.id === bot.id).length })).filter((item) => item.count > 0),
+    /** The same for another dashboard's row of tabs: also the ones kept off the sidebar. */
+    pages: () => M.boards(doc(), host.project?.() ?? null).map((tab) => ({ id: tab.id, name: tab.name ?? t("dashboard.home"), count: doc().cards.filter((card) => card.tab === tab.id && M.fridge(card) === "").length })),
+    /** How many cards General holds, the user's own among them. */
+    general: () => doc().cards.filter((card) => M.fridge(card) === "").length + (host.mine?.()?.count() ?? 0),
+    /** The bots with cards in their Fridge, as the sidebar lists them. */
+    keepers: () => pageDeps.bots().map((bot) => ({ bot, count: doc().cards.filter((card) => M.fridge(card) === bot.id).length })).filter((item) => item.count > 0),
     /** One bot's page, for its own panel. */
     own(page, bot, width, height) {
       changed.Version();
@@ -1028,12 +1022,16 @@ module.exports = function createDashboard(host) {
         changed.Fire();
       }
     },
-    /** The user's own boards, on this tab. Only with `mine`. */
+    /** General; with a tab, on that one of the user's own boards. */
     openMine(tab) {
       if (tab !== undefined) {
         host.mine?.()?.show(tab);
       }
-      return open({ id: createView.MINE });
+      const opened = open({ id: createView.GENERAL });
+      if (tab !== undefined) {
+        view.ownBoards();
+      }
+      return opened;
     },
     // For the tests.
     apps, ask, replay, caller, code, pictures, addPicture,

@@ -365,15 +365,13 @@ function hideDashboard() {
   });
 }
 
-/** The way into it, under the bots in every layout: the user's own boards and the bots with cards. Without bots there is none. */
+/** The way into it, under the bots in every layout: General and the bots with cards in theirs. Without bots there is none. */
 function dashboardSide(dashboard) {
   const mine = dashboard.mine();
   return {
     t: deps.t, count: dashboard.count(), menuKey: "dashboard-menu", open: deps.getPrefs().dashboardFolded !== true,
     items: [
-      ...(mine === null ? [] : mine.boards().map((item) => ({
-        ...item, id: "mine:" + item.id, press: act(() => dashboard.openMine(item.id)),
-      }))),
+      { id: "general", name: deps.t("dashboard.home"), count: dashboard.general(), press: act(() => dashboard.openMine()), mark: () => ui.icon("fridge", { key: "m", size: 14, color: "text-weaker" }) },
       ...dashboard.keepers().map(({ bot, count }) => ({
         id: bot.id, name: bot.name, count, look: [bot.avatarId, bot.material, bot.color].join(","), press: act(() => dashboard.open(bot)),
         mark: () => ui.box({ key: "m", w: 14, h: 18, center: true, shrink: false }, [dashboard.face(bot)]),
@@ -387,10 +385,9 @@ function dashboardSide(dashboard) {
       dashboard.update();
       mine?.update();
     },
-    addTitle: deps.t(mine === null ? "dashboard.newTab" : "dashboard.menu.new"),
-    // A new one is the user's own when there is where to keep it.
+    addTitle: deps.t("dashboard.menu.new"),
     add: async () => {
-      await (mine === null ? dashboard.open() : dashboard.openMine());
+      await dashboard.openMine(mine === null ? undefined : "");
       await task.wait(0.4); // the panel has to be there to take the name
       (mine ?? dashboard).add();
     },
