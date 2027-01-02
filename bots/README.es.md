@@ -123,6 +123,9 @@ tiene parte de servidor; `"-bots"` no lo desactiva), o desactívalo en **Setting
 `~/.config/opencode`, los stores de Rune y los datos de llamadas en la carpeta de datos del plugin
 (`plugin-data/bots`) no forman parte del paquete; bórralos tú si quieres eliminarlos.
 
+Las herramientas de la Fridge para todos los chats están en `~/.config/opencode/plugins/rune-bots-fridge.js`. Bots lo quita con tu
+último bot o al apagar el plugin. Si lo quitaste estando encendido, borra ese archivo.
+
 Si usaste Conexiones, haz esto **antes** de quitar el plugin: desconecta todos los servicios en la pestaña
 **Conexiones** de un bot, abre **Claves de app** en Google, Slack o GitHub y pulsa **Borrar claves guardadas**. Si el
 plugin ya no está, borra `~/.config/opencode/plugins/rune-bots-connections.js` y la carpeta
@@ -294,13 +297,18 @@ tu navegador.
 Una herramienta que Bots no reconoce como de lectura cuenta como un cambio. Los bots pueden escribirse entre ellos, así que
 uno sin acceso puede pedírselo a otro que lo tenga; deja **Preguntar antes de cambiar** donde eso importe.
 
+La pregunta es la propia solicitud de permiso de OpenCode. Si OpenCode acepta los permisos automáticamente, responde que sí
+por ti y los cambios se hacen sin preguntar; **Solo leer** los sigue rechazando. Estos niveles solo cubren lo que conectas
+aquí: un servidor en el `opencode.json` de la carpeta de un bot sigue las reglas de OpenCode, no estas.
+
 El acceso se aplica a la conexión. Un bot que además pueda manejar un navegador con tu sesión iniciada puede llegar a la
 misma cuenta por ahí; tiene instrucciones de preguntarte antes, pero OpenCode no lo impide.
 
 La mayoría solo pide iniciar sesión. Google, Slack y GitHub exigen una app propia: la galería abre la página
 para crearla y pide una vez el ID y el secreto de cliente. En Google, esa página también activa las API, y la app solo
 funciona con la cuenta de Google que la crea. **Claves de app**, junto a cada servicio, sustituye esas claves o las borra
-cuando ya nada las usa. Las conexiones no están disponibles en modo remoto.
+cuando ya nada las usa. Con un [servidor de bots](remote-server/README.md#connections), el inicio de sesión tiene un paso más:
+la página en la que termina no carga y pegas su dirección en Bots.
 
 Si pones un bot en solo lectura, todas sus conexiones bajan a **Solo leer** y se quedan así aunque lo vuelvas a cambiar:
 el acceso más amplio lo eliges tú otra vez.

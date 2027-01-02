@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.25.0 - 2027-01-02
+
+- **Connections work with a bots server.** A bot's connections now work when the bots live on a bots server, with the same access levels per bot: the companion writes `rune-bots/connections.json` and `plugins/rune-bots-connections.js` in its config folder, and OpenCode there picks them up without a restart. Update `bots-remote-server.mjs` on the server; an older companion says it does not support Connections. Thanks @Thiago-P05 (#16).
+- **Signing in on a bots server.** The browser is on this computer and OpenCode is not, so the page the sign-in ends on does not load: copy its address and paste it in Bots. There is one sign-in at a time, and cancelling or moving to another server removes what it left behind. Signing in and out through the companion only reaches the servers Connections added, never your model providers or your own MCP servers.
+- **The Connections tab says where the access is kept** and warns that **Ask before changes** does not stop a change when OpenCode is set to accept permissions automatically (**Read only** still does). These levels cover only what you connect here; a server in a bot's own `opencode.json` follows OpenCode's rules.
+- **Fixed: every bot reaches its Fridge, always.** OpenCode gives a plugin's tools only to the chat on screen, so a bot that worked behind, in a routine or right after the app started was told that its Fridge did not exist. Its tools now come from the OpenCode server, for every chat. For that, Bots keeps one file, `~/.config/opencode/plugins/rune-bots-fridge.js`, and removes it with your last bot, or when you turn the Fridge or the plugin off.
+- With OpenCode Desktop closed, a bot is told why it cannot write there.
+
 ## 0.24.1 - 2027-01-01
 
 - **Fixed:** Bots did not start on some computers ("The program ran longer than 250ms without awaiting"). Reported and fixed by @IgTriguero (#14, #15).

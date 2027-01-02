@@ -1,6 +1,6 @@
 {
   "name": "rune-bots",
-  "version": "0.24.1",
+  "version": "0.25.0",
   "description": "Persistent bots built on OpenCode agents: one continuous chat, avatars, routines and memory.",
   "license": "MIT",
   "repository": {

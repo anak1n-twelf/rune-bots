@@ -293,6 +293,9 @@ server part; `"-bots"` does not disable it), or switch it off in **Settings › 
 `~/.config/opencode`, Rune's plugin stores, and the call data in Rune's plugin data folder (`plugin-data/bots`) are
 not part of the package; delete them yourself if you want them gone.
 
+The Fridge's tools for every chat are in `~/.config/opencode/plugins/rune-bots-fridge.js`. Bots removes it with your last
+bot, or when you switch the plugin off. If you removed the plugin while it was on, delete that file.
+
 If you used Connections, do this **before** removing the plugin: disconnect every service in a bot's **Connections**
 tab, then open **App keys** on Google, Slack or GitHub and press **Delete saved keys**. If the plugin is already gone,
 delete `~/.config/opencode/plugins/rune-bots-connections.js` and the folder `~/.config/opencode/rune-bots` (app keys and

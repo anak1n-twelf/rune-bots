@@ -22,6 +22,7 @@ const ContextSettings = require("./context-settings");
 const PromptSync = require("./prompt-sync");
 const Handoff = require("./handoff");
 const Connections = require("./connections");
+const createBridge = require("./dashboard-bridge");
 const createConnections = require("./connections-runner");
 const BloodPi = require("./bloodpi");
 const createDashboard = require("./dashboard");
@@ -3030,6 +3031,17 @@ module.exports = plugin.defineWindow((ctx) => {
 			remove: async (id) => { await remoteReady; return AgentFile.removeBotSkill(process, id); },
 		},
 	});
+	// The Fridge's tools in every folder, and not only in that of the chat on screen.
+	const bridge = createBridge({
+		ctx, server, id: "rune-bots-fridge", name: "Bots", tools: dashboard.TOOLS,
+		on: dashboard.on,
+		local: async () => { await remoteReady; return !(typeof AgentFile.isRemote === "function" && AgentFile.isRemote()); },
+		knows: (agent) => agent != null && Object.values(getBots()).some((bot) => bot.agentId === agent),
+		log: deps.log,
+		disposed: () => disposed,
+	});
+	bots.Changed.Connect(bridge.keep);
+	prefs.Changed.Connect(bridge.keep);
 	viewDeps.dashboard = { ...dashboard, mine, face: boardFace, count: () => dashboard.count() + (mine()?.count() ?? 0) };
 	lent?.board.changed.Connect(() => {
 		dashboard.changed.Fire();
