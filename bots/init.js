@@ -1974,10 +1974,15 @@ module.exports = plugin.defineWindow((ctx) => {
 	async function setRemoteBots(url, token) {
 		remoteTouched = true;
 		const cleanUrl = typeof url === "string" ? url.trim().replace(/\/+$/, "") : "";
+		const moves = cleanUrl !== (getPrefs().botsRemoteUrl ?? "");
+		if (moves) {
+			await connections.leave();
+		}
 		const cleanToken = typeof token === "string" ? token.trim() : "";
 		remoteToken = cleanUrl === "" ? "" : cleanToken;
 		AgentFile.setRemote({ url: cleanUrl, token: remoteToken });
 		setPref("botsRemoteUrl", cleanUrl === "" ? undefined : cleanUrl);
+		task.spawn(() => connections.arrive());
 		if (remoteToken !== "" && !(await storeRemoteToken(remoteToken))) {
 			// No keyring on this system: the prefs are the only place left, and the user is told.
 			setPref("botsRemoteToken", cleanToken);
@@ -2797,6 +2802,7 @@ module.exports = plugin.defineWindow((ctx) => {
 		secrets: secretsService,
 		write: (document, plugin) => AgentFile.writeConnections(process, document, plugin),
 		isRemote: () => typeof AgentFile.isRemote === "function" && AgentFile.isRemote(),
+		remoteSupport: () => AgentFile.remoteConnections(),
 		openUrl: (url) => system.OpenExternal(url),
 		changed,
 		fail,

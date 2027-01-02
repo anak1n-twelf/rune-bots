@@ -50,6 +50,9 @@ file is not encrypted; agents are refused when they try to open it with the read
 still read it. Disconnecting the last service deletes the file. The keyring entry stays for the next time;
 **App keys** › **Delete saved keys** removes it once no service uses it.
 
+With a bots server, that file and OpenCode's access are on the server instead, and the app keys are sent to it. The
+address you paste to finish a sign-in holds a code that works once; it is sent to your server and not stored.
+
 The native Gmail cleanup tools reuse that same sign-in; they never store the token. Each approved batch that moves mail
 to Trash keeps an undo record (thread IDs, the bot's reason, counts and any failed IDs) in
 `~/.config/opencode/rune-bots/gmail-batches.json`, so a batch can be restored. It stays after you disconnect

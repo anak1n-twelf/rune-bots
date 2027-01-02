@@ -48,10 +48,35 @@ function pill(key, label, on, onPress, about) {
   }, [ui.text(label, { key: "label", size: 12, weight: "medium", color: on ? "bg-base" : "text-strong", noWrap: true })]);
 }
 
+// The sign-in of a bot on another machine ends on a page this computer cannot open: its address goes here.
+function pasteForm(deps, service, field, inGallery) {
+  const { t, connections } = deps;
+  const sending = connections.stateOf(service.id).sending === true;
+  return ui.col({ key: "paste-" + service.id, w: "full", gap: 12, ...(inGallery ? { px: 16, pt: 16, pb: 20 } : { py: 10 }) }, [
+    ui.row({ key: "head", w: "full", gap: 12, align: "center" }, [logo(service, 40), words(service, t("connections.status.browser"), 12)]),
+    ui.col({ key: "steps", w: "full", gap: 4 }, [1, 2, 3].map((step) =>
+      ui.text(t("connections.paste.step" + step, { name: service.label }), { ...NOTE, key: "step" + step, size: 13, color: "text-base" }))),
+    ui.field({ key: "redirect", editor: field, w: "full", label: t("connections.paste.label"), placeholder: "http://127.0.0.1…/callback?code=…" }),
+    ui.row({ key: "actions", w: "full", gap: 6, justify: "end" }, [
+      small("paste-cancel", t("connections.cancel"), () => {
+        field.SetText("");
+        connections.cancel(service.id);
+      }, "ghost"),
+      small("paste-finish", t(sending ? "connections.paste.sending" : "connections.paste.finish"), async () => {
+        if (await connections.finish(service.id, field.Text())) {
+          field.SetText("");
+        }
+      }, "primary"),
+    ]),
+  ]);
+}
+
+const pasting = (connections) => Connections.CATALOG.find((service) => connections.stateOf(service.id).paste === true);
+
 // The bot's tab -------------------------------------------------------------------------------------------------------
 
-/** @param {any} deps @param {any} bot */
-function section(deps, bot) {
+/** @param {any} deps @param {any} bot @param {any} ed the panel's text fields of this bot */
+function section(deps, bot, ed) {
   const { t, connections } = deps;
   if (!connections.available()) {
     return [ui.text(t("connections.remote"), NOTE)];
@@ -61,18 +86,21 @@ function section(deps, bot) {
   if (services.length === 0) {
     return [ui.text(t("connections.empty"), NOTE), ui.row({ key: "open-row" }, [open])];
   }
+  const waiting = pasting(connections);
   return [
     ui.row({ key: "head", w: "full", justify: "between", align: "center" }, [
       ui.text(t("connections.title"), { key: "title", size: 13, weight: "medium", color: "text-strong" }),
       open,
     ]),
-    ui.settingsList({}, services.map((service) => connectedRow(deps, bot, service))),
-    ui.text(t("connections.note"), NOTE),
-  ];
+    ...(waiting != null ? [pasteForm(deps, waiting, ed.redirect, false)] : []),
+    ui.settingsList({}, services.map((service) => connectedRow(deps, bot, service, ed))),
+    ui.text(t(connections.remote() ? "connections.note.remote" : "connections.note"), { ...NOTE, key: "note" }),
+    services.some((service) => Connections.level(bot, service.id) === "ask") ? ui.text(t("connections.note.ask"), { ...NOTE, key: "note-ask" }) : null,
+  ].filter((node) => node != null);
 }
 
 // The name, and under it what this bot may do: the same shape at any width, with the way out at the right.
-function connectedRow(deps, bot, service) {
+function connectedRow(deps, bot, service, ed) {
   const { t, connections } = deps;
   const state = connections.stateOf(service.id);
   const waiting = state.status === "starting" || state.status === "browser";
@@ -94,7 +122,7 @@ function connectedRow(deps, bot, service) {
     })]));
   } else if (!waiting) {
     lines.push(ui.row({ key: "again", pt: 4, gap: 6 }, [
-      small("connect-" + service.id, t("connections.again"), () => connect(deps, service, bot.id, false)),
+      small("connect-" + service.id, t("connections.again"), () => connect(deps, service, bot.id, ed, false)),
       connections.hasKeys(service.client) ? small("keys-" + service.id, t("connections.client.keys"), () => openGallery(deps, bot.id, service), "ghost") : null,
     ]));
   }
@@ -157,8 +185,19 @@ function editor(deps) {
   return search;
 }
 
-async function connect(deps, service, id, inGallery) {
-  if ((await deps.connections.connect(service.id, id)) !== "client") {
+// However it ends, the address pasted for it is not kept in the fields.
+async function signIn(deps, service, id, ed, fresh) {
+  try {
+    return await deps.connections.connect(service.id, id, fresh);
+  } finally {
+    ed.redirect.SetText("");
+    ed.redirectHere.SetText("");
+  }
+}
+
+async function connect(deps, service, id, ed, inGallery) {
+  const done = await signIn(deps, service, id, ed, false);
+  if (done !== "client") {
     return;
   }
   // The vendor's app keys are missing: the form lives in the gallery, wherever the press came from.
@@ -179,15 +218,16 @@ function gallery(deps, view, editorsFor) {
   const field = editor(deps);
   const ed = editorsFor(bot);
   const text = (one) => (typeof one.Version === "function" ? one.Version() : one.Text());
-  const version = [deps.version(), group, form?.id, bot.id, text(field), text(ed.clientId), text(ed.clientSecret)].join("|");
+  const waiting = pasting(deps.connections);
+  const version = [deps.version(), group, waiting?.id, form?.id, bot.id, text(field), text(ed.clientId), text(ed.clientSecret), text(ed.redirectHere)].join("|");
   return Sprite.memo(view, "connections:gallery", version, () =>
     ui.col({ key: "connect", w: "full", h: "full", minH: 0 }, [
       ui.dialogHeader({ key: "header", pb: 0, title: deps.t("connections.open"), description: deps.t("connections.for", { name: bot.name }) }),
-      form !== null ? clientForm(deps, bot, ed, form) : galleryBody(deps, bot, field),
+      waiting != null ? pasteForm(deps, waiting, ed.redirectHere, true) : form !== null ? clientForm(deps, bot, ed, form) : galleryBody(deps, bot, field, ed),
     ]));
 }
 
-function galleryBody(deps, bot, field) {
+function galleryBody(deps, bot, field, ed) {
   const { t } = deps;
   const query = field.Text().trim().toLowerCase();
   const inGroup = (id) => Connections.GROUPS[id].map(Connections.byId);
@@ -195,9 +235,9 @@ function galleryBody(deps, bot, field) {
   if (query !== "") {
     // Typing searches everything, whatever group was open.
     const found = Connections.CATALOG.filter((service) => (service.label + " " + t("connections.about." + service.id)).toLowerCase().includes(query));
-    list.push(found.length > 0 ? cards(deps, bot, found) : ui.text(t("connections.noMatch"), { key: "none", ...NOTE }));
+    list.push(found.length > 0 ? cards(deps, bot, found, ed) : ui.text(t("connections.noMatch"), { key: "none", ...NOTE }));
   } else if (group !== "all") {
-    list.push(cards(deps, bot, inGroup(group)));
+    list.push(cards(deps, bot, inGroup(group), ed));
   } else {
     for (const id of Object.keys(Connections.GROUPS)) {
       const services = inGroup(id);
@@ -208,7 +248,7 @@ function galleryBody(deps, bot, field) {
             ui.text(t("connections.group." + id), { key: "title", size: 14, weight: "medium", color: "text-strong" }),
             more ? small("all-" + id, t("connections.viewAll"), () => show(deps, id), "ghost") : null,
           ]),
-          cards(deps, bot, services.slice(0, PER_GROUP)),
+          cards(deps, bot, services.slice(0, PER_GROUP), ed),
         ]),
       );
     }
@@ -227,17 +267,17 @@ function show(deps, id) {
   deps.changed.Fire();
 }
 
-function cards(deps, bot, services) {
+function cards(deps, bot, services, ed) {
   const rows = [];
   for (let i = 0; i < services.length; i += 2) {
     const pair = [services[i], services[i + 1]].map((service, side) =>
-      service != null ? card(deps, bot, service) : ui.box({ key: "gap" + side, grow: 1, w: 0, minW: 0 }));
+      service != null ? card(deps, bot, service, ed) : ui.box({ key: "gap" + side, grow: 1, w: 0, minW: 0 }));
     rows.push(ui.row({ key: "row-" + services[i].id, w: "full", gap: 24, align: "center" }, pair));
   }
   return ui.col({ key: "cards", w: "full", gap: 6 }, rows);
 }
 
-function card(deps, bot, service) {
+function card(deps, bot, service, ed) {
   const { t, connections } = deps;
   const state = connections.stateOf(service.id);
   let action;
@@ -251,7 +291,7 @@ function card(deps, bot, service) {
       ? ui.text(t("connections.connected"), { key: "on-" + service.id, size: 12, color: "text-weak", noWrap: true })
       : pill("use-" + service.id, t("connections.use"), false, () => connections.setLevel(bot, service.id, bot.permission === "readonly" ? "read" : "ask"), service.label);
   } else {
-    action = pill("connect-" + service.id, t(state.status === "none" ? "connections.connect" : "connections.again"), false, () => connect(deps, service, bot.id, true), service.label);
+    action = pill("connect-" + service.id, t(state.status === "none" ? "connections.connect" : "connections.again"), false, () => connect(deps, service, bot.id, ed, true), service.label);
   }
   const waiting = state.status === "starting" || state.status === "browser";
   return ui.row({ key: "card-" + service.id, grow: 1, w: 0, minW: 0, h: 56, gap: 12, align: "center" }, [
@@ -306,7 +346,7 @@ function clientForm(deps, bot, ed, service) {
         }
         if (await connections.saveClient(kind, ed.clientId.Text(), ed.clientSecret.Text())) {
           close();
-          await connections.connect(service.id, bot.id, true);
+          await signIn(deps, service, bot.id, ed, true);
         }
       }, "primary"),
     ]),

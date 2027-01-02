@@ -214,20 +214,28 @@ for (const [platform, skip] of [["windows", process.platform === "win32" ? false
 // A server that lists what was last written, and signs in after `polls` looks.
 async function connected(options = {}) {
   const h = await openWindow({ bots: { a: bot("a"), b: bot("b") }, prefs: { selected: "a" }, sessions: { ses_a: { id: "ses_a" }, ses_b: { id: "ses_b" } }, ...options.host });
-  const s = { written: [], opened: [], credentials: {}, polls: options.polls ?? 1, status: options.status ?? "complete", deleted: [] };
+  const s = { written: [], opened: [], credentials: {}, polls: options.polls ?? 1, status: options.status ?? "complete", deleted: [], pasted: [] };
   h.AgentFile.writeConnections = async (_process, document) => {
     s.written.push(document === "" ? null : JSON.parse(document));
     return undefined;
   };
   h.ctx.GetService("System").OpenExternal = (url) => s.opened.push(url);
   const names = () => (s.written.at(-1)?.services ?? []).map((service) => service.name);
-  h.onRequest = async (method, route) => {
+  h.onRequest = async (method, route, body) => {
     const ok = (data) => ({ ok: true, status: 200, json: { data } });
     if (route === "/api/mcp") {
       return ok(names().map((name) => ({ name, integrationID: "mcp_" + name, status: { status: "connected" } })));
     }
-    const one = /^\/api\/integration\/mcp_(\w+?)(\/connect\/oauth(\/con_1)?)?$/.exec(route);
+    const one = /^\/api\/integration\/mcp_(\w+?)(\/connect\/oauth(\/con_1(?:\/complete)?)?)?$/.exec(route);
     if (one != null) {
+      if (one[3]?.endsWith("/complete")) {
+        s.pasted.push(body.code);
+        if (!body.code.includes("state=s&")) {
+          return { ok: false, status: 400, error: "This URL belongs to a different sign-in" };
+        }
+        s.polls = 1;
+        return ok(null);
+      }
       if (one[3]) {
         if (method === "DELETE") {
           s.deleted.push(route);
@@ -240,7 +248,7 @@ async function connected(options = {}) {
         return ok({ status: s.polls > 0 ? "pending" : s.status, message: "no" });
       }
       if (one[2]) {
-        return ok({ attemptID: "con_1", url: options.url ?? "https://vendor.example/authorize" });
+        return ok({ attemptID: "con_1", url: options.url ?? "https://vendor.example/authorize", ...(options.paste ? { paste: true } : {}) });
       }
       return ok({ methods: [{ id: "m", type: "oauth" }], connections: s.credentials[one[1]] ?? [] });
     }
@@ -489,6 +497,7 @@ test("every service and state has its words in both languages", () => {
     ...Connections.LEVELS.map((level) => "connections.level." + level),
     ...Object.keys(Connections.CLIENTS).flatMap((kind) => ["steps.", "open.", "invalid."].map((part) => "connections.client." + part + kind)),
     ...["loading", "starting", "browser", "signin", "failed"].map((state) => "connections.status." + state),
+    ...["step1", "step2", "step3", "label", "finish", "sending", "invalid", "unsupported", "busy"].map((part) => "connections.paste." + part),
   ];
   for (const key of keys) {
     assert.ok(en[key] && es[key], key);
@@ -1219,4 +1228,182 @@ test("a blocked tool is refused at every level, Full access included", async () 
   } finally {
     half.cleanup();
   }
+});
+
+test("a bots server: the browser is elsewhere, so the address it ends on is pasted, from the gallery", async () => {
+  const { h, s, button } = await connected({ polls: 999, paste: true });
+  h.AgentFile.isRemote = () => true;
+  h.AgentFile.remoteConnections = async () => false;
+  button("open-gallery").props.onPress();
+  press(h.render("panel", "bots", { directory: "/home/u/OpenCode Bots/a" }), "tab.connections");
+  await h.run(1, () => {});
+  assert.equal(button("open-gallery"), undefined, "an old bots server only says so");
+  h.AgentFile.remoteConnections = async () => true;
+  press(h.render("panel", "bots", { directory: "/home/u/OpenCode Bots/a" }), "tab.connections");
+  await h.run(1, () => {});
+  button("open-gallery").props.onPress();
+  button("connect-notion").props.onPress();
+  await h.run(2, () => {});
+  assert.deepEqual(s.opened, ["https://vendor.example/authorize"]);
+  const fields = () => find(h.render("dialog", "connect", {}), (n) => n.props?.key === "redirect");
+  fields()[0].props.editor.SetText("nonsense");
+  await button("paste-finish").props.onPress();
+  assert.deepEqual(s.pasted, [], "what is not an address is not sent");
+  fields()[0].props.editor.SetText("http://127.0.0.1:5000/callback?state=other&code=c");
+  const finish = () => find(h.render("dialog", "connect", {}), (n) => n.props?.key === "paste-finish")[0].props.onPress();
+  await finish();
+  assert.ok(fields()[0], "a wrong address keeps the sign-in waiting");
+  fields()[0].props.editor.SetText(" http://127.0.0.1:5000/callback?state=s&code=c ");
+  await finish();
+  await h.run(4, () => {});
+  assert.deepEqual(s.pasted, ["http://127.0.0.1:5000/callback?state=other&code=c", "http://127.0.0.1:5000/callback?state=s&code=c"]);
+  assert.deepEqual(h.store("bots").a.connections, { notion: "ask" });
+  assert.equal(fields().length, 0);
+  assert.ok(!JSON.stringify([h.store("bots"), h.store("prefs")]).includes("code=c"));
+});
+
+test("a bots server whose OpenCode cannot take the address opens no page", async () => {
+  const { h, s, button } = await connected({ polls: 999 });
+  h.AgentFile.isRemote = () => true;
+  h.AgentFile.remoteConnections = async () => true;
+  press(h.render("panel", "bots", { directory: "/home/u/OpenCode Bots/a" }), "tab.connections");
+  await h.run(1, () => {});
+  button("connect-notion").props.onPress();
+  await h.run(4, () => {});
+  assert.deepEqual(s.opened, []);
+  assert.equal(h.store("bots").a.connections, undefined);
+  assert.equal(s.written.at(-1), null);
+});
+
+test("with a bots server the connections are written there", async () => {
+  const file = require.resolve("../agentfile");
+  delete require.cache[file];
+  const F = require(file);
+  const sent = [];
+  let connections;
+  F.setHttp({ FetchAsync: async ({ url, json }) => {
+    sent.push([url, json]);
+    return { ok: true, json: { ok: true, configDir: "/c", home: "/h", connections } };
+  } });
+  F.setRemote({ url: "http://127.0.0.1:8789", token: "t" });
+  assert.equal(await F.remoteConnections(), false);
+  connections = true;
+  assert.equal(await F.remoteConnections(), true, "asked again once the server is updated");
+  assert.equal(await F.writeConnections({}, "{}", "half"), undefined);
+  assert.deepEqual(sent.at(-1), ["http://127.0.0.1:8789/write-connections", { document: "{}", plugin: "half" }]);
+  delete require.cache[file];
+});
+
+/** A bot's Connections on a bots server, with Notion's page open and waiting for its address. */
+async function pasting(options) {
+  const all = await connected({ polls: 999, paste: true, ...options });
+  const { h, button } = all;
+  h.AgentFile.isRemote = () => true;
+  h.AgentFile.remoteConnections = async () => true;
+  const tab = () => press(h.render("panel", "bots", { directory: "/home/u/OpenCode Bots/a" }), "tab.connections");
+  tab();
+  await h.run(1, () => {});
+  button("connect-notion").props.onPress();
+  await h.run(2, () => {});
+  const inGallery = (key) => find(h.render("dialog", "connect", {}), (n) => n.props?.key === key)[0];
+  return { ...all, tab, inGallery };
+}
+const ADDRESS = "http://127.0.0.1:5000/callback?state=s&code=c";
+
+test("cancelling while the address is being sent leaves no session behind", async () => {
+  const { h, s, inGallery } = await pasting();
+  const answer = h.onRequest;
+  let release;
+  h.onRequest = async (method, route, body) => {
+    if (route.endsWith("/complete")) {
+      await new Promise((resolve) => { release = resolve; });
+      s.credentials.bots_notion = [{ type: "credential", id: "cred_bots_notion" }];
+      return { ok: true, status: 204 };
+    }
+    return answer(method, route, body);
+  };
+  inGallery("redirect").props.editor.SetText(ADDRESS);
+  inGallery("paste-finish").props.onPress();
+  await h.run(0.5, () => {});
+  inGallery("paste-cancel").props.onPress();
+  await h.run(4, () => {});
+  assert.deepEqual(s.deleted, [], "nothing is decided while the answer is on its way");
+  release();
+  await h.run(4, () => {});
+  await settle();
+  assert.ok(s.deleted.includes("/api/credential/cred_bots_notion"), "the session it made is closed");
+  assert.equal(h.store("bots").a.connections, undefined);
+  assert.equal(s.written.at(-1), null);
+});
+
+test("one sign-in at a time with a bots server, and a short cut does not end it", async () => {
+  const { h, s, inGallery, button } = await pasting();
+  const answer = h.onRequest;
+  h.onRequest = async () => ({ ok: false, status: 0, error: "down" });
+  await h.run(8, () => {});
+  h.onRequest = answer;
+  await h.run(2, () => {});
+  assert.ok(inGallery("redirect"), "still waiting for the address");
+  inGallery("redirect").props.editor.SetText(ADDRESS);
+  const before = s.opened.length;
+  inGallery("paste-cancel").props.onPress();
+  await h.run(4, () => {});
+  button("connect-notion").props.onPress();
+  await h.run(2, () => {});
+  assert.equal(inGallery("redirect").props.editor.Text(), "", "an old address is not offered again");
+  assert.equal(s.opened.length, before + 1);
+});
+
+test("saving the same server keeps a sign-in open; moving to another ends it where it was started", async () => {
+  const { h, s, inGallery } = await pasting();
+  h.setStore("prefs", { ...h.store("prefs"), botsRemoteUrl: "http://127.0.0.1:1" });
+  const settings = (key) => find(h.render("settings", "bots", { target: "remote" }), (n) => n.props?.key === key)[0];
+  const save = async (url) => {
+    settings("botsRemoteUrl").props.editor.SetText(url);
+    settings("botsRemoteUrl").props.onSubmit();
+    await h.run(1, () => {});
+    await settle();
+  };
+  await save("http://127.0.0.1:1/");
+  assert.ok(inGallery("redirect"), "the same server: still waiting for the address");
+  assert.deepEqual(s.deleted, []);
+  const answer = h.onRequest;
+  const calls = [];
+  h.onRequest = async (method, route, body) => {
+    calls.push([method, route, h.store("prefs").botsRemoteUrl]);
+    return answer(method, route, body);
+  };
+  s.credentials.bots_notion = [{ type: "credential", id: "cred_bots_notion" }];
+  await save("http://127.0.0.1:2");
+  await h.run(4, () => {});
+  await settle();
+  const ended = calls.filter(([method]) => method === "DELETE");
+  assert.deepEqual(ended.map(([, route, at]) => [route, at]), [
+    ["/api/integration/mcp_bots_notion/connect/oauth/con_1", "http://127.0.0.1:1"],
+    ["/api/credential/cred_bots_notion", "http://127.0.0.1:1"],
+  ]);
+  assert.equal(h.store("prefs").botsRemoteUrl, "http://127.0.0.1:2");
+  assert.equal(h.store("bots").a.connections, undefined);
+  assert.equal(inGallery("redirect"), undefined);
+  assert.equal(s.written.at(-1), null, "nothing of the one left open reaches the new server");
+});
+
+test("the tab says where the access is kept, and that auto-accept answers for you", async () => {
+  const local = await connected();
+  const words = (all) => find(all.h.render("panel", "bots", { directory: "/home/u/OpenCode Bots/a" }), (n) => typeof n.props?.key === "string" && n.props.key.startsWith("note")).map((n) => JSON.stringify(n)).join("\n");
+  local.button("connect-notion").props.onPress();
+  await local.h.run(4, () => {});
+  const here = words(local);
+  assert.match(here, /"connections\.note"/);
+  assert.match(here, /"connections\.note\.ask"/);
+  local.h.AgentFile.isRemote = () => true;
+  local.h.AgentFile.remoteConnections = async () => true;
+  local.h.AgentFile.writeConnections = async () => undefined;
+  // Drawn again when something changes, as the server does when it is set.
+  local.button("level-notion").props.onChange({ value: "read" });
+  await local.h.run(1, () => {});
+  const there = words(local);
+  assert.match(there, /"connections\.note\.remote"/);
+  assert.doesNotMatch(there, /"connections\.note"/);
+  assert.doesNotMatch(there, /"connections\.note\.ask"/, "nothing left to ask");
 });

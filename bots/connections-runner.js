@@ -14,6 +14,11 @@ const APPEAR_S = 20;
 const SIGNIN_S = 600;
 // A sign-in noted longer ago than this belongs to an app that closed in the middle.
 const STALE_S = SIGNIN_S + 60;
+// How many looks in a row may fail before a sign-in is given up. With a bots server it waits for the user to copy an
+// address, over a network that can drop for a moment.
+const MISSES = 3;
+const REMOTE_MISSES = 20;
+const LEAVE_S = 5;
 // How often a locked keyring, and a service still loading, are looked at again.
 const LOCKED_S = 30;
 const LOADING_S = 4;
@@ -22,7 +27,7 @@ const LOADING_TRIES = 6;
 /**
  * @param {{ deps: any, wait: (seconds: number) => Promise<void>, spawn: (run: () => any) => void, now: () => number, getBots: () => any,
  *   saveBot: Function, getPrefs: () => any, setPref: (key: string, value: any) => void, secrets: () => any, write: Function,
- *   isRemote: () => boolean, openUrl: (url: string) => void, changed: { Fire: () => void }, fail: (text: string) => void, t: Function,
+ *   isRemote: () => boolean, remoteSupport: () => Promise<boolean>, openUrl: (url: string) => void, changed: { Fire: () => void }, fail: (text: string) => void, t: Function,
  *   disposed: () => boolean }} host
  */
 module.exports = function create(host) {
@@ -41,6 +46,7 @@ module.exports = function create(host) {
   let tries = 0;
   let following = false;
   let watching = false;
+  let supported = false;
 
   const enabled = () => {
     const list = host.getPrefs().connections;
@@ -70,6 +76,17 @@ module.exports = function create(host) {
     }
   }
 
+  // A bots server has to know how to hold connections. Whatever it missed while it did not answer is written once it does.
+  const usable = () => !host.isRemote() || supported;
+  async function check() {
+    const before = usable();
+    supported = host.isRemote() && (await host.remoteSupport()) === true;
+    if (usable() !== before) {
+      host.changed.Fire();
+    }
+    return usable();
+  }
+
   // Once the keyring opens, the services left out for want of their keys come back.
   function watchKeyring() {
     if (watching) {
@@ -96,12 +113,17 @@ module.exports = function create(host) {
     const next = queue.then(async () => {
       let last;
       for (let round = 0; round < 3; round += 1) {
-        if (host.isRemote() || host.disposed()) {
+        if (host.disposed()) {
           return undefined;
+        }
+        // Asked every time with a bots server: one that is down says so sooner than a write that waits for it.
+        if (host.isRemote() && !(await check())) {
+          // Nothing changed yet at the start; a change that cannot be written has to be told.
+          return initial ? undefined : t("connections.remote");
         }
         const list = enabled();
         for (const id of Object.keys(busy)) {
-          if (busy[id].applied && !list.includes(id)) {
+          if (busy[id].applied && !busy[id].moved && !list.includes(id)) {
             list.push(id);
           }
         }
@@ -155,13 +177,14 @@ module.exports = function create(host) {
       host.fail(t("connections.writeFailed", { error: err }));
       return;
     }
-    if (host.getPrefs().connectionsPending != null && !host.isRemote() && !host.disposed() && !Object.values(busy).some((job) => job.applied)) {
+    if (host.getPrefs().connectionsPending != null && usable() && !host.disposed() && !Object.values(busy).some((job) => job.applied)) {
       host.setPref("connectionsPending", undefined);
     }
   }
 
   // Brings the server half up to this version, and removes what a sign-in left if the app closed in the middle of it.
   async function start() {
+    await check();
     if (enabled().length > 0) {
       await sync(true);
       return;
@@ -232,6 +255,14 @@ module.exports = function create(host) {
       refreshing = (async () => {
         while (again && !host.disposed()) {
           again = false;
+          const before = usable();
+          if (!(await check())) {
+            states = {};
+            continue;
+          }
+          if (!before && enabled().length > 0) {
+            await sync();
+          }
           const next = {};
           for (const id of enabled()) {
             next[id] = await look(id);
@@ -324,7 +355,13 @@ module.exports = function create(host) {
   // if there is a session: it was made with the app keys that have just been replaced.
   async function connect(id, botId, fresh) {
     const service = Connections.byId(id);
-    if (service == null || busy[id] != null || leaving[id] || host.isRemote()) {
+    if (service == null || busy[id] != null || leaving[id] || !usable()) {
+      return false;
+    }
+    const other = host.isRemote() ? Object.keys(busy)[0] : undefined;
+    if (other != null) {
+      // There is one place to paste an address.
+      host.fail(t("connections.paste.busy", { name: Connections.byId(other).label }));
       return false;
     }
     const job = { stage: "starting", cancelled: false, applied: false };
@@ -413,39 +450,128 @@ module.exports = function create(host) {
       await request("DELETE", one);
       return false;
     }
+    if (host.isRemote()) {
+      if (attempt.paste !== true) {
+        host.fail(t("connections.paste.unsupported", { name: service.label }));
+        await request("DELETE", one);
+        return false;
+      }
+      job.paste = one + "/complete";
+    }
     job.stage = "browser";
     host.changed.Fire();
     host.openUrl(attempt.url);
     const until = host.now() + SIGNIN_S;
     let misses = 0;
+    // Nothing is left signed in by a sign-in that was given up: one that was there before stays.
+    const dropNew = async () => {
+      const now = await look(service.id);
+      let problem = now.unreachable ? (now.error ?? "") : null;
+      for (const credential of now.credentials) {
+        if (!state.credentials.includes(credential)) {
+          const [, kept] = await request("DELETE", "/api/credential/" + encode(credential));
+          problem = kept ?? problem;
+        }
+      }
+      if (problem != null) {
+        host.fail(t("connections.disconnectFailed", { name: service.label, error: problem }));
+      }
+    };
+    job.end = async () => {
+      await request("DELETE", one);
+      if (job.sent || job.moved) {
+        await dropNew();
+      }
+    };
     for (;;) {
       await host.wait(POLL_S);
+      if (job.moved) {
+        // leave() ends it, and needs the server it signs out of until it is done.
+        await job.ended;
+        return false;
+      }
+      if (job.sending) {
+        // The address is on its way: what it did is not known yet, so nothing can be cancelled or given up.
+        continue;
+      }
       const [answer, pollErr] = await request("GET", one);
+      if (job.moved) {
+        await job.ended;
+        return false;
+      }
       const status = dataOf(answer);
       if (status != null && status.status === "complete") {
         if (!stopped()) {
           return true;
         }
-        // Cancelled just as it finished: the new session goes, one that was there before stays.
-        for (const credential of (await look(service.id)).credentials) {
-          if (!state.credentials.includes(credential)) {
-            await request("DELETE", "/api/credential/" + encode(credential));
-          }
-        }
+        // Cancelled just as it finished.
+        await dropNew();
         return false;
       }
       misses = pollErr != null || status == null ? misses + 1 : 0;
       const over = host.now() >= until;
-      const failed = misses >= 3 || (status != null && (status.status === "failed" || status.status === "expired"));
+      const failed = misses >= (host.isRemote() ? REMOTE_MISSES : MISSES) || (status != null && (status.status === "failed" || status.status === "expired"));
       if (!stopped() && !over && !failed) {
         continue;
       }
       if (!stopped()) {
         host.fail(t("connections.signinFailed", { name: service.label, error: failed ? (pollErr ?? status?.message ?? "") : t("connections.signinTimeout") }));
       }
-      await request("DELETE", one);
+      await job.end();
       return false;
     }
+  }
+
+  // On a bots server the browser is on another machine than OpenCode, so the page it lands on never loads here. OpenCode
+  // takes that page's address instead, and holds it to the same checks.
+  async function finish(id, address) {
+    const job = busy[id];
+    if (job == null || job.paste == null || job.sending || job.cancelled) {
+      return false;
+    }
+    const text = address.trim();
+    if (!/^https?:\/\/\S+[?&]\S+$/i.test(text)) {
+      host.fail(t("connections.paste.invalid"));
+      return false;
+    }
+    job.sending = true;
+    job.sent = true;
+    host.changed.Fire();
+    const [, err] = await request("POST", job.paste, { code: text });
+    job.sending = false;
+    if (job.cancelled) {
+      return false;
+    }
+    if (err != null) {
+      host.changed.Fire();
+      host.fail(t("connections.signinFailed", { name: Connections.byId(id).label, error: err }));
+      return false;
+    }
+    job.paste = undefined;
+    job.stage = "starting";
+    host.changed.Fire();
+    return true;
+  }
+
+  // The bots are about to live somewhere else. A sign-in still open is ended where it was started: in the new place nobody
+  // knows it. A server that does not answer is not waited for.
+  async function leave() {
+    await Promise.all(Object.values(busy).map(async (job) => {
+      job.cancelled = true;
+      job.moved = true;
+      if (job.end != null) {
+        job.ended = Promise.race([job.end(), host.wait(LEAVE_S)]);
+        await job.ended;
+      }
+    }));
+  }
+
+  async function arrive() {
+    await check();
+    if (enabled().length > 0) {
+      await sync(true);
+    }
+    await refresh();
   }
 
   function cancel(id) {
@@ -469,7 +595,7 @@ module.exports = function create(host) {
   // here until OpenCode has really forgotten the session; when it does not even list the service, the answer is
   // "unlisted" and the user decides (`force`).
   async function disconnect(id, force) {
-    if (busy[id] != null || leaving[id] || host.isRemote()) {
+    if (busy[id] != null || leaving[id] || !usable()) {
       return false;
     }
     leaving[id] = true;
@@ -505,10 +631,10 @@ module.exports = function create(host) {
   }
 
   return {
-    available: () => !host.isRemote(),
+    available: usable,
     stateOf: (id) => {
       if (busy[id] != null) {
-        return { status: busy[id].stage };
+        return { status: busy[id].stage, paste: busy[id].paste != null, sending: busy[id].sending === true };
       }
       return enabled().includes(id) ? (states[id] ?? { status: "loading" }) : { status: "none" };
     },
@@ -516,6 +642,7 @@ module.exports = function create(host) {
     keysInUse: (kind) => usedBy(kind).length > 0,
     keyUsers: (kind) => usedBy(kind),
     connect,
+    finish,
     cancel,
     disconnect,
     saveClient,
@@ -524,6 +651,9 @@ module.exports = function create(host) {
     refresh,
     sync,
     start,
+    remote: () => host.isRemote(),
+    leave,
+    arrive,
     enabled,
     setup: (kind) => host.openUrl(Connections.CLIENTS[kind].setup),
   };

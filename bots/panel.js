@@ -94,6 +94,8 @@ function editorsFor(bot) {
     skillBody: make(""),
     clientId: make(""),
     clientSecret: make(""),
+    redirect: make(""),
+    redirectHere: make(""),
   };
   editors.set(bot.id, set);
   followed.set(bot.id, Object.fromEntries(Object.entries(FIELDS).map(([name, read]) => [name, read(bot)])));
@@ -2146,7 +2148,7 @@ let currentTab = "profile";
 const TAB_FIELDS = {
   profile: ["name", "description"],
   behavior: ["instructions", "skillSearch", "skillName", "skillDesc", "skillBody"],
-  connections: [],
+  connections: ["redirect"],
   memory: ["profile", "memory", "search", "noteName", "noteBody"],
   routines: ["routineName", "routinePrompt", "routineTime", "routineValue"],
   team: [],
@@ -2241,7 +2243,7 @@ function panelBody(view, bot, ed, read) {
     }
   } else if (currentTab === "connections") {
     if (bot.owned === true) {
-      sections.push(...ConnectionsView.section(deps, bot));
+      sections.push(...ConnectionsView.section(deps, bot, ed));
     }
   } else if (currentTab === "memory") {
     sections.push(memorySection(view, bot, ed));

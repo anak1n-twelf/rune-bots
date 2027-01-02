@@ -975,7 +975,18 @@ F.removeBotSkill = async function removeBotSkill(process, skillId) {
   return err;
 };
 
+// Connections need a bots server that can hold them; an older one only says "not found". Asked every time, not taken from
+// remoteInfo: it may have been updated, or be down.
+F.remoteConnections = async function remoteConnections() {
+  const [err, info] = await remoteCall("GET", "/health");
+  return err == null && info != null && info.connections === true;
+};
+
 F.writeConnections = async function writeConnections(process, document, plugin) {
+  if (F.isRemote()) {
+    const [err] = await remoteCall("POST", "/write-connections", { document, plugin });
+    return err;
+  }
   const [env, isWindows, envErr] = await baseEnv(process, {});
   if (envErr != null) {
     return envErr;
