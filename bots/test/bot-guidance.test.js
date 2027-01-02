@@ -117,3 +117,10 @@ test("each tool says what it is for and explains its fields; the dashboard names
 test("the skill tells the bot what to hand over for a routine", () => {
   assert.match(Skill.text, /only they can create it, so give them the name, the time and the instruction/);
 });
+
+test("the dashboard skill's version changes when its text does", () => {
+  const one = Skill.make({ ...Skill.WORDS, skill: "s1" });
+  const two = Skill.make({ ...Skill.WORDS, skill: "s2" });
+  assert.notEqual(one.version, two.version);
+  assert.equal(one.version, Skill.make({ ...Skill.WORDS, skill: "s1" }).version);
+});
