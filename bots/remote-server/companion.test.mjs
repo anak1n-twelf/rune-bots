@@ -15,6 +15,8 @@ let child = null;
 let upstream = null;
 let upstreamAuth = '';
 let upstreamPath = '';
+const upstreamSeen = [];
+let upstreamData = null;
 
 const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
 function call(method, p, body, token) {
@@ -27,7 +29,9 @@ before(async () => {
   upstream = http.createServer((req, res) => {
     upstreamAuth = req.headers.authorization || '';
     upstreamPath = req.url || '';
+    upstreamSeen.push(req.method + ' ' + upstreamPath);
     res.writeHead(200, { 'content-type': 'application/json' });
+    if (upstreamData != null) return res.end(JSON.stringify({ data: upstreamData[upstreamPath] ?? null }));
     res.end(JSON.stringify({ data: [{ id: 'bot-carlos', name: 'Bot-carlos' }] }));
   });
   await new Promise((r) => upstream.listen(0, '127.0.0.1', r));
@@ -221,3 +225,53 @@ test('a request body over the limit gets 413 and the server keeps serving', asyn
   assert.equal(health.status, 200, 'the server is still up after refusing the body');
 });
 
+test('connections: the document and the OpenCode plugin are written, private, and removed together', async () => {
+  const document = JSON.stringify({ version: 1, services: [], agents: {} });
+  const doc = path.join(configDir, 'rune-bots', 'connections.json');
+  const js = path.join(configDir, 'plugins', 'rune-bots-connections.js');
+  assert.equal((await (await call('GET', '/health')).json()).connections, true);
+  for (const body of [{}, { document: 'x', plugin: 'y' }, { document: '{}', plugin: 'y' }, { document, plugin: '' }]) {
+    assert.equal((await call('POST', '/write-connections', body)).status, 400);
+  }
+  assert.ok(!fs.existsSync(doc) && !fs.existsSync(js));
+  assert.equal((await call('POST', '/write-connections', { document, plugin: '// half' })).status, 200);
+  assert.deepEqual([fs.readFileSync(doc, 'utf8'), fs.readFileSync(js, 'utf8')], [document, '// half']);
+  if (process.platform !== 'win32') assert.equal(fs.statSync(doc).mode & 0o777, 0o600);
+  fs.writeFileSync(path.join(configDir, 'plugins', 'mine.js'), 'x');
+  assert.equal((await call('POST', '/write-connections', { document: '', plugin: '' })).status, 200);
+  assert.ok(!fs.existsSync(doc) && !fs.existsSync(js));
+  assert.ok(fs.existsSync(path.join(configDir, 'plugins', 'mine.js')), "the user's own plugins stay");
+});
+
+test('oc proxy signs in and out only of the accounts Connections added', async () => {
+  const oc = async (method, p, body) => {
+    upstreamSeen.length = 0;
+    const r = await call('POST', '/oc', { method, path: p, body });
+    return [r.status, upstreamSeen.some((line) => line === method + ' ' + p)];
+  };
+  upstreamData = {
+    '/api/mcp': [{ name: 'bots_notion', integrationID: 'mcp_ours' }, { name: 'notion', integrationID: 'mcp_mine' }, { name: 'bots_x' }],
+    '/api/integration/mcp_ours': { connections: [{ id: 'cred_ours' }] },
+  };
+  for (const [method, p] of [
+    ['GET', '/api/mcp'],
+    ['GET', '/api/integration/mcp_ours'],
+    ['POST', '/api/integration/mcp_ours/connect/oauth'],
+    ['GET', '/api/integration/mcp_ours/connect/oauth/con_1'],
+    ['POST', '/api/integration/mcp_ours/connect/oauth/con_1/complete'],
+    ['DELETE', '/api/integration/mcp_ours/connect/oauth/con_1'],
+    ['DELETE', '/api/credential/cred_ours'],
+  ]) assert.deepEqual(await oc(method, p, {}), [200, true], method + ' ' + p);
+  for (const [method, p] of [
+    ['GET', '/api/credential'],
+    ['POST', '/api/credential'],
+    ['GET', '/api/integration'],
+    ['GET', '/api/integration/mcp_mine'],
+    ['POST', '/api/integration/mcp_mine/connect/oauth'],
+    ['POST', '/api/integration/openai/connect/oauth'],
+    ['POST', '/api/integration/mcp_ours/connect/key'],
+    ['GET', '/api/integration/mcp_ours?location=x'],
+    ['DELETE', '/api/credential/cred_model_provider'],
+  ]) assert.deepEqual(await oc(method, p, {}), [403, false], method + ' ' + p);
+  upstreamData = null;
+});

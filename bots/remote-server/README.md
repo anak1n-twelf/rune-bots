@@ -42,6 +42,29 @@ Creating a bot then writes its agent file, memory and workspace folder on the
 VPS, and its chat session is created by the connected server there; the sidebar,
 avatars and panel stay in Rune as usual.
 
+## Connections
+
+A bot's **Connections** tab works with a bots server too. The companion writes `rune-bots/connections.json` and
+`plugins/rune-bots-connections.js` in its config folder, and the OpenCode there adds the servers and keeps the sign-ins.
+
+- **Signing in.** Your browser is on the desktop and OpenCode is not, so the sign-in ends on a `127.0.0.1` page that
+  does not load. Copy its whole address and paste it in Bots. OpenCode checks that it belongs to that sign-in. This needs
+  an OpenCode with `paste` in its OAuth attempts.
+- **App keys** for Google, Slack and GitHub stay in the desktop's keyring and are also in `connections.json` on the
+  server, as they are in local mode. They travel to it like the rest: use the tunnel, the tailnet or your own TLS.
+- **OpenCode running as another user.** Give the companion's user write access to `plugins/` and `rune-bots/` in that
+  config folder, and OpenCode's user read access to what it writes there. With ACLs, for a companion that runs as `me`
+  and an OpenCode that runs as `opencode`:
+
+  ```sh
+  C=/home/opencode/.config/opencode
+  sudo -u opencode mkdir -p $C/plugins $C/rune-bots && sudo chmod 700 $C/rune-bots
+  sudo setfacl -m u:me:rwx $C/plugins $C/rune-bots
+  sudo setfacl -d -m u:me:rw,u:opencode:rw,g::-,o::- $C/rune-bots
+  ```
+- **Moving to another server, or back to this computer,** leaves what was connected on the old one. Disconnect there first.
+- An older companion says that it does not support Connections; updating `bots-remote-server.mjs` is enough.
+
 ## Security
 
 - **Guard the token like an SSH key.** It is the only auth (header
@@ -55,6 +78,9 @@ avatars and panel stay in Rune as usual.
 - `POST /oc` only forwards an allowlist of the OpenCode calls the plugin makes;
   anything else is 403. Paths the URL parser would rewrite (`.`/`..` segments,
   backslashes, percent-escapes) are refused with 400 before the allowlist runs.
+- Signing in and out through `/oc` only reaches the servers Connections added (`bots_*`), never your model providers or
+  your own MCP servers. Whoever holds the token can still write OpenCode's plugin for Connections, which is code that
+  runs as OpenCode: one more reason to guard it.
 - Every path is confined to its base (agents, bots memory, knowledge, skills,
   and workspaces under the server home) and symlinks/reparse points are
   rejected, mirroring the local shell backends.

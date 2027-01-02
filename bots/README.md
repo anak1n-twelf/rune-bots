@@ -111,10 +111,14 @@ adds the vendor's own MCP server to OpenCode, and OpenCode does the sign-in in y
 A tool Bots does not recognise as reading counts as a change. Bots can message each other, so a bot without access can
 still ask one that has it; keep **Ask before changes** where that matters.
 
+The question is OpenCode's own permission request. If OpenCode is set to **auto-accept permissions**, it answers yes for you and
+changes go through without asking; **Read only** still refuses them. These levels cover only what you connect here: a
+server in the `opencode.json` of a bot's own folder follows OpenCode's rules, not these.
+
 Access applies to the connection. A bot that can also drive a browser where you are signed in can reach the same account
 that way; it is told to ask you first, but OpenCode does not enforce that.
 
-Most services only need you to sign in. Google, Slack and GitHub require an app of your own: the gallery opens the page to create it and asks once for the client ID and secret. For Google, that page also turns on the APIs, and the app works only for the Google account that creates it. **App keys** next to a service replaces those keys, or deletes them once nothing uses them. Connections are not available in remote mode.
+Most services only need you to sign in. Google, Slack and GitHub require an app of your own: the gallery opens the page to create it and asks once for the client ID and secret. For Google, that page also turns on the APIs, and the app works only for the Google account that creates it. **App keys** next to a service replaces those keys, or deletes them once nothing uses them. With a [bots server](remote-server/README.md#connections), sign-in has one more step: the page it ends on does not load, and you paste its address in Bots.
 
 Making a bot read-only lowers all its connections to **Read only**, and they stay there if you change it back: choose a wider access again yourself.
 

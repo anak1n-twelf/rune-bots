@@ -80,7 +80,8 @@ function decodeB64(s) {
 }
 function writeAtomic(file, buf) {
   const tmp = file + '.tmp-' + process.pid;
-  fs.writeFileSync(tmp, buf);
+  unlinkIfExists(tmp); // what was left there, or a link to somewhere else, is not written through
+  fs.writeFileSync(tmp, buf, { flag: 'wx' });
   fs.renameSync(tmp, file);
 }
 function unlinkIfExists(file) {
@@ -246,6 +247,41 @@ function handleEnsureDir(body) {
   return { ok: true, path: target };
 }
 
+// Connections: the document with the servers to add and what each bot may do, and the OpenCode plugin that reads it. An
+// empty document takes both away. The document can hold app keys, so only this user reads it, and the user who owns the
+// config folder when OpenCode runs as another one (through the group or ACL that already lets us write there).
+function writePrivate(file, text) {
+  const tmp = file + '.tmp-' + process.pid;
+  unlinkIfExists(tmp);
+  fs.writeFileSync(tmp, text, { mode: 0o600, flag: 'wx' });
+  if (typeof process.getuid === 'function' && fs.statSync(CONFIG_DIR).uid !== process.getuid()) fs.chmodSync(tmp, 0o640);
+  fs.renameSync(tmp, file);
+}
+
+function handleWriteConnections(body) {
+  const { document, plugin } = body;
+  if (typeof document !== 'string' || typeof plugin !== 'string') throw bad('invalid connections');
+  const own = confined(CONFIG_DIR, path.join(CONFIG_DIR, 'rune-bots'));
+  const plugins = confined(CONFIG_DIR, path.join(CONFIG_DIR, 'plugins'));
+  const doc = path.join(own, 'connections.json');
+  const js = path.join(plugins, 'rune-bots-connections.js');
+  for (const target of [doc, js]) rejectSymlinkChain(CONFIG_DIR, target);
+  if (document === '') {
+    unlinkIfExists(js);
+    unlinkIfExists(doc);
+    return { ok: true };
+  }
+  let parsed = null;
+  try { parsed = JSON.parse(document); } catch { /* refused below */ }
+  if (parsed == null || !Array.isArray(parsed.services) || parsed.agents == null || typeof parsed.agents !== 'object' || plugin === '') {
+    throw bad('invalid connections');
+  }
+  fs.mkdirSync(own, { recursive: true, mode: 0o700 });
+  fs.mkdirSync(plugins, { recursive: true });
+  writePrivate(doc, document);
+  writeAtomic(js, plugin);
+  return { ok: true };
+}
 // The plugin only needs these OpenCode calls while remote mode is on. Anything
 // else is refused: the companion token must not become full control of the
 // serve process (tools, MCP, arbitrary sessions).
@@ -262,6 +298,12 @@ const OC_ALLOW = [
   { method: 'PATCH', re: /^\/api\/session\/[^/?#]+$/ },
   { method: 'PATCH', re: /^\/api\/project\/[^/?#]+$/ },
   { method: 'DELETE', re: /^\/api\/experimental\/automation\/[^/?#]+$/ },
+  // Connections (see ownAccount below)
+  { method: 'GET', re: /^\/api\/mcp$/ },
+  { method: 'GET', re: /^\/api\/integration\/[^/?#]+(\/connect\/oauth\/[^/?#]+)?$/ },
+  { method: 'POST', re: /^\/api\/integration\/[^/?#]+\/connect\/oauth(\/[^/?#]+\/complete)?$/ },
+  { method: 'DELETE', re: /^\/api\/integration\/[^/?#]+\/connect\/oauth\/[^/?#]+$/ },
+  { method: 'DELETE', re: /^\/api\/credential\/[^/?#]+$/ },
 ];
 function ocAllowed(method, pathname) {
   return OC_ALLOW.some((entry) => entry.method === method && entry.re.test(pathname));
@@ -282,6 +324,41 @@ function ocTarget(p) {
   return { pathname: u.pathname, search: u.search };
 }
 
+// Signing in and out reaches the accounts OpenCode holds, and not all of them are the bots': a credential here can be
+// the user's model provider. These calls pass only for the servers Connections added, whose names start with "bots_".
+const OWN_INTEGRATION = /^\/api\/integration\/([^/]+)(?:\/connect\/oauth(?:\/[^/]+(?:\/complete)?)?)?$/;
+const OWN_CREDENTIAL = /^\/api\/credential\/([^/]+)$/;
+async function ownAccount(pathname) {
+  const integration = OWN_INTEGRATION.exec(pathname);
+  const credential = OWN_CREDENTIAL.exec(pathname);
+  if (integration == null && credential == null) return true;
+  const list = (await openCode('GET', '/api/mcp')).body?.data;
+  const own = (Array.isArray(list) ? list : []).filter((item) => typeof item?.name === 'string' && item.name.startsWith('bots_') && typeof item.integrationID === 'string').map((item) => item.integrationID);
+  if (integration != null) return own.includes(integration[1]);
+  for (const id of new Set(own)) {
+    const held = (await openCode('GET', '/api/integration/' + encodeURIComponent(id))).body?.data?.connections;
+    if (Array.isArray(held) && held.some((item) => item?.id === credential[1])) return true;
+  }
+  return false;
+}
+
+async function openCode(method, target, body) {
+  const headers = {};
+  if (OPENCODE_PASSWORD) headers.authorization = 'Basic ' + Buffer.from('opencode:' + OPENCODE_PASSWORD).toString('base64');
+  const hasBody = body != null && method !== 'GET';
+  if (hasBody) headers['content-type'] = 'application/json';
+  const upstream = await fetch(OPENCODE_URL.replace(/\/+$/, '') + target, {
+    method,
+    headers,
+    body: hasBody ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(60000),
+  });
+  const text = await upstream.text();
+  let parsed;
+  try { parsed = JSON.parse(text); } catch { parsed = text; }
+  return { status: upstream.status, body: parsed };
+}
+
 // Proxies one allowlisted OpenCode call to the local serve process. The serve
 // password (if any) stays on this machine: the plugin only sends the companion
 // token, never the serve password.
@@ -298,21 +375,11 @@ async function handleOc(body, finish) {
   if (!OPENCODE_URL) {
     return finish(200, { status: 502, body: { error: 'opencode proxy not configured (set BOTS_OPENCODE_URL)' } });
   }
-  const headers = {};
-  if (OPENCODE_PASSWORD) headers.authorization = 'Basic ' + Buffer.from('opencode:' + OPENCODE_PASSWORD).toString('base64');
-  const hasBody = body.body != null && method !== 'GET';
-  if (hasBody) headers['content-type'] = 'application/json';
   try {
-    const upstream = await fetch(OPENCODE_URL.replace(/\/+$/, '') + pathname + target.search, {
-      method,
-      headers,
-      body: hasBody ? JSON.stringify(body.body) : undefined,
-      signal: AbortSignal.timeout(60000),
-    });
-    const text = await upstream.text();
-    let parsed;
-    try { parsed = JSON.parse(text); } catch { parsed = text; }
-    return finish(200, { status: upstream.status, body: parsed });
+    if (!(await ownAccount(pathname)) || (target.search !== '' && (OWN_INTEGRATION.test(pathname) || OWN_CREDENTIAL.test(pathname)))) {
+      return finish(403, { error: 'not an account of the bots: ' + method + ' ' + pathname });
+    }
+    return finish(200, await openCode(method, pathname + target.search, body.body));
   } catch (e) {
     return finish(200, { status: 502, body: { error: 'opencode unreachable: ' + String(e.message || e).slice(0, 160) } });
   }
@@ -348,7 +415,7 @@ const server = http.createServer((req, res) => {
   };
   try {
     if (route === 'GET /health') {
-      return finish(200, { ok: true, home: HOME, configDir: CONFIG_DIR, defaultRoot: BOTS_ROOT, platform: PLATFORM, openCodeUrl: OPENCODE_URL || null });
+      return finish(200, { ok: true, home: HOME, configDir: CONFIG_DIR, defaultRoot: BOTS_ROOT, platform: PLATFORM, openCodeUrl: OPENCODE_URL || null, connections: OPENCODE_URL !== '' });
     }
     if (route === 'GET /knowledge') return finish(200, handleReadKnowledge(url));
     if (req.method !== 'POST') return finish(404, { error: 'not found' });
@@ -362,6 +429,7 @@ const server = http.createServer((req, res) => {
         if (route === 'POST /remove-knowledge') return finish(200, handleRemoveKnowledge(body));
         if (route === 'POST /write-skill') return finish(200, handleWriteSkill(body));
         if (route === 'POST /remove-skill') return finish(200, handleRemoveSkill(body));
+        if (route === 'POST /write-connections') return finish(200, handleWriteConnections(body));
         if (route === 'POST /ensure-dir') return finish(200, handleEnsureDir(body));
         if (route === 'POST /oc') return handleOc(body, finish);
         return finish(404, { error: 'not found' });
