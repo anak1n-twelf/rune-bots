@@ -210,4 +210,8 @@ for (let i = 0; i < chars.length; i += 1) {
 return { NAME, text, body: BODY, version: String(text.length) + "-" + String(sum) };
 };
 
-Object.assign(exports, exports.make(WORDS));
+// Bots' own guide, written when something first reads it: most starts need only its version, and Fridge nothing.
+let own = null;
+for (const key of ["NAME", "text", "body", "version"]) {
+  Object.defineProperty(exports, key, { enumerable: true, get: () => (own ??= exports.make(WORDS))[key] });
+}

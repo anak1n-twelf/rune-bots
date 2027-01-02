@@ -16,7 +16,15 @@ const Model = require("./model");
 const Side = require("./dashboard-side");
 const Sprite = require("./sprite");
 const Avatar = require("./avatar");
-const Panel = require("./panel");
+// The panel and its connections and skills, loaded the first time one of their parts is on screen.
+let panelModule = null;
+function Panel() {
+  if (panelModule === null) {
+    panelModule = require("./panel");
+    panelModule.init(deps);
+  }
+  return panelModule;
+}
 const Workspace = require("./workspace");
 const Lists = require("./lists")({
   deps: () => deps,
@@ -1265,8 +1273,8 @@ function newForm(view) {
   return ui.col({ key: "form", w: "full", gap: 12 }, [
     ui.field({ key: "name", editor: editors.name, w: "full", placeholder: deps.t("config.name"), onSubmit: create }),
     ui.field({ key: "description", editor: editors.description, w: "full", placeholder: deps.t("config.description"), onSubmit: create }),
-    Panel.multilineField(view, "instructions", editors.instructions, 96, deps.t("config.instructions.placeholder")),
-    Panel.avatarGrid(view, "new", draft.avatar, draft.material, draft.color, pickAvatar),
+    Panel().multilineField(view, "instructions", editors.instructions, 96, deps.t("config.instructions.placeholder")),
+    Panel().avatarGrid(view, "new", draft.avatar, draft.material, draft.color, pickAvatar),
     ...(moreOpen ? newOptions(view, pickAvatar) : []),
     ui.row({ key: "actions", w: "full", gap: 8, justify: "between", align: "center" }, [
       ui.button({
@@ -1290,11 +1298,11 @@ function newForm(view) {
 
 function newOptions(view, pickAvatar) {
   return [
-    Panel.materialChips(view, "new", draft.avatar, draft.material, (material) => {
+    Panel().materialChips(view, "new", draft.avatar, draft.material, (material) => {
       draft.material = material;
       deps.changed.Fire();
     }, pickAvatar),
-    Panel.swatches(view, draft.color, (hex) => {
+    Panel().swatches(view, draft.color, (hex) => {
       draft.color = hex;
       deps.changed.Fire();
     }),
@@ -1320,7 +1328,7 @@ function newOptions(view, pickAvatar) {
       ui.settingsRow({ id: "permission", title: deps.t("config.permissions"), description: deps.t("perm." + draft.permission + ".about") }, ui.select({
         key: "permission",
         value: draft.permission,
-        options: Panel.permissionOptions(),
+        options: Panel().permissionOptions(),
         onChange: (event) => {
           draft.permission = event.value ?? "ask";
           deps.changed.Fire();
@@ -1329,7 +1337,7 @@ function newOptions(view, pickAvatar) {
       ui.settingsRow({ id: "model", title: deps.t("config.model") }, ui.select({
         key: "model",
         value: draft.model,
-        options: Panel.modelOptions(),
+        options: Panel().modelOptions(),
         onChange: (event) => {
           draft.model = event.value ?? "";
           deps.changed.Fire();
@@ -1843,7 +1851,7 @@ function callBotSection(view, bot) {
     ui.settingsRow(
       { id: bot.id + "-call-instr", title: deps.t("call.instructions"), description: deps.t("call.instructions.placeholder") },
       ui.col({ gap: 6, w: 320 }, [
-        Panel.multilineField(view, bot.id + ":callInstr", editor, 80, deps.t("call.instructions.placeholder")),
+        Panel().multilineField(view, bot.id + ":callInstr", editor, 80, deps.t("call.instructions.placeholder")),
         ui.row({ key: bot.id + ":instrButtons", gap: 6, justify: "end" }, [
           ui.button({
             text: deps.t("call.instructions.reset"),
@@ -2410,7 +2418,7 @@ function advancedTab() {
 
 
 V.forgetBot = function (id) {
-  Panel.forgetBot(id);
+  panelModule?.forgetBot(id); // nothing to forget before it loads
 };
 
 /** The bot the panel shows: the one whose chat it stands beside, and the selected one in any other chat. */
@@ -2434,20 +2442,21 @@ function noBots() {
 
 V.new = function (nextDeps) {
   deps = nextDeps;
-  Panel.init(deps);
+  panelModule?.init(deps);
+  deps.models.Changed.Connect(() => panelModule?.modelsChanged());
   draft.material = Avatar.material(deps.getPrefs().defaultMaterial);
   return {
     sidebar,
     composerBefore,
     newDialog,
     fleet,
-    connectDialog: Panel.connectDialog,
+    connectDialog: (view) => Panel().connectDialog(view),
     panel: (view, props) => {
       const bot = panelBot(props?.sessionId);
       if (bot == null) {
         return noBots();
       }
-      return Panel.render(view, bot, props);
+      return Panel().render(view, bot, props);
     },
     settings,
     // The route is reported outside render (setup and App.RouteChanged): opening Settings › Bots starts the one call

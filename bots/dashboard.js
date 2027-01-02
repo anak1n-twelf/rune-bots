@@ -748,7 +748,7 @@ module.exports = function createDashboard(host) {
   task.spawn(teach);
 
   const reader = (me) => me.bot ?? me.session;
-  const lesson = Skill.make(W);
+  let lesson = null; // the guide in this plugin's words, written when a bot asks for it
   const TOOLS = [
     {
       name: W.read,
@@ -767,7 +767,7 @@ module.exports = function createDashboard(host) {
           if (typeof other === "string" && me.bot === undefined) {
             throw new Error(other);
           }
-          return lesson.body;
+          return (lesson ??= Skill.make(W)).body;
         }
         const now = doc();
         if (args?.id != null) {

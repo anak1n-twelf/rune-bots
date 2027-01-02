@@ -1,21 +1,22 @@
 // UTF-8 helpers for Psychoscript, which has no Buffer, TextEncoder or btoa.
 // Luau string lengths and string.sub count bytes, so the memory budgets keep byte units.
 //
-// They walk code units instead of `for (const ch of text)`, which makes a string per character. Half a surrogate pair
-// counts as a character of its own (3 bytes).
+// They split the text once and read the pieces. In Psychoscript, charCodeAt(i) on a text with any character outside
+// ASCII walks from its start every time: 17 KB took 150 to 300 ms, and the host stops a plugin at 250. Half a surrogate
+// pair counts as a character of its own (3 bytes).
 
-function isPair(text, i, code) {
-  if (code < 0xd800 || code > 0xdbff || i + 1 >= text.length) return false;
-  const next = text.charCodeAt(i + 1);
+function isPair(units, i, code) {
+  if (code < 0xd800 || code > 0xdbff || i + 1 >= units.length) return false;
+  const next = units[i + 1].charCodeAt(0);
   return next >= 0xdc00 && next <= 0xdfff;
 }
 
 // Byte length of the UTF-8 encoding of `text`.
 function byteLength(text) {
-  const s = String(text);
+  const s = String(text).split("");
   let n = s.length;
   for (let i = 0; i < s.length; i++) {
-    const c = s.charCodeAt(i);
+    const c = s[i].charCodeAt(0);
     if (c < 0x80) continue;
     if (c < 0x800) {
       n += 1;
@@ -29,16 +30,16 @@ function byteLength(text) {
 
 // The UTF-8 bytes of `text` as an array of numbers.
 function encode(text) {
-  const s = String(text);
+  const s = String(text).split("");
   const out = [];
   for (let i = 0; i < s.length; i++) {
-    let c = s.charCodeAt(i);
+    let c = s[i].charCodeAt(0);
     if (c < 0x80) {
       out.push(c);
     } else if (c < 0x800) {
       out.push(0xc0 | (c >> 6), 0x80 | (c & 0x3f));
     } else if (isPair(s, i, c)) {
-      c = 0x10000 + ((c - 0xd800) << 10) + (s.charCodeAt(++i) - 0xdc00);
+      c = 0x10000 + ((c - 0xd800) << 10) + (s[++i].charCodeAt(0) - 0xdc00);
       out.push(0xf0 | (c >> 18), 0x80 | ((c >> 12) & 0x3f), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f));
     } else {
       out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f));
@@ -49,17 +50,18 @@ function encode(text) {
 
 // The longest prefix of `text` whose UTF-8 encoding fits in `limit` bytes (never half a character).
 function cut(text, limit) {
-  const s = String(text);
+  const whole = String(text);
+  const s = whole.split("");
   let n = 0;
   let i = 0;
   while (i < s.length) {
-    const c = s.charCodeAt(i);
+    const c = s[i].charCodeAt(0);
     const pair = isPair(s, i, c);
     n += c < 0x80 ? 1 : c < 0x800 ? 2 : pair ? 4 : 3;
     if (n > limit) break;
     i += pair ? 2 : 1;
   }
-  return s.slice(0, i);
+  return whole.slice(0, i);
 }
 
 const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -102,7 +104,7 @@ async function base64Async(text) {
   let rest = [];
   for (let i = 0; i < s.length;) {
     let end = Math.min(i + PIECE, s.length);
-    if (end < s.length && isPair(s, end - 1, s.charCodeAt(end - 1))) end++; // never between the halves of a pair
+    if (end < s.length && isPair(s.slice(end - 1, end + 1), 0, s.charCodeAt(end - 1))) end++; // never between the halves of a pair
     const bytes = rest.concat(encode(s.slice(i, end)));
     const whole = bytes.length - (bytes.length % 3);
     parts.push(base64Bytes(bytes.slice(0, whole)));

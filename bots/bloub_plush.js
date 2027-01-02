@@ -10,7 +10,10 @@
 // A plush avatar id is "plush:<body>:<face>": <body> is a character (nexo, vita, cloe, malu, yoshi, fred) or a
 // shape, <face> an expression or "own" (the character's own face; neutral for a shape).
 
-const Core = require("./bloub_core");
+const Ids = require("./bloub_ids");
+// The engine, loaded by the first avatar drawn.
+let engineModule = null;
+const Core = () => (engineModule ??= require("./bloub_core"));
 const Tint = require("./plush_tint");
 const Motion = require("./motion");
 const Ribbons = require("./ribbons");
@@ -18,20 +21,19 @@ const Ribbons = require("./ribbons");
 const P = {};
 
 P.PREFIX = "plush:";
-P.CHARACTERS = Core.PLUSH_CHARACTERS.map((character) => character.id);
-P.SHAPES = Core.SHAPES.map((shape) => shape.id);
+P.CHARACTERS = Ids.CHARACTERS.slice();
+P.SHAPES = Ids.SHAPES.slice();
 P.BODIES = P.CHARACTERS.concat(P.SHAPES);
-P.FACES = ["own"].concat(Core.EXPRESSIONS.map((expression) => expression.id));
+P.FACES = ["own"].concat(Ids.EXPRESSIONS);
 
-const R = Core.BODY_RADIUS;
-const HALF = Core.HALF_VIEWBOX;
+const R = Ids.BODY_RADIUS;
+const HALF = Ids.HALF_VIEWBOX;
 const BLEND_S = 0.4;
 // Degrees of head turn at the edge of the pointer range. Bloub's own follow uses 16/13 around a turned pose; Bots'
 // gaze replaces the resting look, so these are wider to give the eyes about the travel Open Bot Avatar's have.
 const LOOK_YAW = 34;
 const LOOK_PITCH = 28;
 const BALL_SIZE = 0.8;
-const NEUTRAL = Core.EXPRESSION_BY_ID.get("neutral");
 const SHAPE_COLORS = ["#1f7cf2", "#f8a01c", "#8b5cf6", "#14b3a5", "#f2384b", "#1fbf68", "#ec4899", "#ff6a1a", "#a8693f", "#7a7a7a"];
 
 let assets = null;
@@ -129,17 +131,17 @@ function r2(value) {
 }
 
 function faceFor(pstate, base, chosen) {
-  return Core.faceOf(pstate, base) ?? chosen;
+  return Core().faceOf(pstate, base) ?? chosen;
 }
 
 // One frame of the engine plus what the plush layer needs, as a pure function of the input (see bloub.js).
 function sample(id, input) {
   const { body, face } = P.parse(id);
-  const character = Core.PLUSH_CHARACTER_BY_ID.get(body);
+  const character = Core().PLUSH_CHARACTER_BY_ID.get(body);
   const shape = character ? character.shape : body;
-  const radii = Core.SHAPE_BY_ID.get(shape).radii;
-  const base = character ? character.face : NEUTRAL;
-  const chosen = face === "own" ? base : Core.EXPRESSION_BY_ID.get(face);
+  const radii = Core().SHAPE_BY_ID.get(shape).radii;
+  const base = character ? character.face : Core().EXPRESSION_BY_ID.get("neutral");
+  const chosen = face === "own" ? base : Core().EXPRESSION_BY_ID.get(face);
   let time = input.time ?? 0;
   let age = input.age ?? 0;
   const pstate = plushState(input.state);
@@ -154,12 +156,12 @@ function sample(id, input) {
   if (blend) {
     previous = plushState(blend.state);
     const since = blend.t * BLEND_S;
-    engine = new Core.BotEngine(100, Core.engineState(previous), radii, faceFor(previous, base, chosen));
+    engine = new (Core().BotEngine)(100, Core().engineState(previous), radii, faceFor(previous, base, chosen));
     engine.setPoseTime(Math.max(0, (blend.age ?? 0) - since), time - since);
-    engine.setState(Core.engineState(pstate), time - since);
+    engine.setState(Core().engineState(pstate), time - since);
     engine.setExpression(faceFor(pstate, base, chosen), time - since);
   } else {
-    engine = new Core.BotEngine(100, Core.engineState(pstate), radii, faceFor(pstate, base, chosen));
+    engine = new (Core().BotEngine)(100, Core().engineState(pstate), radii, faceFor(pstate, base, chosen));
     engine.setPoseTime(age, time);
   }
   const gaze = input.gaze;
@@ -168,11 +170,11 @@ function sample(id, input) {
     engine.setLook({ yaw: gaze.x * LOOK_YAW, pitch: -gaze.y * LOOK_PITCH, mix: weight, spin: 0, wander: 0 }, time, 0);
   } else {
     // PlushBot's gaze script: glide from the previous state's look into this one (with the failed head shake).
-    engine.setLook(Core.enter(Core.lookOf(previous), pstate)(age), time, 0);
+    engine.setLook(Core().enter(Core().lookOf(previous), pstate)(age), time, 0);
   }
-  const pads0 = character ? character.pads : [Core.GENERIC_PAD, Core.GENERIC_PAD];
-  const pads = pstate === "failed" ? Core.failedPads(pads0, base) : pads0;
-  const dots = pstate === "thinking" ? Core.dotsToggle(Core.NO_DOTS, true, time - age, "thinking") : Core.NO_DOTS;
+  const pads0 = character ? character.pads : [Core().GENERIC_PAD, Core().GENERIC_PAD];
+  const pads = pstate === "failed" ? Core().failedPads(pads0, base) : pads0;
+  const dots = pstate === "thinking" ? Core().dotsToggle(Core().NO_DOTS, true, time - age, "thinking") : Core().NO_DOTS;
   return { frame: engine.sample(time), character, shape, pads, dots, time };
 }
 
@@ -180,16 +182,16 @@ function sample(id, input) {
 // mask while blinking. Images are declared once in <defs> and placed with <use>.
 function eyeMarkup(eye, pad, uid, defs) {
   const m = eye.coefficients;
-  const capsule = Core.restCapsule(m, eye.open, eye.rest, eye.w, eye.h);
+  const capsule = Core().restCapsule(m, eye.open, eye.rest, eye.w, eye.h);
   const w = r4(capsule.w);
   const h = r4(capsule.h);
   if (w <= 0 || h <= 0) {
     return "";
   }
-  const pieces = Core.padPieces(pad, w, h);
-  const axes = Core.unsquash(m, eye.open);
+  const pieces = Core().padPieces(pad, w, h);
+  const axes = Core().unsquash(m, eye.open);
   const correction = axes ? ' transform="matrix(' + axes.map(r4).join(",") + ',0,0)"' : "";
-  const lid = Core.lidMask(m, eye.open, eye.rest, { x: w / 2, y: h / 2 }, Core.padExtent(pieces));
+  const lid = Core().lidMask(m, eye.open, eye.rest, { x: w / 2, y: h / 2 }, Core().padExtent(pieces));
   const ox = r4(pad.dx * R);
   const oy = r4(pad.dy * R);
   const cx = r4(ox + (lid ? lid.x : 0));
@@ -224,11 +226,11 @@ P.svg = function svg(id, color, input, size, uid) {
   const valid = /^#[0-9a-f]{6}$/i.test(color ?? "");
   // A character in its own default color keeps its painted textures; in any other color it is recolored.
   const recolor = character !== undefined && character !== null && valid && color.toLowerCase() !== CHARACTER_COLORS[character.id];
-  const ink = character && !recolor ? character.ink : Core.inkColor(valid ? color : "ink").toLowerCase();
+  const ink = character && !recolor ? character.ink : Core().inkColor(valid ? color : "ink").toLowerCase();
   const defsMap = new Map();
   const defs = { add: (key, markup) => defsMap.set(key, markup) };
 
-  const bodyFile = character ? character.body : Core.shapeBody(shape);
+  const bodyFile = character ? character.body : Core().shapeBody(shape);
   let layer = '<g opacity="' + frame.bodyAlpha + '">';
   const tinted = !character || recolor;
   if (tinted) {
@@ -242,7 +244,7 @@ P.svg = function svg(id, color, input, size, uid) {
   layer += "</g>";
 
   const balls = [];
-  for (const dot of Core.thinkingDots(dots, time)) {
+  for (const dot of Core().thinkingDots(dots, time)) {
     balls.push([dot.x * R, dot.y * R, dot.r * R, dot.opacity, "dot"]);
   }
   if (frame.notif) {
@@ -251,8 +253,8 @@ P.svg = function svg(id, color, input, size, uid) {
   // Upstream's Ball: the felt ball texture tinted to the body ink (thinking dots) or the badge blue.
   for (const [x, y, r, opacity, kind] of balls) {
     const filterId = u + kind;
-    defs.add(kind, tintFilter(filterId, kind === "notif" ? Core.NOTIF_BLUE : ink));
-    defs.add("ball", '<image id="' + u + 'ball" href="' + asset(Core.BALL) + '" width="1" height="1"/>');
+    defs.add(kind, tintFilter(filterId, kind === "notif" ? Core().NOTIF_BLUE : ink));
+    defs.add("ball", '<image id="' + u + 'ball" href="' + asset(Core().BALL) + '" width="1" height="1"/>');
     const radius = r / BALL_SIZE;
     layer += '<g filter="url(#' + filterId + ')"' + (opacity === undefined ? "" : ' opacity="' + r4(opacity) + '"') + '>'
       + '<use href="#' + u + 'ball" transform="translate(' + r2(x - radius) + "," + r2(y - radius) + ") scale(" + r4(2 * radius) + ')"/></g>';

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.24.1 - 2027-01-01
+
+- **Fixed:** Bots did not start on some computers ("The program ran longer than 250ms without awaiting"). Reported and fixed by @IgTriguero (#14, #15).
+- **Starts about 12 times faster** (from 430 to 35 ms here). The Bloub drawing engine, the bot panel and the dashboard guide now load the first time they are used.
+- Long texts with accents or emoji are measured and cut much faster.
+
 ## 0.24.0 - 2027-01-01
 
 - **Each bot has a Fridge of its own.** Its tabs are only its own: renaming or deleting one no longer changes another bot's page. A bot's first card always goes to its Fridge.

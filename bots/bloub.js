@@ -8,15 +8,18 @@
 // The Sticker and Matrix finishes (finish.js) are the same avatar drawn another way: "sticker:<shape>:<expression>" and
 // "matrix:<shape>:<expression>".
 
-const Core = require("./bloub_core");
+const Ids = require("./bloub_ids");
+// The engine, loaded by the first avatar drawn.
+let engineModule = null;
+const Core = () => (engineModule ??= require("./bloub_core"));
 const Plush = require("./bloub_plush");
 const Finish = require("./finish");
 
 const B = {};
 
 B.PREFIX = "bloub:";
-B.SHAPES = Core.SHAPES.map((shape) => shape.id);
-B.EXPRESSIONS = Core.EXPRESSIONS.map((expression) => expression.id);
+B.SHAPES = Ids.SHAPES.slice();
+B.EXPRESSIONS = Ids.EXPRESSIONS.slice();
 
 const PAPER = "#f9f9f9";
 const BLEND_S = 0.4;
@@ -103,7 +106,7 @@ B.withStyle = function withStyle(id, style) {
     return B.id(shape, expression, style);
   }
   const { body, face } = Plush.parse(id);
-  const character = Core.PLUSH_CHARACTER_BY_ID.get(body);
+  const character = Core().PLUSH_CHARACTER_BY_ID.get(body);
   return B.id(character ? character.shape : body, face === "own" ? "neutral" : face, style);
 };
 
@@ -136,11 +139,11 @@ const STATE_MAP = {
 
 function mapped(state, expression) {
   const hit = STATE_MAP[state] ?? STATE_MAP.idle;
-  return [hit[0], Core.EXPRESSION_BY_ID.get(hit[1] ?? expression)];
+  return [hit[0], Core().EXPRESSION_BY_ID.get(hit[1] ?? expression)];
 }
 
 function radiiOf(shape) {
-  return Core.SHAPE_BY_ID.get(shape).radii;
+  return Core().SHAPE_BY_ID.get(shape).radii;
 }
 
 // Mix of two #rrggbb colors, `amount` of the way from a to b (the CSS color-mix the React component uses).
@@ -179,7 +182,7 @@ function sample(id, input) {
   }
   if (time === 0 && age === 0) {
     // A still: Bloub's own recognizable preview moment for the state.
-    time = Core.POSES[state] ?? 1;
+    time = Core().POSES[state] ?? 1;
     age = time;
   }
   const blend = input.blend;
@@ -187,13 +190,13 @@ function sample(id, input) {
   if (blend && blend.t < 1) {
     const [before, beforeFace] = mapped(blend.state, expression);
     const since = blend.t * BLEND_S;
-    engine = new Core.BotEngine(100, before, radii, beforeFace);
+    engine = new (Core().BotEngine)(100, before, radii, beforeFace);
     const was = before === "swirl" ? (blend.age ?? 0) % SWIRL_EVERY_S : blend.age ?? 0;
     engine.setPoseTime(Math.max(0, was - since), time - since);
     engine.setState(state, time - since);
     engine.setExpression(face, time - since);
   } else {
-    engine = new Core.BotEngine(100, state, radii, face);
+    engine = new (Core().BotEngine)(100, state, radii, face);
     engine.setPoseTime(age, time);
   }
   const gaze = input.gaze;
@@ -207,8 +210,8 @@ function sample(id, input) {
 // A frame as a scene for finish.js. The body and each dot are a silhouette of their own; a body without eyes is a mark
 // (a thinking dot, the bar of the exclamation), so it glows whole in Matrix.
 function sceneOf(frame, id, color, input, size) {
-  const R = Core.BODY_RADIUS;
-  const half = Core.HALF_VIEWBOX;
+  const R = Core().BODY_RADIUS;
+  const half = Core().HALF_VIEWBOX;
   const bodyPath = '<path d="' + frame.bodyPath + '"/>';
   const arcs = (side) => frame.arcs.map((arc) => ({ d: arc[side], width: arc.width, opacity: arc.opacity, id: arc.id, grad: arc.grad }));
   const body = {
@@ -239,7 +242,7 @@ function sceneOf(frame, id, color, input, size) {
     time: input.time ?? 0,
     color: /^#[0-9a-f]{6}$/i.test(color ?? "") ? color : B.defaultColor(id),
     pieces: frame.dotsBehind ? [...dots, body] : [body, ...dots],
-    badge: frame.notif ? { x: frame.notif.x, y: frame.notif.y, r: frame.notif.r, color: Core.NOTIF_BLUE } : undefined,
+    badge: frame.notif ? { x: frame.notif.x, y: frame.notif.y, r: frame.notif.r, color: Core().NOTIF_BLUE } : undefined,
     back: arcs("back"),
     front: arcs("front"),
   };
@@ -256,8 +259,8 @@ B.svg = function svg(id, color, input, size, uid) {
   if (style !== "flat") {
     return Finish.svg(style, sceneOf(frame, id, color, input, size), u);
   }
-  const ink = Core.inkColor(/^#[0-9a-f]{6}$/i.test(color ?? "") ? color : "ink");
-  const half = Core.HALF_VIEWBOX;
+  const ink = Core().inkColor(/^#[0-9a-f]{6}$/i.test(color ?? "") ? color : "ink");
+  const half = Core().HALF_VIEWBOX;
   const box = -half + " " + -half + " " + half * 2 + " " + half * 2;
 
   const dots = [];
@@ -266,7 +269,7 @@ B.svg = function svg(id, color, input, size, uid) {
     const x = r4(dot.x);
     const y = r4(dot.y);
     if (dot.d) {
-      dots.push('<path fill="' + fill + '" opacity="' + r4(dot.opacity) + '" d="' + dot.d + '" transform="translate(' + x + " " + y + ") rotate(" + (dot.rot ?? 0) + ") scale(" + Core.BODY_RADIUS + ')"/>');
+      dots.push('<path fill="' + fill + '" opacity="' + r4(dot.opacity) + '" d="' + dot.d + '" transform="translate(' + x + " " + y + ") rotate(" + (dot.rot ?? 0) + ") scale(" + Core().BODY_RADIUS + ')"/>');
     } else {
       dots.push('<circle fill="' + fill + '" opacity="' + r4(dot.opacity) + '" cx="' + x + '" cy="' + y + '" r="' + r4(dot.r) + '"/>');
     }
@@ -304,7 +307,7 @@ B.svg = function svg(id, color, input, size, uid) {
     + '<g mask="url(#m' + u + ')"><rect x="' + -half + '" y="' + -half + '" width="' + half * 2 + '" height="' + half * 2 + '" fill="' + ink + '"/></g></g>';
   body += frame.dotsBehind ? "" : dotLayer;
   if (frame.notif) {
-    body += '<circle cx="' + r2(frame.notif.x) + '" cy="' + r2(frame.notif.y) + '" r="' + r4(frame.notif.r) + '" fill="' + Core.NOTIF_BLUE + '"/>';
+    body += '<circle cx="' + r2(frame.notif.x) + '" cy="' + r2(frame.notif.y) + '" r="' + r4(frame.notif.r) + '" fill="' + Core().NOTIF_BLUE + '"/>';
   }
 
   return '<svg xmlns="http://www.w3.org/2000/svg" width="' + size + '" height="' + size + '" viewBox="' + box + '">'

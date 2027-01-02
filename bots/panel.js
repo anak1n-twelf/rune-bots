@@ -65,9 +65,6 @@ function numberOr(value, fallback) {
 
 function init(nextDeps) {
   deps = nextDeps;
-  deps.models.Changed.Connect(() => {
-    modelOptions = null;
-  });
 }
 
 function editorsFor(bot) {
@@ -2266,6 +2263,9 @@ function panelBody(view, bot, ed, read) {
 
 const P = {
   init,
+  modelsChanged: () => {
+    modelOptions = null;
+  },
   nextRun,
   connectDialog: (view) => ConnectionsView.gallery(deps, view, editorsFor),
   wide,
